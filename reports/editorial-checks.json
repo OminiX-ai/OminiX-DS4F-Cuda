@@ -1,0 +1,11 @@
+{
+  "report_revision": "r1.1",
+  "status": "pass",
+  "change_type": "editorial_only",
+  "runtime_source_baseline_files_verified": 17,
+  "runtime_source_differences": [],
+  "measurement_summary_matches_r1_0": true,
+  "headings_style": "declarative",
+  "browser_checks_passed": 13,
+  "human_signoff": "尚未开展"
+}

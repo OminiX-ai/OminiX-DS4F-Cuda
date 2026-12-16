@@ -1,0 +1,17 @@
+ready 127.0.0.1:50716 / backend=sglang / model=deepseek-ai/DeepSeek-V4.1-Flash-1017
+test_branches_cancel_and_replay (__main__.Gateway.test_branches_cancel_and_replay) ... ok
+test_disconnect_and_http_error_fail (__main__.Gateway.test_disconnect_and_http_error_fail) ... ok
+test_disconnect_while_active_then_cancel (__main__.Gateway.test_disconnect_while_active_then_cancel) ... ok
+test_existing_uds_path_survives (__main__.Gateway.test_existing_uds_path_survives) ... ok
+test_group_race_stops_sibling (__main__.Gateway.test_group_race_stops_sibling) ... ok
+test_reject_unavailable_controls (__main__.Gateway.test_reject_unavailable_controls) ... ok
+test_responses (__main__.Gateway.test_responses) ... ok
+test_retry_and_acl (__main__.Gateway.test_retry_and_acl) ... ok
+test_rust_sdk_ws_and_uds (__main__.Gateway.test_rust_sdk_ws_and_uds) ... ok
+test_uds (__main__.Gateway.test_uds) ... ok
+test_wrong_model (__main__.Gateway.test_wrong_model) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 1.153s
+
+OK

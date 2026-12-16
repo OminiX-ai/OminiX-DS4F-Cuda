@@ -1,0 +1,10 @@
+[package]
+name = "oasp-cuda-sdk-interop"
+default-run = "oasp-cuda-sdk-interop"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+oasp-sdk = { git = "https://github.com/OminiX-ai/oasp-sdk-rs", rev = "19a4a8864f46f7463e1cd05faa6b1dee60dc2110" }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }

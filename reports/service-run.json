@@ -1,0 +1,23 @@
+{
+  "pid": 1031872,
+  "command": [
+    "/home/ubuntu/data_1/chenxing/ominix-ds4f-cuda/target/release/ominix-ds4f-cuda",
+    "--model-dir",
+    "/home/ubuntu/data_1/chenxing/ominix-ds4f-cuda/models/qwen3-0.6b",
+    "--auth-config",
+    "/home/ubuntu/data_1/chenxing/ominix-ds4f-cuda/configs/auth-dev.json",
+    "--uds",
+    "/home/ubuntu/data_1/chenxing/ominix-ds4f-cuda/.cache/oasp.sock",
+    "--chunk",
+    "64",
+    "--slots",
+    "2",
+    "--replay-capacity",
+    "64",
+    "--cache-limit",
+    "8192"
+  ],
+  "ready": true,
+  "unix_socket_mode": "0o600",
+  "measured_at_utc": "2026-12-13T05:19:56Z"
+}

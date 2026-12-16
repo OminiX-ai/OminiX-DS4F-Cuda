@@ -1,0 +1,352 @@
+{
+  "method": "nvidia-smi compute-app PID memory; samples at >=100ms intervals; sampled peak is not an absolute peak",
+  "samples": [
+    {
+      "monotonic": 8219546.612062654,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2732
+    },
+    {
+      "monotonic": 8219546.738811695,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2732
+    },
+    {
+      "monotonic": 8219546.864659992,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2732
+    },
+    {
+      "monotonic": 8219546.989941018,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2732
+    },
+    {
+      "monotonic": 8219547.113470741,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2772
+    },
+    {
+      "monotonic": 8219547.235350952,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219547.360829374,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219547.483554154,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219547.610299689,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219547.73677565,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219547.859825369,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 3028
+    },
+    {
+      "monotonic": 8219547.982191827,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2964
+    },
+    {
+      "monotonic": 8219548.107584255,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 3028
+    },
+    {
+      "monotonic": 8219548.232358066,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2932
+    },
+    {
+      "monotonic": 8219548.355096452,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2900
+    },
+    {
+      "monotonic": 8219548.483703101,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2900
+    },
+    {
+      "monotonic": 8219548.60473144,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2900
+    },
+    {
+      "monotonic": 8219548.732940472,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2900
+    },
+    {
+      "monotonic": 8219548.855785982,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2868
+    },
+    {
+      "monotonic": 8219548.977694558,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2868
+    },
+    {
+      "monotonic": 8219549.099496541,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 3060
+    },
+    {
+      "monotonic": 8219549.224747651,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2900
+    },
+    {
+      "monotonic": 8219549.353590139,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2900
+    },
+    {
+      "monotonic": 8219549.477603673,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2900
+    },
+    {
+      "monotonic": 8219549.60457625,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219549.727187916,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219549.850433267,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219549.977301216,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219550.104496698,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219550.228924541,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219550.351579609,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219550.474430018,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219550.597041533,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219550.720152469,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219550.846858029,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219550.97625351,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219551.097666724,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219551.222370602,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 3092
+    },
+    {
+      "monotonic": 8219551.34601809,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2900
+    },
+    {
+      "monotonic": 8219551.47053387,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2900
+    },
+    {
+      "monotonic": 8219551.593825039,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219551.716485167,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219551.839547541,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219551.963627682,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219552.087132949,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219552.210949563,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219552.334570088,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219552.456651552,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219552.580081014,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219552.70152741,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219552.825645457,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219552.948759492,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219553.072944685,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2836
+    },
+    {
+      "monotonic": 8219553.197221929,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2996
+    },
+    {
+      "monotonic": 8219553.320961852,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 3028
+    },
+    {
+      "monotonic": 8219553.444939708,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 3028
+    },
+    {
+      "monotonic": 8219553.56814896,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2932
+    },
+    {
+      "monotonic": 8219553.690913143,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2996
+    },
+    {
+      "monotonic": 8219553.813816263,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2964
+    },
+    {
+      "monotonic": 8219553.936630397,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 3028
+    },
+    {
+      "monotonic": 8219554.059011934,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 3028
+    },
+    {
+      "monotonic": 8219554.182867359,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 3028
+    },
+    {
+      "monotonic": 8219554.304874939,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2900
+    },
+    {
+      "monotonic": 8219554.42818105,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 3028
+    },
+    {
+      "monotonic": 8219554.550159495,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 2932
+    },
+    {
+      "monotonic": 8219554.672761784,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 3028
+    },
+    {
+      "monotonic": 8219554.795507557,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 3028
+    },
+    {
+      "monotonic": 8219554.920242772,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 3028
+    },
+    {
+      "monotonic": 8219555.041304426,
+      "service_pid": 1031872,
+      "gpu_memory_mib": 3028
+    }
+  ],
+  "sampled_peak_mib": 3092,
+  "test_exit_code": 0
+}

@@ -1,0 +1,153 @@
+{
+  "notice": "Historical recalculation, not a new benchmark. Check quality, failures and metadata before selecting a candidate.",
+  "excluded_records": [
+    "B000_baseline",
+    "B000_baseline",
+    "B000_baseline",
+    "B000_baseline",
+    "B000_baseline",
+    "B012_recheck",
+    "B024_recheck",
+    "R001_A01_pcie_ipc_ar",
+    "R001_A02_pcie_ipc_ar_ag",
+    "R001_A03_ar_ag_p2pread",
+    "R001_A04_pcie_ar_ep4",
+    "R002_B01_int8ag_prefill_ar",
+    "R002_B02_int8ag_compact_verify",
+    "R003_C02b_minbs24_ep4_rep",
+    "S03_nccl_algo_tree",
+    "S09_running256",
+    "S10_sched_lpm",
+    "S11_hicache",
+    "S12_mixed_chunk",
+    "S15_engram_shard",
+    "S16_engram_rs"
+  ],
+  "groups": {
+    "R001_A01_pcie_ipc_ar": {
+      "scores": [
+        1.1058,
+        1.1177
+      ],
+      "n_reps": 2,
+      "confirmed_score": 1.1117499999999998,
+      "aggregation_errors": []
+    },
+    "R001_A05_pcie_ar_p2pread": {
+      "scores": [
+        1.1145,
+        1.125,
+        1.1629
+      ],
+      "n_reps": 3,
+      "confirmed_score": 1.125,
+      "aggregation_errors": []
+    },
+    "R001_A06_pcie_ar_p2pread_ep4": {
+      "scores": [
+        1.1387
+      ],
+      "n_reps": 1,
+      "confirmed_score": 1.1387,
+      "aggregation_errors": []
+    },
+    "R002_B01f_int8ag_fast": {
+      "scores": [
+        1.1531,
+        1.1661,
+        1.2151
+      ],
+      "n_reps": 3,
+      "confirmed_score": 1.1661,
+      "aggregation_errors": []
+    },
+    "R002_B03_compact_verify_lossless": {
+      "scores": [
+        1.1277
+      ],
+      "n_reps": 1,
+      "confirmed_score": 1.1277,
+      "aggregation_errors": []
+    },
+    "R003_C01_compact_minbs24": {
+      "scores": [
+        1.1955
+      ],
+      "n_reps": 1,
+      "confirmed_score": 1.1955,
+      "aggregation_errors": []
+    },
+    "R003_C02_minbs24_ep4": {
+      "scores": [
+        1.2389
+      ],
+      "n_reps": 1,
+      "confirmed_score": 1.2389,
+      "aggregation_errors": []
+    },
+    "R003_C02b_minbs24_ep4_rep": {
+      "scores": [
+        1.1704
+      ],
+      "n_reps": 1,
+      "confirmed_score": 1.1704,
+      "aggregation_errors": []
+    },
+    "S01_nccl_proto_LL": {
+      "scores": [
+        0.7759
+      ],
+      "n_reps": 1,
+      "confirmed_score": 0.7759,
+      "aggregation_errors": []
+    },
+    "S02_nccl_proto_LL128": {
+      "scores": [
+        0.9497
+      ],
+      "n_reps": 1,
+      "confirmed_score": 0.9497,
+      "aggregation_errors": []
+    },
+    "S04_nccl_channels_default": {
+      "scores": [
+        0.9671
+      ],
+      "n_reps": 1,
+      "confirmed_score": 0.9671,
+      "aggregation_errors": []
+    },
+    "S05_dspark_block3": {
+      "scores": [
+        0.9783
+      ],
+      "n_reps": 1,
+      "confirmed_score": 0.9783,
+      "aggregation_errors": []
+    },
+    "S06_dspark_block4": {
+      "scores": [
+        0.9905
+      ],
+      "n_reps": 1,
+      "confirmed_score": 0.9905,
+      "aggregation_errors": []
+    },
+    "S07_chunk16k": {
+      "scores": [
+        0.9667
+      ],
+      "n_reps": 1,
+      "confirmed_score": 0.9667,
+      "aggregation_errors": []
+    },
+    "S08_chunk32k": {
+      "scores": [
+        0.9835
+      ],
+      "n_reps": 1,
+      "confirmed_score": 0.9835,
+      "aggregation_errors": []
+    }
+  }
+}

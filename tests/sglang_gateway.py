@@ -1,0 +1,302 @@
+"""Run the real gateway against a local HTTP double. No GPU or model needed."""
+import json
+import os
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.request import Request, urlopen
+
+from websockets.sync.client import connect
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "sglang-opt/python/sglang/api/v1"))
+from api_types import (AbortRequest, OpenAiChatCompletionRequest, OpenAiTokenizeRequest)
+
+BINARY = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "debug/ominix-ds4f-cuda"
+MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+HELLO = {"protocol": "oasp/1.0-draft", "profiles": ["oasp.core.v1"]}
+
+
+class Engine(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def reply(self, value):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(value).encode())
+
+    def do_GET(self):
+        assert self.path == "/v1/models"
+        self.reply({"data": [{"id": MODEL, "max_model_len": 4096}]})
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        cls = {"/abort_request": AbortRequest, "/tokenize": OpenAiTokenizeRequest,
+               "/v1/chat/completions": OpenAiChatCompletionRequest}[self.path]
+        decoded = cls.from_json_value(body).to_json_value()
+        assert body.keys() <= decoded.keys()
+        if self.path == "/abort_request":
+            assert not body["abort_all"]
+            self.server.aborts.append(body["rid"])
+            self.server.hold.set()
+            self.reply({})
+            return
+        assert body["model"] == MODEL
+        if self.path == "/tokenize":
+            self.reply({"count": 7, "tokens": list(range(7))})
+            return
+        self.server.calls.append(body)
+        prompt = body["messages"][-1]["content"]
+        if prompt == "error":
+            self.send_error(503)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+
+        def frame(value):
+            wire = ("data: " + json.dumps(value, ensure_ascii=False) + "\r\n\r\n").encode()
+            split = wire.find("好".encode()) + 1
+            self.wfile.write(wire[:split])
+            self.wfile.write(wire[split:])
+
+        frame({"choices": [{"index": 0, "delta": {"content": "好"}}]})
+        if prompt == "wait":
+            self.server.hold.wait(6)
+            return
+        if prompt == "truncated":
+            return
+        frame({"choices": [{"index": 0, "delta": {"content": "!"}, "finish_reason": "stop"}]})
+        frame({"choices": [], "usage": {"prompt_tokens": 9, "completion_tokens": 2,
+                                          "prompt_tokens_details": {"cached_tokens": 5}}})
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+class Rpc:
+    def __init__(self, send, receive):
+        self.send, self.receive, self.seq, self.events = send, receive, 0, []
+        self.hello = self.call("oasp/hello", **HELLO)
+
+    def call(self, method, expect=None, **params):
+        self.seq += 1
+        self.send(json.dumps({"jsonrpc": "2.0", "id": self.seq, "method": method, "params": params}))
+        while True:
+            frame = json.loads(self.receive())
+            if frame.get("method") == "engine/state":
+                continue
+            if frame.get("method") == "task/event":
+                self.events.append(frame["params"])
+                continue
+            assert frame["id"] == self.seq, frame
+            if expect:
+                assert frame["error"]["code"] == expect, frame
+                return
+            assert "error" not in frame, frame
+            return frame["result"]
+
+    def until(self, tid, end):
+        while True:
+            found = [e for e in self.events if e["task_id"] == tid]
+            if found and found[-1]["type"] in end:
+                return found
+            frame = json.loads(self.receive())
+            if frame.get("method") == "task/event":
+                self.events.append(frame["params"])
+
+    def finish(self, tid):
+        return self.until(tid, ("task.completed", "task.cancelled", "task.failed"))[-1]
+
+
+class Gateway(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        cls.addClassCleanup(tmp.cleanup)
+        cls.engine = ThreadingHTTPServer(("127.0.0.1", 0), Engine)
+        cls.addClassCleanup(cls.engine.server_close)
+        cls.addClassCleanup(cls.engine.shutdown)
+        threading.Thread(target=cls.engine.serve_forever, daemon=True).start()
+        cls.engine.hold = threading.Event()
+        cls.addClassCleanup(cls.engine.hold.set)
+        cls.engine.calls, cls.engine.aborts = [], []
+        path = Path(tmp.name)
+        auth = path / "auth.json"
+        auth.write_text(json.dumps([dict(token=t, principal=t, max_priority=200) for t in ("alice", "bob")]))
+        cls.uds = str(path / "gateway.sock")
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            cls.address = "127.0.0.1:" + str(s.getsockname()[1])
+        cls.cmd = [str(BINARY), "--sglang-url", "http://127.0.0.1:" + str(cls.engine.server_port),
+                   "--auth-config", str(auth), "--listen", cls.address, "--uds", cls.uds]
+        cls.env = dict(os.environ)
+        cls.env.pop("SGLANG_API_KEY", None)
+        cls.proc = subprocess.Popen(cls.cmd, env=cls.env)
+        cls.addClassCleanup(cls.stop)
+        for _ in range(200):
+            if cls.proc.poll() is not None:
+                raise RuntimeError("gateway did not start")
+            if Path(cls.uds).exists():
+                return
+            time.sleep(.02)
+        raise TimeoutError("no gateway")
+
+    @classmethod
+    def stop(cls):
+        if cls.proc.poll() is None:
+            cls.proc.send_signal(signal.SIGINT)
+            try:
+                cls.proc.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                cls.proc.kill()
+                cls.proc.wait()
+                raise
+
+    def client(self, token="alice"):
+        ws = connect("ws://" + self.address + "/v1/oasp/ws",
+                     additional_headers={"Authorization": "Bearer " + token}, proxy=None)
+        self.addCleanup(ws.close)
+        client = Rpc(ws.send, lambda: ws.recv(timeout=4))
+        client.close = ws.close
+        return client
+
+    def test_branches_cancel_and_replay(self):
+        self.engine.hold.clear()
+        a = self.client()
+        self.assertEqual(a.hello["models"][0]["context_window"], 4096)
+        ctx = a.call("ctx.fork", items="root", idempotency_key="root-key")["ctx_id"]
+        self.assertEqual(a.call("ctx.fork", items="root", idempotency_key="root-key")["ctx_id"], ctx)
+        tid = a.call("task.submit", ctx_id=ctx, delta="wait")["task_id"]
+        a.until(tid, ("task.delta",))
+        self.client("bob").call("task.cancel", task_id=tid, expect=-32003)
+        other = a.call("task.submit", ctx_id=ctx, delta="sibling")["task_id"]
+        out = a.finish(other)
+        self.assertEqual(out["type"], "task.completed")
+        self.assertEqual(out["usage"]["input_tokens_details"]["cached_tokens"], 5)
+        self.assertEqual(out["output"][0]["content"][0]["text"], "好!")
+        self.assertEqual([m["content"] for m in self.engine.calls[-1]["messages"]], ["root","sibling"])
+        self.assertEqual(self.engine.calls[-1]["cache_salt"], self.engine.calls[-2]["cache_salt"])
+        a.call("task.cancel", task_id=tid)
+        self.assertEqual(a.finish(tid)["type"], "task.cancelled")
+        self.assertEqual(self.engine.aborts[-1], tid)
+        b = self.client()
+        b.call("task.attach", task_id=other, after_seq=1)
+        events = b.until(other, ("task.completed",))
+        self.assertEqual([v["seq"] for v in events], [2, 3, 4])
+        self.assertEqual(b.call("ctx.inspect", ctx_id=ctx)["token_count"], 7)
+        self.assertEqual(b.call("ctx.drop", ctx_id=ctx, cascade=True)["freed_tokens_est"], 0)
+        b.call("ctx.inspect", ctx_id=out["output_ctx_id"], expect=-32010)
+
+    def test_disconnect_while_active_then_cancel(self):
+        self.engine.hold.clear()
+        a = self.client()
+        tid = a.call("task.submit", delta="wait")["task_id"]
+        a.until(tid, ("task.delta",))
+        a.close()
+        b = self.client()
+        b.call("task.attach", task_id=tid, after_seq=1)
+        self.assertEqual(b.until(tid, ("task.delta",))[0]["seq"], 2)
+        b.call("task.cancel", task_id=tid)
+        self.assertEqual(b.finish(tid)["type"], "task.cancelled")
+        self.assertEqual(self.engine.aborts[-1], tid)
+
+    def test_group_race_stops_sibling(self):
+        self.engine.hold.clear()
+        a = self.client()
+        gid = a.call("group.create", policy="race")["group_id"]
+        slow = a.call("task.submit", delta="wait", group_id=gid)["task_id"]
+        a.until(slow, ("task.delta",))
+        fast = a.call("task.submit", delta="finish", group_id=gid)["task_id"]
+        self.assertEqual(a.finish(fast)["type"], "task.completed")
+        self.assertEqual(a.finish(slow)["type"], "task.cancelled")
+        self.assertEqual(self.engine.aborts[-1], slow)
+        self.assertEqual(a.call("group.status", group_id=gid)["winner_task_ids"], [fast])
+        a.call("task.submit", delta="late", group_id=gid, expect=-32014)
+
+    def test_retry_and_acl(self):
+        a = self.client()
+        start = len(self.engine.calls)
+        p = dict(delta="once", idempotency_key="retry")
+        tid = a.call("task.submit", **p)["task_id"]
+        a.finish(tid)
+        self.assertTrue(self.client().call("task.submit", **p)["deduplicated"])
+        self.assertEqual(len(self.engine.calls), start + 1)
+        b = self.client("bob")
+        b.call("task.attach", task_id=tid, after_seq=0, expect=-32003)
+        b.finish(b.call("task.submit", **p)["task_id"])
+        self.assertNotEqual(self.engine.calls[-1]["cache_salt"],self.engine.calls[-2]["cache_salt"])
+
+    def test_reject_unavailable_controls(self):
+        a = self.client()
+        a.call("ctx.fork", items="x", warm="eager", expect=-32602)
+        a.call("task.submit", delta="x", cache={"write":False}, expect=-32602)
+        a.call("task.submit", delta="x", schedule={"priority":200}, expect=-32602)
+        cid = a.call("ctx.fork", items="x", warm="lazy")["ctx_id"]
+        a.call("ctx.pin", ctx_id=cid, ttl_ms=6000, expect=-32601)
+
+    def test_disconnect_and_http_error_fail(self):
+        a = self.client()
+        for text in ("truncated", "error"):
+            event = a.finish(a.call("task.submit", delta=text)["task_id"])
+            self.assertEqual(event["type"], "task.failed")
+
+    def test_uds(self):
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(4)
+            s.connect(self.uds)
+            with s.makefile("r") as f:
+                a = Rpc(lambda x:s.sendall((x+"\n").encode()), f.readline)
+                self.assertEqual(a.finish(a.call("task.submit", delta="uds")["task_id"])["type"],
+                                 "task.completed")
+
+    def test_responses(self):
+        def post(**p):
+            req = Request("http://"+self.address+"/v1/responses", json.dumps(p).encode(),
+                          {"Content-Type":"application/json", "Authorization":"Bearer alice"})
+            with urlopen(req, timeout=4) as response:
+                return json.load(response)
+        first = post(input="start")
+        post(previous_response_id=first["id"], input="next")
+        self.assertEqual([m["content"] for m in self.engine.calls[-1]["messages"]], ["start","好!","next"])
+
+    def test_rust_sdk_ws_and_uds(self):
+        binary = BINARY.with_name("sglang-check")
+        if not binary.exists():
+            self.skipTest("build tests/sdk-interop --bin sglang-check for SDK checks")
+        for url in ("http://"+self.address, "unix://"+self.uds):
+            with self.subTest(transport=url.split(":")[0]):
+                env = dict(self.env, OASP_LIVE_URL=url, OASP_LIVE_KEY="alice")
+                if url.startswith("unix:"):
+                    env.pop("OASP_LIVE_KEY")
+                output = subprocess.run([binary], env=env, capture_output=True, timeout=10)
+                self.assertEqual(output.returncode,0,output.stderr)
+                self.assertIn(b"cascade passed", output.stdout)
+
+    def test_existing_uds_path_survives(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+            path = Path(directory) / "existing"
+            path.write_text("preserve")
+            cmd = list(self.cmd)
+            cmd[cmd.index("--uds")+1] = str(path)
+            cmd[cmd.index("--listen")+1] = "127.0.0.1:0"
+            proc = subprocess.run(cmd, env=self.env, capture_output=True, timeout=4)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn(b"UDS path already exists", proc.stderr)
+            self.assertEqual(path.read_text(),"preserve")
+
+    def test_wrong_model(self):
+        r = subprocess.run(self.cmd + ["--model-id","missing"],env=self.env,capture_output=True,timeout=5)
+        self.assertNotEqual(r.returncode,0)
+        self.assertIn(b"not advertised", r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

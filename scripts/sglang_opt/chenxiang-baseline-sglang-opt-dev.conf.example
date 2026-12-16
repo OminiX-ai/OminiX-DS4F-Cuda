@@ -1,0 +1,12 @@
+# Historical Supervisor template: replace absolute paths and program names before installation.
+[program:chenxiang-baseline-sglang-opt-dev]
+command=/bin/bash /workspace/chenxiang/DeepSeek_Agent/scripts/sglang_opt/engine_wrapper.sh dev
+autostart=false
+autorestart=false
+startsecs=0
+stopasgroup=true
+killasgroup=true
+stopwaitsecs=90
+stdout_logfile=/workspace/chenxiang/results/sglang_opt_rtx6000_20261124/slots/dev/supervisor.log
+stdout_logfile_maxbytes=20MB
+redirect_stderr=true

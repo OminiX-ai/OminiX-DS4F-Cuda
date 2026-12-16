@@ -1,0 +1,427 @@
+{
+  "sdk_commit": "19a4a8864f46f7463e1cd05faa6b1dee60dc2110",
+  "tests": [
+    {
+      "cancelled_before_first_token": {
+        "arguments": null,
+        "call_id": null,
+        "code": null,
+        "delta": null,
+        "error_code": null,
+        "group_id": null,
+        "item": null,
+        "item_id": null,
+        "kind": null,
+        "message": null,
+        "name": null,
+        "output": null,
+        "output_ctx_id": null,
+        "priority": null,
+        "reason": null,
+        "seq": 7,
+        "status": null,
+        "task_id": "tsk_4346523f07aa4c13b368c4c489bcf8ef",
+        "timing": {
+          "decode_ms": 0,
+          "tok_per_s": 0.0,
+          "total_ms": 63,
+          "ttft_ms": 0
+        },
+        "tokens_done": null,
+        "tokens_total": null,
+        "ts_ms": 1797139205805,
+        "type": "task.cancelled",
+        "usage": {
+          "input_tokens": 614,
+          "input_tokens_details": {
+            "cache_write_tokens": 614,
+            "cached_tokens": 0
+          },
+          "kv_tier": null,
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 614
+        }
+      },
+      "completed": {
+        "arguments": null,
+        "call_id": null,
+        "code": null,
+        "delta": null,
+        "error_code": null,
+        "group_id": null,
+        "item": null,
+        "item_id": null,
+        "kind": null,
+        "message": null,
+        "name": null,
+        "output": [
+          {
+            "content": [
+              {
+                "text": "I'm sorry, but I can't help with that. Please provide more information",
+                "type": "output_text"
+              }
+            ],
+            "role": "assistant",
+            "type": "message"
+          }
+        ],
+        "output_ctx_id": "ctx_a58670d11b7240dcb4d0021907e74f49",
+        "priority": null,
+        "reason": null,
+        "seq": 19,
+        "status": "incomplete",
+        "task_id": "tsk_beb15781d1314da1b1c22c177ba1924d",
+        "timing": {
+          "decode_ms": 0,
+          "tok_per_s": 0.0,
+          "total_ms": 92,
+          "ttft_ms": 14
+        },
+        "tokens_done": null,
+        "tokens_total": null,
+        "ts_ms": 1797139205716,
+        "type": "task.completed",
+        "usage": {
+          "input_tokens": 26,
+          "input_tokens_details": {
+            "cache_write_tokens": 18,
+            "cached_tokens": 8
+          },
+          "kv_tier": null,
+          "output_tokens": 16,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 42
+        }
+      },
+      "engine_state": {
+        "engine_epoch_id": "ep_e6658124aa754edbb60f9a9201b7be22",
+        "replicas": [
+          {
+            "active_slots": 0,
+            "counters": {
+              "cancellations_total": 3,
+              "deadlines_dropped_total": 0,
+              "preemptions_total": 1,
+              "starvation_promotions_total": 0
+            },
+            "estimated_ttft_ms": {},
+            "id": "cuda-0",
+            "kv_occupancy": {
+              "l15_entries": 0,
+              "l1_entries": 0,
+              "l1_pct": 0.0,
+              "l1_tokens": 0,
+              "l2_entries": 0
+            },
+            "max_slots": 2,
+            "models": [
+              "Qwen3-0.6B"
+            ],
+            "overload": false,
+            "preemption_mode": "pause_in_slot",
+            "prefill_queue_tokens": 0,
+            "starvation_policy": "wrr_floor",
+            "stored_contexts": 12,
+            "stored_responses": null,
+            "waiting_count": 0
+          }
+        ],
+        "ts_ms": 1797139205568
+      },
+      "handshake": {
+        "accepted_profiles": [
+          "oasp.core.v1"
+        ],
+        "engine_epoch_id": "ep_e6658124aa754edbb60f9a9201b7be22",
+        "engine_state": {
+          "engine_epoch_id": "ep_e6658124aa754edbb60f9a9201b7be22",
+          "replicas": [
+            {
+              "active_slots": 0,
+              "counters": {
+                "cancellations_total": 3,
+                "deadlines_dropped_total": 0,
+                "preemptions_total": 1,
+                "starvation_promotions_total": 0
+              },
+              "estimated_ttft_ms": {},
+              "id": "cuda-0",
+              "kv_occupancy": {
+                "l15_entries": 0,
+                "l1_entries": 0,
+                "l1_pct": 0.0,
+                "l1_tokens": 0,
+                "l2_entries": 0
+              },
+              "max_slots": 2,
+              "models": [
+                "Qwen3-0.6B"
+              ],
+              "overload": false,
+              "preemption_mode": "pause_in_slot",
+              "prefill_queue_tokens": 0,
+              "starvation_policy": "wrr_floor",
+              "stored_contexts": 12,
+              "stored_responses": null,
+              "waiting_count": 0
+            }
+          ],
+          "ts_ms": 1797139205559
+        },
+        "limits": {
+          "idempotency_ttl_ms": 900000,
+          "max_class": "interactive",
+          "max_priority": 255,
+          "replay_capacity_events": 64,
+          "replay_ttl_ms": 300000
+        },
+        "models": [
+          {
+            "context_window": 2048,
+            "id": "Qwen3-0.6B",
+            "kv_tiers": [
+              "l1"
+            ],
+            "modality": "llm",
+            "preemption_modes": [
+              "pause_in_slot"
+            ],
+            "supports_constraints": []
+          }
+        ],
+        "principal_id": "alice",
+        "protocol": "oasp/1.0-draft",
+        "server": {
+          "name": "ominix-ds4f-cuda",
+          "version": "0.1.0"
+        }
+      },
+      "reprioritized": {
+        "clamped": false,
+        "class": "background",
+        "priority": 20,
+        "task_id": "tsk_4346523f07aa4c13b368c4c489bcf8ef",
+        "updated": true
+      },
+      "status": "pass",
+      "transport": "ws"
+    },
+    {
+      "cancelled_before_first_token": {
+        "arguments": null,
+        "call_id": null,
+        "code": null,
+        "delta": null,
+        "error_code": null,
+        "group_id": null,
+        "item": null,
+        "item_id": null,
+        "kind": null,
+        "message": null,
+        "name": null,
+        "output": null,
+        "output_ctx_id": null,
+        "priority": null,
+        "reason": null,
+        "seq": 5,
+        "status": null,
+        "task_id": "tsk_84b7b6c4293249e58dab2c9a23e8b870",
+        "timing": {
+          "decode_ms": 0,
+          "tok_per_s": 0.0,
+          "total_ms": 36,
+          "ttft_ms": 0
+        },
+        "tokens_done": null,
+        "tokens_total": null,
+        "ts_ms": 1797139206074,
+        "type": "task.cancelled",
+        "usage": {
+          "input_tokens": 614,
+          "input_tokens_details": {
+            "cache_write_tokens": 614,
+            "cached_tokens": 0
+          },
+          "kv_tier": null,
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 614
+        }
+      },
+      "completed": {
+        "arguments": null,
+        "call_id": null,
+        "code": null,
+        "delta": null,
+        "error_code": null,
+        "group_id": null,
+        "item": null,
+        "item_id": null,
+        "kind": null,
+        "message": null,
+        "name": null,
+        "output": [
+          {
+            "content": [
+              {
+                "text": "I'm sorry, but I can't help with that. Please provide more information",
+                "type": "output_text"
+              }
+            ],
+            "role": "assistant",
+            "type": "message"
+          }
+        ],
+        "output_ctx_id": "ctx_3f21f1cf65ea493ca4e506a080e9f7a2",
+        "priority": null,
+        "reason": null,
+        "seq": 19,
+        "status": "incomplete",
+        "task_id": "tsk_ed618070afff40a9b156059fa07c75f1",
+        "timing": {
+          "decode_ms": 0,
+          "tok_per_s": 0.0,
+          "total_ms": 91,
+          "ttft_ms": 14
+        },
+        "tokens_done": null,
+        "tokens_total": null,
+        "ts_ms": 1797139206013,
+        "type": "task.completed",
+        "usage": {
+          "input_tokens": 26,
+          "input_tokens_details": {
+            "cache_write_tokens": 18,
+            "cached_tokens": 8
+          },
+          "kv_tier": null,
+          "output_tokens": 16,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 42
+        }
+      },
+      "engine_state": {
+        "engine_epoch_id": "ep_e6658124aa754edbb60f9a9201b7be22",
+        "replicas": [
+          {
+            "active_slots": 0,
+            "counters": {
+              "cancellations_total": 4,
+              "deadlines_dropped_total": 0,
+              "preemptions_total": 1,
+              "starvation_promotions_total": 0
+            },
+            "estimated_ttft_ms": {},
+            "id": "cuda-0",
+            "kv_occupancy": {
+              "l15_entries": 0,
+              "l1_entries": 0,
+              "l1_pct": 0.0,
+              "l1_tokens": 0,
+              "l2_entries": 0
+            },
+            "max_slots": 2,
+            "models": [
+              "Qwen3-0.6B"
+            ],
+            "overload": false,
+            "preemption_mode": "pause_in_slot",
+            "prefill_queue_tokens": 0,
+            "starvation_policy": "wrr_floor",
+            "stored_contexts": 12,
+            "stored_responses": null,
+            "waiting_count": 0
+          }
+        ],
+        "ts_ms": 1797139205871
+      },
+      "handshake": {
+        "accepted_profiles": [
+          "oasp.core.v1"
+        ],
+        "engine_epoch_id": "ep_e6658124aa754edbb60f9a9201b7be22",
+        "engine_state": {
+          "engine_epoch_id": "ep_e6658124aa754edbb60f9a9201b7be22",
+          "replicas": [
+            {
+              "active_slots": 0,
+              "counters": {
+                "cancellations_total": 4,
+                "deadlines_dropped_total": 0,
+                "preemptions_total": 1,
+                "starvation_promotions_total": 0
+              },
+              "estimated_ttft_ms": {},
+              "id": "cuda-0",
+              "kv_occupancy": {
+                "l15_entries": 0,
+                "l1_entries": 0,
+                "l1_pct": 0.0,
+                "l1_tokens": 0,
+                "l2_entries": 0
+              },
+              "max_slots": 2,
+              "models": [
+                "Qwen3-0.6B"
+              ],
+              "overload": false,
+              "preemption_mode": "pause_in_slot",
+              "prefill_queue_tokens": 0,
+              "starvation_policy": "wrr_floor",
+              "stored_contexts": 12,
+              "stored_responses": null,
+              "waiting_count": 0
+            }
+          ],
+          "ts_ms": 1797139205864
+        },
+        "limits": {
+          "idempotency_ttl_ms": 900000,
+          "max_class": "interactive",
+          "max_priority": 255,
+          "replay_capacity_events": 64,
+          "replay_ttl_ms": 300000
+        },
+        "models": [
+          {
+            "context_window": 2048,
+            "id": "Qwen3-0.6B",
+            "kv_tiers": [
+              "l1"
+            ],
+            "modality": "llm",
+            "preemption_modes": [
+              "pause_in_slot"
+            ],
+            "supports_constraints": []
+          }
+        ],
+        "principal_id": "unix:uid:1000",
+        "protocol": "oasp/1.0-draft",
+        "server": {
+          "name": "ominix-ds4f-cuda",
+          "version": "0.1.0"
+        }
+      },
+      "reprioritized": {
+        "clamped": false,
+        "class": "background",
+        "priority": 20,
+        "task_id": "tsk_84b7b6c4293249e58dab2c9a23e8b870",
+        "updated": true
+      },
+      "status": "pass",
+      "transport": "uds"
+    }
+  ]
+}

@@ -1,0 +1,127 @@
+{
+  "model_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "thresholds_predeclared": {
+    "relative_l2_max": 0.02,
+    "max_abs_max": 1.0,
+    "greedy_top1_equal": true
+  },
+  "torch": "2.8.0+cu128",
+  "transformers": "4.56.1",
+  "dtype": "float32",
+  "device": "NVIDIA GeForce RTX 3090",
+  "attention_implementation": "eager",
+  "samples": 4,
+  "created_at_utc": "2026-12-13T05:18:41Z",
+  "results": [
+    {
+      "sample": 0,
+      "input_tokens": 19,
+      "input_sha256": "49ea3506baa5bbef8d5297904e9abc5aa124d0c7b480ef2fd2ffe815e005092a",
+      "variants": [
+        {
+          "chunk": 64,
+          "relative_l2": 2.2692086076858686e-06,
+          "max_abs": 3.5762786865234375e-05,
+          "mean_abs": 7.014595212240238e-06,
+          "rust_top1": 17,
+          "reference_top1": 17,
+          "greedy_equal": true,
+          "status": "pass"
+        },
+        {
+          "chunk": 2048,
+          "relative_l2": 2.2692086076858686e-06,
+          "max_abs": 3.5762786865234375e-05,
+          "mean_abs": 7.014595212240238e-06,
+          "rust_top1": 17,
+          "reference_top1": 17,
+          "greedy_equal": true,
+          "status": "pass"
+        }
+      ]
+    },
+    {
+      "sample": 1,
+      "input_tokens": 21,
+      "input_sha256": "f47a579be0609feb74391aa06b038e45ed38f11db6a8d7a3827ed1c4eb03f216",
+      "variants": [
+        {
+          "chunk": 64,
+          "relative_l2": 1.1339923275954789e-06,
+          "max_abs": 2.765655517578125e-05,
+          "mean_abs": 5.10625750393956e-06,
+          "rust_top1": 74393,
+          "reference_top1": 74393,
+          "greedy_equal": true,
+          "status": "pass"
+        },
+        {
+          "chunk": 2048,
+          "relative_l2": 1.1339923275954789e-06,
+          "max_abs": 2.765655517578125e-05,
+          "mean_abs": 5.10625750393956e-06,
+          "rust_top1": 74393,
+          "reference_top1": 74393,
+          "greedy_equal": true,
+          "status": "pass"
+        }
+      ]
+    },
+    {
+      "sample": 2,
+      "input_tokens": 21,
+      "input_sha256": "5f0e2d99c968b60104065c540dffdd4ccbb31d02e92b6812a963a3329058afa2",
+      "variants": [
+        {
+          "chunk": 64,
+          "relative_l2": 7.174223810579861e-07,
+          "max_abs": 2.09808349609375e-05,
+          "mean_abs": 3.2587172427156474e-06,
+          "rust_top1": 49896,
+          "reference_top1": 49896,
+          "greedy_equal": true,
+          "status": "pass"
+        },
+        {
+          "chunk": 2048,
+          "relative_l2": 7.174223810579861e-07,
+          "max_abs": 2.09808349609375e-05,
+          "mean_abs": 3.2587172427156474e-06,
+          "rust_top1": 49896,
+          "reference_top1": 49896,
+          "greedy_equal": true,
+          "status": "pass"
+        }
+      ]
+    },
+    {
+      "sample": 3,
+      "input_tokens": 506,
+      "input_sha256": "46f2cd08b62f8ab6a41692e6cc8b22a73fcbac349b0bc1aba214fdce817c3e4c",
+      "variants": [
+        {
+          "chunk": 64,
+          "relative_l2": 2.82515725302801e-06,
+          "max_abs": 4.76837158203125e-05,
+          "mean_abs": 7.667644240427762e-06,
+          "rust_top1": 334,
+          "reference_top1": 334,
+          "greedy_equal": true,
+          "status": "pass"
+        },
+        {
+          "chunk": 2048,
+          "relative_l2": 2.309335968675441e-06,
+          "max_abs": 3.528594970703125e-05,
+          "mean_abs": 6.28308771410957e-06,
+          "rust_top1": 334,
+          "reference_top1": 334,
+          "greedy_equal": true,
+          "status": "pass"
+        }
+      ]
+    }
+  ],
+  "status": "pass",
+  "boundary": "Teacher-forced last-position logits on 4 fixed prompts; not a model-quality or long-context certificate."
+}

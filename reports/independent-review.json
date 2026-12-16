@@ -1,0 +1,82 @@
+{
+  "version": "0.1.0",
+  "date": "2026-12-13",
+  "maturity": "L0",
+  "reviewer": "独立AI会话 /root/oasp_artifact_review",
+  "status": "pass_for_documented_L0_scope",
+  "human_signoff": "未发生",
+  "completed_static_review": {
+    "scope": "初版Rust core/SDK互操作静态审查",
+    "findings": [
+      "首token前终态ttft=null造成SDK丢终态",
+      "同连接重复attach导致live重复",
+      "未选中任务取消迟滞",
+      "replay/idem生命周期不一致",
+      "逻辑句柄保留和KV写入耦合",
+      "reprioritize结果形状与SDK不同"
+    ],
+    "resolution": "上述实现已修正，分别由SDK、重放/取消、短TTL、cold句柄用例覆盖；group/event和完整缓存矩阵列待补",
+    "execution": "独立会话只读，未编辑文件，未运行真机测试"
+  },
+  "scope": "v0.1.0 CUDA FP32 Qwen3-0.6B开发原型已测范围",
+  "acceptance_questions": {
+    "reader_action": "按Runbook复现单卡Qwen3-0.6B的Rust/CUDA推理与OASP生命周期，评审后续协议、设备和DS4F适配",
+    "verifier": "主Codex AI执行真机和浏览器检查，独立AI会话阅读并复算证据；研发、设备/模型负责人和实际人工审阅者待定",
+    "pass_evidence": "24主行为+5边界+SDK WS/UDS两通道+8次数值比较达到断言和预设门槛；另5Rust/10盘点单元测试，未覆盖项列明"
+  },
+  "actual_review": {
+    "documents_read": [
+      "index.html",
+      "README.md",
+      "docs/DESIGN.md",
+      "docs/RUNBOOK.md",
+      "docs/ADAPTATION_TEST_MATRIX.md",
+      "reports/acceptance.json"
+    ],
+    "raw_numeric_pairs_recalculated": 8,
+    "logits_per_pair": 151936,
+    "source_baseline_files_checked": 17,
+    "benchmark_pairs_output_equal": 5,
+    "benchmark_medians_ms": [
+      123,
+      17
+    ],
+    "benchmark_samples_per_condition": 5,
+    "numeric_worst_relative_l2_approx": 2.8252e-06,
+    "numeric_worst_max_abs_approx": 4.7684e-05,
+    "reviewer_reran_gpu_or_browser_tests": false
+  },
+  "final_findings": [
+    {
+      "issue": "内部首token计时原先写成任务接收起计，未区分模板/分词/准入前耗时",
+      "resolution": "明确从Runtime建Task/入队起，不是传输入口t_received完整TTFT，完整入口计时列待补",
+      "verified_after_fix": true
+    },
+    {
+      "issue": "eager预热连续占用worker，取消扫描并非覆盖每个warm forward边界",
+      "resolution": "收窄为任务执行轮次边界；并发eager预热下取消/优先级响应未测，加入HTML/设计/矩阵",
+      "verified_after_fix": true
+    }
+  ],
+  "blocking_findings_remaining": [],
+  "conclusion": "可按v0.1.0/L0 CUDA FP32开发原型已测范围交付，不构成人工签核、完整OASP认证或生产发布验收",
+  "full_oasp_or_production_approval": false,
+  "report_revision": "r1.1",
+  "editorial_review": {
+    "report_revision": "r1.1",
+    "status": "pass_for_documented_L0_scope",
+    "reviewer": "独立AI会话 /root/oasp_artifact_review",
+    "documents_checked": [
+      "index.html",
+      "README.md",
+      "docs/DESIGN.md",
+      "reports/report-data.json",
+      "reports/browser-results.json",
+      "reports/editions/r1.0"
+    ],
+    "findings": [],
+    "conclusion": "陈述式描述、版本区分、实测指标、计时范围和后续验证状态一致；三项验收口径清晰",
+    "gpu_or_browser_tests_rerun_by_reviewer": false,
+    "human_signoff": "未发生"
+  }
+}

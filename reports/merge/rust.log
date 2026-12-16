@@ -1,0 +1,13 @@
+   Compiling ominix-ds4f-cuda v0.2.0 (/Users/chenxiang/GAAC/OminiX-ds4f-Cuda)
+    Finished `test` profile [unoptimized] target(s) in 1.37s
+     Running unittests src/main.rs (/tmp/ominix-merge.vHPPmK/target/debug/deps/ominix_ds4f_cuda-0428821be3933542)
+
+running 5 tests
+test runtime::tests::cross_principal_access_requires_acl ... ok
+test runtime::tests::priority_defaults_and_ceilings ... ok
+test backend::tests::tool_output_is_normalized_without_executing_it ... ok
+test runtime::tests::cache_budget_is_real_token_accounting ... ok
+test backend::tests::multimodal_input_is_explicitly_rejected ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -1,0 +1,1303 @@
+{
+  "version": "0.1.0",
+  "maturity": "L0",
+  "environment": "single RTX 3090; real Rust/Candle CUDA FP32 Qwen3-0.6B",
+  "finished_at_utc": "2026-12-13T05:20:05Z",
+  "summary": {
+    "pass": 24
+  },
+  "tests": [
+    {
+      "id": "CORE-01-real-cuda-handshake",
+      "status": "pass",
+      "detail": {
+        "accepted_profiles": [
+          "oasp.core.v1"
+        ],
+        "engine_epoch_id": "ep_e6658124aa754edbb60f9a9201b7be22",
+        "engine_state": {
+          "engine_epoch_id": "ep_e6658124aa754edbb60f9a9201b7be22",
+          "implementation": {
+            "backend": "candle_cuda_f32",
+            "continuous_batching": false,
+            "real_model": true,
+            "scheduler_status": "experimental",
+            "tier_migration": false
+          },
+          "replicas": [
+            {
+              "active_slots": 0,
+              "counters": {
+                "cancellations_total": 0,
+                "cuda_forward_calls": 0,
+                "decode_steps_total": 0,
+                "preemptions_total": 0,
+                "prefill_tokens_total": 0,
+                "reused_tokens_total": 0,
+                "starvation_promotions_total": 0
+              },
+              "id": "cuda-0",
+              "kv_occupancy": {
+                "cached_tokens": 0,
+                "l1_entries": 0,
+                "l1_pct": 0.0,
+                "l1_tokens": 0,
+                "logical_estimated_bytes": 0
+              },
+              "max_slots": 2,
+              "models": [
+                "Qwen3-0.6B"
+              ],
+              "overload": false,
+              "preemption_mode": "pause_in_slot",
+              "prefill_queue_tokens": 0,
+              "starvation_policy": "wrr_floor",
+              "stored_contexts": 0,
+              "waiting_count": 0
+            }
+          ],
+          "ts_ms": 1797139197168
+        },
+        "experimental_features": [
+          "priority_chunk_scheduler",
+          "group_coordination",
+          "pin_leases"
+        ],
+        "limits": {
+          "idempotency_ttl_ms": 900000,
+          "max_class": "interactive",
+          "max_pinned_tokens": 4096,
+          "max_priority": 255,
+          "replay_capacity_events": 64,
+          "replay_ttl_ms": 300000
+        },
+        "models": [
+          {
+            "context_window": 2048,
+            "id": "Qwen3-0.6B",
+            "kv_tiers": [
+              "l1"
+            ],
+            "modality": "llm",
+            "preemption_modes": [
+              "pause_in_slot"
+            ],
+            "supports_constraints": []
+          }
+        ],
+        "principal_id": "alice",
+        "protocol": "oasp/1.0-draft",
+        "server": {
+          "name": "ominix-ds4f-cuda",
+          "version": "0.1.0"
+        }
+      },
+      "seconds": 0.0
+    },
+    {
+      "id": "CUDA-01-real-text-generation",
+      "status": "pass",
+      "detail": {
+        "cache_retention": {
+          "handle_retained": true,
+          "kv_retained": false,
+          "reason": "kv_write_disabled"
+        },
+        "kv_tier": "cold",
+        "output": [
+          {
+            "content": [
+              {
+                "text": "2 + 2 = 4.",
+                "type": "output_text"
+              }
+            ],
+            "role": "assistant",
+            "type": "message"
+          }
+        ],
+        "output_ctx_id": "ctx_1f50e41d35d348fdbc3d84635b5588fa",
+        "seq": 11,
+        "status": "completed",
+        "task_id": "tsk_30f2eb7d642244ffaed97f30c5391d5f",
+        "timing": {
+          "total_ms": 86,
+          "ttft_ms": 45
+        },
+        "ts_ms": 1797139197428,
+        "type": "task.completed",
+        "usage": {
+          "input_tokens": 22,
+          "input_tokens_details": {
+            "cache_write_tokens": 22,
+            "cached_tokens": 0
+          },
+          "output_tokens": 9,
+          "total_tokens": 31
+        }
+      },
+      "seconds": 0.109
+    },
+    {
+      "id": "CTX-01-eager-native-kv",
+      "status": "pass",
+      "detail": {
+        "cached_tokens": 501,
+        "ctx_id": "ctx_8b7601f29f844f299c7ea06eca9348e8",
+        "deduplicated": false,
+        "model": "Qwen3-0.6B",
+        "parent_ctx_id": null,
+        "replica_id": "cuda-0",
+        "reused_tokens": 0,
+        "tier": "l1",
+        "token_count": 502
+      },
+      "seconds": 0.121
+    },
+    {
+      "id": "CORE-02-concurrent-idempotency",
+      "status": "pass",
+      "detail": {
+        "duplicates": 7,
+        "new_forward_calls": 1,
+        "warm_duplicate": {
+          "cached_tokens": 501,
+          "ctx_id": "ctx_8b7601f29f844f299c7ea06eca9348e8",
+          "deduplicated": true,
+          "model": "Qwen3-0.6B",
+          "parent_ctx_id": null,
+          "replica_id": "cuda-0",
+          "reused_tokens": 0,
+          "tier": "l1",
+          "token_count": 502
+        }
+      },
+      "seconds": 0.476
+    },
+    {
+      "id": "CTX-02-fork-reuse-and-output-equality",
+      "status": "pass",
+      "detail": {
+        "warm": {
+          "cache_retention": {
+            "handle_retained": true,
+            "kv_retained": false,
+            "reason": "kv_write_disabled"
+          },
+          "kv_tier": "cold",
+          "output": [
+            {
+              "content": [
+                {
+                  "text": "TCP stands for **Transmission Control Protocol**, which is a fundamental protocol used in the",
+                  "type": "output_text"
+                }
+              ],
+              "role": "assistant",
+              "type": "message"
+            }
+          ],
+          "output_ctx_id": "ctx_af8b2946465c4df3af06ed9e863e13d6",
+          "seq": 19,
+          "status": "incomplete",
+          "task_id": "tsk_57a5209c4dd74d3fbdc5e43814a6be69",
+          "timing": {
+            "total_ms": 119,
+            "ttft_ms": 19
+          },
+          "ts_ms": 1797139198174,
+          "type": "task.completed",
+          "usage": {
+            "input_tokens": 519,
+            "input_tokens_details": {
+              "cache_write_tokens": 18,
+              "cached_tokens": 501
+            },
+            "output_tokens": 16,
+            "total_tokens": 535
+          }
+        },
+        "cold": {
+          "cache_retention": {
+            "handle_retained": true,
+            "kv_retained": false,
+            "reason": "kv_write_disabled"
+          },
+          "kv_tier": "cold",
+          "output": [
+            {
+              "content": [
+                {
+                  "text": "TCP stands for **Transmission Control Protocol**, which is a fundamental protocol used in the",
+                  "type": "output_text"
+                }
+              ],
+              "role": "assistant",
+              "type": "message"
+            }
+          ],
+          "output_ctx_id": "ctx_3ccc865b9f1d4d43a110594665e63d2d",
+          "seq": 27,
+          "status": "incomplete",
+          "task_id": "tsk_4934d2ed392340fdbe3d7974c76d0206",
+          "timing": {
+            "total_ms": 222,
+            "ttft_ms": 124
+          },
+          "ts_ms": 1797139198406,
+          "type": "task.completed",
+          "usage": {
+            "input_tokens": 519,
+            "input_tokens_details": {
+              "cache_write_tokens": 519,
+              "cached_tokens": 0
+            },
+            "output_tokens": 16,
+            "total_tokens": 535
+          }
+        },
+        "parent_after_branches": {
+          "cached_tokens": 501,
+          "children_count": 2,
+          "ctx_id": "ctx_8b7601f29f844f299c7ea06eca9348e8",
+          "model": "Qwen3-0.6B",
+          "owner_principal_id": "alice",
+          "parent_ctx_id": null,
+          "pinned_until_ms": 0,
+          "replica_id": "cuda-0",
+          "tier": "l1",
+          "token_count": 502
+        }
+      },
+      "seconds": 0.395
+    },
+    {
+      "id": "CTX-03-cow-tree-lazy-cascade",
+      "status": "pass",
+      "detail": {
+        "child": {
+          "cached_tokens": 508,
+          "ctx_id": "ctx_1308def3a749496285d485c69a6853c8",
+          "deduplicated": false,
+          "model": "Qwen3-0.6B",
+          "parent_ctx_id": "ctx_8b7601f29f844f299c7ea06eca9348e8",
+          "replica_id": "cuda-0",
+          "reused_tokens": 501,
+          "tier": "l1",
+          "token_count": 509
+        },
+        "lazy": {
+          "cached_tokens": 0,
+          "ctx_id": "ctx_e053a1e8cf764a5bb8b3c3cb94415323",
+          "deduplicated": false,
+          "model": "Qwen3-0.6B",
+          "parent_ctx_id": "ctx_1308def3a749496285d485c69a6853c8",
+          "replica_id": "cuda-0",
+          "reused_tokens": 508,
+          "tier": "cold",
+          "token_count": 520
+        },
+        "drop": {
+          "deleted": true,
+          "dropped_ids": [
+            "ctx_1308def3a749496285d485c69a6853c8",
+            "ctx_e053a1e8cf764a5bb8b3c3cb94415323"
+          ],
+          "freed_tokens_est": 1029
+        }
+      },
+      "seconds": 0.049
+    },
+    {
+      "id": "AUTH-01-acl-and-pin-quota",
+      "status": "pass",
+      "detail": {
+        "foreign_operations_denied": 3,
+        "pin_quota_denied": true
+      },
+      "seconds": 0.085
+    },
+    {
+      "id": "CTX-04-pin-and-truthful-tier-hint",
+      "status": "pass",
+      "detail": {
+        "pin": {
+          "ctx_id": "ctx_8b7601f29f844f299c7ea06eca9348e8",
+          "ok": true,
+          "pinned_until_ms": 1797139199060,
+          "tier": "l1"
+        },
+        "hint": {
+          "applied": false,
+          "ctx_id": "ctx_8b7601f29f844f299c7ea06eca9348e8",
+          "ok": true,
+          "reason": "physical tier migration not implemented; no residency change reported",
+          "tier": "l1"
+        },
+        "note": "No automatic tier eviction claimed"
+      },
+      "seconds": 0.035
+    },
+    {
+      "id": "CORE-03-task-submit-idempotency",
+      "status": "pass",
+      "detail": {
+        "task_ids_created": 1,
+        "duplicate_replies": 5,
+        "observed_event_count": 28
+      },
+      "seconds": 0.114
+    },
+    {
+      "id": "SCHED-01-cancel-stops-cuda-work",
+      "status": "pass",
+      "detail": {
+        "ack": {
+          "already_terminal": false,
+          "cancelled": true,
+          "task_id": "tsk_73a53b354b444ded9e18327ce56fc3cb"
+        },
+        "terminal": {
+          "kv_tier": "l1",
+          "seq": 4,
+          "task_id": "tsk_73a53b354b444ded9e18327ce56fc3cb",
+          "timing": {
+            "total_ms": 24
+          },
+          "ts_ms": 1797139198735,
+          "type": "task.cancelled",
+          "usage": {
+            "input_tokens": 374,
+            "input_tokens_details": {
+              "cache_write_tokens": 374,
+              "cached_tokens": 0
+            },
+            "output_tokens": 0,
+            "total_tokens": 374
+          }
+        },
+        "no_further_device_work": true
+      },
+      "seconds": 0.401
+    },
+    {
+      "id": "AUTH-02-priority-ceiling",
+      "status": "pass",
+      "detail": {
+        "submit": {
+          "deduplicated": false,
+          "effective_schedule": {
+            "clamped": true,
+            "class": "batch",
+            "preemptible": true,
+            "priority": 100
+          },
+          "estimated_ttft_ms": 28,
+          "replica_id": "cuda-0",
+          "state": "queued",
+          "task_id": "tsk_225ec053015346c694a5ffa72d3aa7bf"
+        },
+        "reprioritize": {
+          "clamped": true,
+          "class": "batch",
+          "effective_schedule": {
+            "class": "batch",
+            "priority": 100
+          },
+          "priority": 100,
+          "task_id": "tsk_225ec053015346c694a5ffa72d3aa7bf",
+          "updated": true
+        }
+      },
+      "seconds": 0.074
+    },
+    {
+      "id": "SCHED-02-chunk-preempt-resume",
+      "status": "pass",
+      "detail": {
+        "low_task": "tsk_497b53ea10c74081b5b46c2554315613",
+        "high_task": "tsk_9cfc4976dc7d4f23a50beb2008cc0151",
+        "low_events": [
+          "task.queued",
+          "task.prefilling",
+          "task.prefilling",
+          "task.preempted",
+          "task.resumed",
+          "task.prefilling",
+          "task.prefilling",
+          "task.prefilling",
+          "task.prefilling",
+          "task.prefilling",
+          "task.prefilling",
+          "task.prefilling",
+          "task.prefilling",
+          "task.prefilling",
+          "task.prefilling",
+          "task.prefilling",
+          "task.delta",
+          "task.delta",
+          "task.delta",
+          "task.delta",
+          "task.delta",
+          "task.delta",
+          "task.delta",
+          "task.delta",
+          "task.delta",
+          "task.delta",
+          "task.delta",
+          "task.delta",
+          "task.completed"
+        ],
+        "high_terminal_ms": 1797139199255,
+        "low_terminal_ms": 1797139199508
+      },
+      "seconds": 0.329
+    },
+    {
+      "id": "SCHED-03-deadline-reject-and-abort",
+      "status": "pass",
+      "detail": {
+        "admission": {
+          "error": {
+            "code": -32020,
+            "data": {
+              "deadline_ms": 0,
+              "estimated_ms": 50,
+              "phase": "admission"
+            },
+            "message": "deadline_unachievable"
+          },
+          "id": 33,
+          "jsonrpc": "2.0"
+        },
+        "runtime": {
+          "code": -32020,
+          "kv_tier": "l1",
+          "phase": "decode",
+          "seq": 3,
+          "task_id": "tsk_0e98f60b57e942ff9703b8c490f983a2",
+          "timing": {
+            "total_ms": 13
+          },
+          "ts_ms": 1797139199542,
+          "type": "task.deadline_missed",
+          "usage": {
+            "input_tokens": 18,
+            "input_tokens_details": {
+              "cache_write_tokens": 18,
+              "cached_tokens": 0
+            },
+            "output_tokens": 0,
+            "total_tokens": 18
+          }
+        }
+      },
+      "seconds": 0.067
+    },
+    {
+      "id": "LIMIT-01-explicit-capability-errors",
+      "status": "pass",
+      "detail": {
+        "context_overflow": {
+          "error": {
+            "code": -32022,
+            "data": {
+              "context_window": 2048,
+              "token_count": 2114
+            },
+            "message": "context_window_exceeded"
+          },
+          "id": 35,
+          "jsonrpc": "2.0"
+        },
+        "unsupported_checkpoint": {
+          "error": {
+            "code": -32601,
+            "data": null,
+            "message": "checkpoint_l15 is not implemented"
+          },
+          "id": 36,
+          "jsonrpc": "2.0"
+        },
+        "sampling_rejected": {
+          "error": {
+            "code": -32602,
+            "data": null,
+            "message": "v0.1 supports greedy plain text generation only"
+          },
+          "id": 37,
+          "jsonrpc": "2.0"
+        }
+      },
+      "seconds": 0.039
+    },
+    {
+      "id": "CORE-04-reconnect-exact-replay",
+      "status": "pass",
+      "detail": {
+        "cursor": 9,
+        "attach": {
+          "earliest_seq": 1,
+          "latest_seq": 37,
+          "replayed": 28,
+          "state": "generating",
+          "task_id": "tsk_18481e0972b444e3bd18877639f6cb9c"
+        },
+        "resumed_sequences": [
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          48,
+          49,
+          50,
+          51
+        ],
+        "acl_denied": true
+      },
+      "seconds": 0.444
+    },
+    {
+      "id": "CORE-05-same-connection-attach-no-live-duplicates",
+      "status": "pass",
+      "detail": {
+        "live_events_after_second_attach": 47,
+        "unique": true,
+        "terminal": "task.completed"
+      },
+      "seconds": 0.359
+    },
+    {
+      "id": "CORE-06-expired-and-future-cursors",
+      "status": "pass",
+      "detail": {
+        "terminal_seq": 131,
+        "expired": {
+          "error": {
+            "code": -32013,
+            "data": {
+              "earliest_seq": 68,
+              "latest_seq": 131
+            },
+            "message": "replay_cursor_expired"
+          },
+          "id": 42,
+          "jsonrpc": "2.0"
+        },
+        "future": {
+          "error": {
+            "code": -32602,
+            "data": null,
+            "message": "future cursor"
+          },
+          "id": 43,
+          "jsonrpc": "2.0"
+        }
+      },
+      "seconds": 0.717
+    },
+    {
+      "id": "CORE-07-uds-ws-cross-transport",
+      "status": "pass",
+      "detail": {
+        "transport": "UDS -> WS",
+        "principal": "unix:uid:1000",
+        "mode": "0o600",
+        "attach": {
+          "earliest_seq": 1,
+          "latest_seq": 19,
+          "replayed": 19,
+          "state": "completed",
+          "task_id": "tsk_e8ed8897087d48b7a4354efb98ac951f"
+        }
+      },
+      "seconds": 0.307
+    },
+    {
+      "id": "GROUP-01-all-requires-seal",
+      "status": "pass",
+      "detail": {
+        "before_seal": {
+          "active": 0,
+          "cancelled": 0,
+          "completed": 2,
+          "expected_members": null,
+          "failed": 0,
+          "group_id": "grp_2c3b504ff133498291ab47b3ec79983b",
+          "policy": "all",
+          "reason": null,
+          "sealed": false,
+          "state": "open",
+          "total": 2,
+          "total_members": 2,
+          "winner_task_ids": []
+        },
+        "after_seal": {
+          "active": 0,
+          "cancelled": 0,
+          "completed": 2,
+          "expected_members": null,
+          "failed": 0,
+          "group_id": "grp_2c3b504ff133498291ab47b3ec79983b",
+          "policy": "all",
+          "reason": null,
+          "sealed": true,
+          "state": "satisfied",
+          "total": 2,
+          "total_members": 2,
+          "winner_task_ids": [
+            "tsk_81997af43b3c4d5a86554c8bf4ca3516",
+            "tsk_3da1057f56a94606afdbf3206e803cd8"
+          ]
+        }
+      },
+      "seconds": 0.183
+    },
+    {
+      "id": "GROUP-02-race-early-close",
+      "status": "pass",
+      "detail": {
+        "early_satisfied": {
+          "active": 0,
+          "cancelled": 0,
+          "completed": 1,
+          "expected_members": 3,
+          "failed": 0,
+          "group_id": "grp_60e70d87c10f4237ab60d1697f4476bb",
+          "policy": "race",
+          "reason": null,
+          "sealed": true,
+          "state": "satisfied",
+          "total": 1,
+          "total_members": 1,
+          "winner_task_ids": [
+            "tsk_6ef37381621e43f78d072748cda099ff"
+          ]
+        },
+        "late_member": {
+          "error": {
+            "code": -32014,
+            "data": null,
+            "message": "group_closed"
+          },
+          "id": 52,
+          "jsonrpc": "2.0"
+        },
+        "note": "max-token incomplete counts as execution completion; no quality claim"
+      },
+      "seconds": 0.093
+    },
+    {
+      "id": "GROUP-03-quorum-and-impossible",
+      "status": "pass",
+      "detail": {
+        "quorum_satisfied": {
+          "active": 0,
+          "cancelled": 1,
+          "completed": 2,
+          "expected_members": 3,
+          "failed": 0,
+          "group_id": "grp_31cb80b206ca4229b0753c6ae0dcd736",
+          "policy": {
+            "quorum": 2
+          },
+          "reason": null,
+          "sealed": true,
+          "state": "satisfied",
+          "total": 3,
+          "total_members": 3,
+          "winner_task_ids": [
+            "tsk_54aac58e2fbf4a4bb292424a450de011",
+            "tsk_965cd5e9953243d384471848d545fdeb"
+          ]
+        },
+        "impossible_quorum": {
+          "active": 0,
+          "cancelled": 1,
+          "completed": 0,
+          "expected_members": 2,
+          "failed": 0,
+          "group_id": "grp_7a5d86d8bad74811a0b8d5f3fac314f8",
+          "policy": {
+            "quorum": 2
+          },
+          "reason": "quorum_unreachable",
+          "sealed": true,
+          "state": "failed",
+          "total": 1,
+          "total_members": 1,
+          "winner_task_ids": []
+        }
+      },
+      "seconds": 0.198
+    },
+    {
+      "id": "HTTP-01-responses-warm-previous-id",
+      "status": "pass",
+      "detail": {
+        "warm": {
+          "id": "ctx_12399fb38cb946529e91df2f6a1cf76d",
+          "object": "response",
+          "output": [],
+          "status": "completed",
+          "usage": {
+            "input_tokens": 11,
+            "input_tokens_details": {
+              "cached_tokens": 10
+            },
+            "kv_tier": "l1",
+            "output_tokens": 0,
+            "total_tokens": 11
+          }
+        },
+        "response": {
+          "id": "tsk_deb941f0770d4260acfe025609e347c7",
+          "model": "Qwen3-0.6B",
+          "object": "response",
+          "output": [
+            {
+              "content": [
+                {
+                  "text": "The code is **BLUE**.",
+                  "type": "output_text"
+                }
+              ],
+              "role": "assistant",
+              "type": "message"
+            }
+          ],
+          "status": "completed",
+          "timing": {
+            "total_ms": 50,
+            "ttft_ms": 14
+          },
+          "usage": {
+            "input_tokens": 28,
+            "input_tokens_details": {
+              "cache_write_tokens": 18,
+              "cached_tokens": 10
+            },
+            "kv_tier": "l1",
+            "output_tokens": 8,
+            "total_tokens": 36
+          }
+        },
+        "followup": {
+          "id": "tsk_61ee8fe5d49847598d33f30ed202b34c",
+          "model": "Qwen3-0.6B",
+          "object": "response",
+          "output": [
+            {
+              "content": [
+                {
+                  "text": "The code is **BLUE**.",
+                  "type": "output_text"
+                }
+              ],
+              "role": "assistant",
+              "type": "message"
+            }
+          ],
+          "status": "completed",
+          "timing": {
+            "total_ms": 53,
+            "ttft_ms": 16
+          },
+          "usage": {
+            "input_tokens": 48,
+            "input_tokens_details": {
+              "cache_write_tokens": 48,
+              "cached_tokens": 0
+            },
+            "kv_tier": "cold",
+            "output_tokens": 8,
+            "total_tokens": 56
+          }
+        },
+        "deleted": {
+          "deleted": true,
+          "dropped_ids": [
+            "ctx_12399fb38cb946529e91df2f6a1cf76d"
+          ],
+          "freed_tokens_est": 11
+        }
+      },
+      "seconds": 1.143
+    },
+    {
+      "id": "HTTP-02-real-sse-and-close",
+      "status": "pass",
+      "detail": {
+        "sse_events": [
+          {
+            "delta": "Hello",
+            "type": "response.output_text.delta"
+          },
+          {
+            "delta": "!",
+            "type": "response.output_text.delta"
+          },
+          {
+            "delta": " How",
+            "type": "response.output_text.delta"
+          },
+          {
+            "delta": " can",
+            "type": "response.output_text.delta"
+          },
+          {
+            "delta": " I",
+            "type": "response.output_text.delta"
+          },
+          {
+            "delta": " assist",
+            "type": "response.output_text.delta"
+          },
+          {
+            "delta": " you",
+            "type": "response.output_text.delta"
+          },
+          {
+            "delta": " today",
+            "type": "response.output_text.delta"
+          },
+          {
+            "response": {
+              "id": "tsk_8de5601148ab4967824f045a6e8a1e45",
+              "model": "Qwen3-0.6B",
+              "object": "response",
+              "output": [
+                {
+                  "content": [
+                    {
+                      "text": "Hello! How can I assist you today",
+                      "type": "output_text"
+                    }
+                  ],
+                  "role": "assistant",
+                  "type": "message"
+                }
+              ],
+              "status": "incomplete",
+              "timing": {
+                "total_ms": 49,
+                "ttft_ms": 13
+              },
+              "usage": {
+                "input_tokens": 15,
+                "input_tokens_details": {
+                  "cache_write_tokens": 15,
+                  "cached_tokens": 0
+                },
+                "kv_tier": "cold",
+                "output_tokens": 8,
+                "total_tokens": 23
+              }
+            },
+            "type": "response.incomplete"
+          }
+        ],
+        "stream_closed_after_terminal": true
+      },
+      "seconds": 0.305
+    },
+    {
+      "id": "BENCH-01-paired-prefix-reuse",
+      "status": "pass",
+      "detail": {
+        "samples": 10,
+        "conditions": "N=1; 16 output token cap; same warm-loaded engine; alternating cache-read order"
+      },
+      "seconds": 1.766
+    }
+  ],
+  "benchmark_samples": [
+    {
+      "repeat": 0,
+      "cache_read": false,
+      "client_total_ms": 233.754,
+      "timing": {
+        "total_ms": 224,
+        "ttft_ms": 125
+      },
+      "usage": {
+        "input_tokens": 522,
+        "input_tokens_details": {
+          "cache_write_tokens": 522,
+          "cached_tokens": 0
+        },
+        "output_tokens": 16,
+        "total_tokens": 538
+      },
+      "task_id": "tsk_15c9b0c0ed9d463d97d32faaa7dba4cb",
+      "output": [
+        {
+          "content": [
+            {
+              "text": "A database index is a structured data structure that organizes and indexes data for efficient",
+              "type": "output_text"
+            }
+          ],
+          "role": "assistant",
+          "type": "message"
+        }
+      ]
+    },
+    {
+      "repeat": 0,
+      "cache_read": true,
+      "client_total_ms": 124.096,
+      "timing": {
+        "total_ms": 115,
+        "ttft_ms": 18
+      },
+      "usage": {
+        "input_tokens": 522,
+        "input_tokens_details": {
+          "cache_write_tokens": 21,
+          "cached_tokens": 501
+        },
+        "output_tokens": 16,
+        "total_tokens": 538
+      },
+      "task_id": "tsk_0374abde7f4d4947acbd6104f7156b73",
+      "output": [
+        {
+          "content": [
+            {
+              "text": "A database index is a structured data structure that organizes and indexes data for efficient",
+              "type": "output_text"
+            }
+          ],
+          "role": "assistant",
+          "type": "message"
+        }
+      ]
+    },
+    {
+      "repeat": 1,
+      "cache_read": true,
+      "client_total_ms": 123.448,
+      "timing": {
+        "total_ms": 115,
+        "ttft_ms": 17
+      },
+      "usage": {
+        "input_tokens": 522,
+        "input_tokens_details": {
+          "cache_write_tokens": 21,
+          "cached_tokens": 501
+        },
+        "output_tokens": 16,
+        "total_tokens": 538
+      },
+      "task_id": "tsk_7c6483b71c4e4d4d9dff619885ae9dce",
+      "output": [
+        {
+          "content": [
+            {
+              "text": "A database index is a structured data structure that organizes and indexes data for efficient",
+              "type": "output_text"
+            }
+          ],
+          "role": "assistant",
+          "type": "message"
+        }
+      ]
+    },
+    {
+      "repeat": 1,
+      "cache_read": false,
+      "client_total_ms": 228.785,
+      "timing": {
+        "total_ms": 220,
+        "ttft_ms": 123
+      },
+      "usage": {
+        "input_tokens": 522,
+        "input_tokens_details": {
+          "cache_write_tokens": 522,
+          "cached_tokens": 0
+        },
+        "output_tokens": 16,
+        "total_tokens": 538
+      },
+      "task_id": "tsk_1f55454bb998437580d75be9bd86fb88",
+      "output": [
+        {
+          "content": [
+            {
+              "text": "A database index is a structured data structure that organizes and indexes data for efficient",
+              "type": "output_text"
+            }
+          ],
+          "role": "assistant",
+          "type": "message"
+        }
+      ]
+    },
+    {
+      "repeat": 2,
+      "cache_read": false,
+      "client_total_ms": 227.875,
+      "timing": {
+        "total_ms": 219,
+        "ttft_ms": 122
+      },
+      "usage": {
+        "input_tokens": 522,
+        "input_tokens_details": {
+          "cache_write_tokens": 522,
+          "cached_tokens": 0
+        },
+        "output_tokens": 16,
+        "total_tokens": 538
+      },
+      "task_id": "tsk_dc143d5f46fa4671aea94bdc31428a60",
+      "output": [
+        {
+          "content": [
+            {
+              "text": "A database index is a structured data structure that organizes and indexes data for efficient",
+              "type": "output_text"
+            }
+          ],
+          "role": "assistant",
+          "type": "message"
+        }
+      ]
+    },
+    {
+      "repeat": 2,
+      "cache_read": true,
+      "client_total_ms": 122.148,
+      "timing": {
+        "total_ms": 114,
+        "ttft_ms": 17
+      },
+      "usage": {
+        "input_tokens": 522,
+        "input_tokens_details": {
+          "cache_write_tokens": 21,
+          "cached_tokens": 501
+        },
+        "output_tokens": 16,
+        "total_tokens": 538
+      },
+      "task_id": "tsk_912dbd217dbb4a3b89747396cb38ad9a",
+      "output": [
+        {
+          "content": [
+            {
+              "text": "A database index is a structured data structure that organizes and indexes data for efficient",
+              "type": "output_text"
+            }
+          ],
+          "role": "assistant",
+          "type": "message"
+        }
+      ]
+    },
+    {
+      "repeat": 3,
+      "cache_read": true,
+      "client_total_ms": 123.871,
+      "timing": {
+        "total_ms": 115,
+        "ttft_ms": 17
+      },
+      "usage": {
+        "input_tokens": 522,
+        "input_tokens_details": {
+          "cache_write_tokens": 21,
+          "cached_tokens": 501
+        },
+        "output_tokens": 16,
+        "total_tokens": 538
+      },
+      "task_id": "tsk_1ac7a4c1e8d5492e8a8f9cc87e2b232e",
+      "output": [
+        {
+          "content": [
+            {
+              "text": "A database index is a structured data structure that organizes and indexes data for efficient",
+              "type": "output_text"
+            }
+          ],
+          "role": "assistant",
+          "type": "message"
+        }
+      ]
+    },
+    {
+      "repeat": 3,
+      "cache_read": false,
+      "client_total_ms": 228.8,
+      "timing": {
+        "total_ms": 220,
+        "ttft_ms": 123
+      },
+      "usage": {
+        "input_tokens": 522,
+        "input_tokens_details": {
+          "cache_write_tokens": 522,
+          "cached_tokens": 0
+        },
+        "output_tokens": 16,
+        "total_tokens": 538
+      },
+      "task_id": "tsk_ca3cc35782da4f1686edf864bec86e09",
+      "output": [
+        {
+          "content": [
+            {
+              "text": "A database index is a structured data structure that organizes and indexes data for efficient",
+              "type": "output_text"
+            }
+          ],
+          "role": "assistant",
+          "type": "message"
+        }
+      ]
+    },
+    {
+      "repeat": 4,
+      "cache_read": false,
+      "client_total_ms": 230.033,
+      "timing": {
+        "total_ms": 221,
+        "ttft_ms": 124
+      },
+      "usage": {
+        "input_tokens": 522,
+        "input_tokens_details": {
+          "cache_write_tokens": 522,
+          "cached_tokens": 0
+        },
+        "output_tokens": 16,
+        "total_tokens": 538
+      },
+      "task_id": "tsk_2cb8a256caea4bc48cac399a1af516c5",
+      "output": [
+        {
+          "content": [
+            {
+              "text": "A database index is a structured data structure that organizes and indexes data for efficient",
+              "type": "output_text"
+            }
+          ],
+          "role": "assistant",
+          "type": "message"
+        }
+      ]
+    },
+    {
+      "repeat": 4,
+      "cache_read": true,
+      "client_total_ms": 123.352,
+      "timing": {
+        "total_ms": 114,
+        "ttft_ms": 17
+      },
+      "usage": {
+        "input_tokens": 522,
+        "input_tokens_details": {
+          "cache_write_tokens": 21,
+          "cached_tokens": 501
+        },
+        "output_tokens": 16,
+        "total_tokens": 538
+      },
+      "task_id": "tsk_33b0b90318844c7a83d8a25657dea093",
+      "output": [
+        {
+          "content": [
+            {
+              "text": "A database index is a structured data structure that organizes and indexes data for efficient",
+              "type": "output_text"
+            }
+          ],
+          "role": "assistant",
+          "type": "message"
+        }
+      ]
+    }
+  ],
+  "final_engine_state": {
+    "engine_epoch_id": "ep_e6658124aa754edbb60f9a9201b7be22",
+    "implementation": {
+      "backend": "candle_cuda_f32",
+      "continuous_batching": false,
+      "real_model": true,
+      "scheduler_status": "experimental",
+      "tier_migration": false
+    },
+    "replicas": [
+      {
+        "active_slots": 0,
+        "counters": {
+          "cancellations_total": 3,
+          "cuda_forward_calls": 641,
+          "decode_steps_total": 534,
+          "preemptions_total": 1,
+          "prefill_tokens_total": 5209,
+          "reused_tokens_total": 4018,
+          "starvation_promotions_total": 0
+        },
+        "id": "cuda-0",
+        "kv_occupancy": {
+          "cached_tokens": 0,
+          "l1_entries": 0,
+          "l1_pct": 0.0,
+          "l1_tokens": 0,
+          "logical_estimated_bytes": 0
+        },
+        "max_slots": 2,
+        "models": [
+          "Qwen3-0.6B"
+        ],
+        "overload": false,
+        "preemption_mode": "pause_in_slot",
+        "prefill_queue_tokens": 0,
+        "starvation_policy": "wrr_floor",
+        "stored_contexts": 12,
+        "waiting_count": 0
+      }
+    ],
+    "ts_ms": 1797139205230
+  }
+}

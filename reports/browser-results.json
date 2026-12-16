@@ -1,0 +1,67 @@
+{
+  "status": "passed",
+  "date": "2026-12-13",
+  "mode": "isolated headless Chrome, file://",
+  "checks": [
+    {
+      "name": "offline file report initializes",
+      "status": "passed"
+    },
+    {
+      "name": "accepted backend and precision are real CUDA FP32",
+      "status": "passed"
+    },
+    {
+      "name": "report headings use declarative wording and revision r1.1",
+      "status": "passed"
+    },
+    {
+      "name": "all 39 displayed real checks pass",
+      "status": "passed"
+    },
+    {
+      "name": "eight numeric comparisons show matching greedy tokens",
+      "status": "passed"
+    },
+    {
+      "name": "architecture selection points to real source",
+      "status": "passed"
+    },
+    {
+      "name": "protocol filter selects core cases",
+      "status": "passed"
+    },
+    {
+      "name": "search, evidence detail and reset work",
+      "status": "passed"
+    },
+    {
+      "name": "three actual traces render valid task packets",
+      "status": "passed"
+    },
+    {
+      "name": "all local evidence links and anchors resolve",
+      "status": "passed"
+    },
+    {
+      "name": "no horizontal overflow at 320/390/768/1440px",
+      "status": "passed"
+    },
+    {
+      "name": "print keeps results and deferred matrix visible",
+      "status": "passed"
+    },
+    {
+      "name": "no JS errors and no runtime HTTP dependencies",
+      "status": "passed"
+    }
+  ],
+  "uncaught_errors": [],
+  "runtime_http_requests": [],
+  "screenshots": [
+    "desktop-overview.png",
+    "desktop-results.png",
+    "mobile-overview.png",
+    "mobile-trace.png"
+  ]
+}

@@ -1,0 +1,15 @@
+# Historical Supervisor template: replace absolute paths and program names before installation.
+[program:chenxiang-baseline-sglang-opt-controller]
+command=/workspace/chenxiang/DeepSeek_Agent/sglang/.venv/bin/python -u /workspace/chenxiang/DeepSeek_Agent/scripts/sglang_opt/controller.py
+directory=/workspace/chenxiang/DeepSeek_Agent/scripts/sglang_opt
+autostart=false
+autorestart=unexpected
+exitcodes=0
+startsecs=5
+stopasgroup=true
+killasgroup=true
+stopwaitsecs=120
+environment=HOME="/root",PYTHONUNBUFFERED="1"
+stdout_logfile=/workspace/chenxiang/results/sglang_opt_rtx6000_20261124/controller.log
+stdout_logfile_maxbytes=50MB
+redirect_stderr=true
