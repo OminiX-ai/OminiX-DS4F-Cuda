@@ -1,6 +1,6 @@
 # DeepSeek-V4.1-Flash-1214 · CUDA 优化规则与第一阶段实施指南
 
-**v0.9.1 · 2026-12-18 · L0 讨论稿**　[离线讨论页](docs/cuda-plan.html) · [模型仓](README.md) · [算子仓](../OminiX-Cuda/README.md)
+**v0.9.2 · 2026-12-18 · L0 讨论稿**　[离线讨论页](docs/cuda-plan.html) · [模型仓](README.md) · [算子仓](../OminiX-Cuda/README.md)
 
 <a id="optimization-policy"></a>
 
@@ -35,7 +35,7 @@
 
 | 编号与层 | 依据及现有实现 | 瓶颈证据与对照 | 形状、正确性、失败条件和下一步 |
 |---|---|---|---|
-| P0 上游与并行 | [部署指南](https://docs.sglang.io/cookbook/autoregressive/DeepSeek/DeepSeek-V4_1)、[SM12x 修复](https://github.com/sgl-project/sglang/pull/45261)、[低延迟](https://github.com/sgl-project/sglang/pull/51410)、[高吞吐提案](https://github.com/sgl-project/sglang/pull/52768) | 先 TP8 + EP8，再同提交 Attention DP8 + EP8 与 DP LM Head 组合，必要时 DP2/4 和 LM Head 消融。旧模型 PR 数据只校准方法。 | quick → A → 业务配对。回读真实并行、CPU Engram、FP4 Indexer、FlashInfer CUTLASS、DSPARK、图和命中。缺失、自动禁用或 ID 分歧即阻断。 |
+| P0 上游与并行 | [部署指南](https://docs.sglang.io/cookbook/autoregressive/DeepSeek/DeepSeek-V4_1)、[SM12x 修复](https://github.com/sgl-project/sglang/pull/45261)、[低延迟](https://github.com/sgl-project/sglang/pull/51410)、[高吞吐提案](https://github.com/sgl-project/sglang/pull/52768) | 先 TP8 + EP8，再同提交 Attention DP8 + EP8 与 DP LM Head 组合，必要时 DP2/4。99420f1a 的 DSpark 要求 Attention DP 启用 DP LM Head，禁止单独移除。按[交叉回放](tests/phase1/README.md#dp8-交叉回放)隔离 rank 与 Engram 通信。旧模型 PR 数据只校准方法。 | quick → A → 业务配对。回读真实并行、CPU Engram、FP4 Indexer、FlashInfer CUTLASS、DSPARK、图和命中。缺失、自动禁用或 ID 分歧即阻断。 |
 | P0 容量和图 | `python/sglang/srt/arg_groups/parallel_hook.py` 的逐组除法和显式锁定，历史 C2 错位 | 分开调上下文 32768/65536/131072/262144，静态显存 0.70/0.75/0.80，running 128/256/512，Decode 图 32/64/128，Chunk 2048 至 65536 逐倍 | B/C/D 先核输入加输出、页容量、图工作区、主存和八卡余量。记全局、每组 Chunk、max-prefill-tokens、图形状、首次捕获、回退和排队。按[测试矩阵](tests/phase1/README.md)验任意长度。 |
 | P1 L6 通信 | [NCCL 环境变量](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html)、现有八卡微基准 | 分实测 PCIe、NUMA、P2P 组，测读写延迟、竞争、字节、带宽和慢卡等待。SYS 对自动、PXB、PHB。NODE 是拓扑标签。 | 按消息大小筛组内 ReduceScatter/AllGather、分层与锁页交换、IPC 读写、DP 归约、AllGatherV、分块重叠和共享专家本地 TP1。压缩另验长序列异常值和贪心，超时隔离。 |
 | P1 L6 模型 | `srt/layers/engram.py`、`arg_groups/engram_config.py`、上游 `test/manual/quantization/test_engram_extend_hash.py` | 按真实 Prefill、Decode、Verify 累计耗时与临界路径排序。per_node 对 group_shards、Host Staging、Extend Hash，核实实际查表及主存权限。 | B/C 比 NUMA 副本、VMM HOST_NUMA、锁页、H2D 双缓冲与 Gate 融合。逐项核内存和数值，拒绝负收益。 |
@@ -281,6 +281,7 @@ command -v ncu && ncu --version
 
 ## 版本与验收记录
 
+- v0.9.2 于 2026-12-18 记录 DSpark 与 DP LM Head 的依赖、交叉回放和独立查表对照。默认配置保持不变。
 - v0.9.1 于 2026-12-18 增加每次同步 Mac 后的本地提交和证据复核要求。
 - v0.9 于 2026-12-18 原位补充上游锁、能力清单、分层候选与矩阵。L0，未签核。
 - v0.8 于 2026-12-18 原位替代 v0.7.1。先复核纯上游对照，再逐层优化。当前保留前台执行，历史后台方案仅供查阅。

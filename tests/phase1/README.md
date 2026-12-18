@@ -15,6 +15,12 @@ B–D 由 [matrix.py](tools/matrix.py) 提供逐格 `run_cell`，仅由已独占
 
 `boundaries` 按真实页、Chunk、图桶生成边界前后和奇数长度，另测 16/32/48/64K。覆盖冷、热、增量后缀、混批、空闲 DP rank。对比图捕获/重放/回退和相同输入的输出一致性。原精确桶仅作起点。记录首个 token 分歧、非计时回放、必要的 logprob、NaN/Inf 和重复生成。补测 GSM8K、Needle、代码、JSON 与工具参数。原始失败不能覆盖。OASP 12 项、编码 5 项和正式留出复验继续独立执行。
 
+## DP8 交叉回放
+
+本批锁 `99420f1a`。上游 `python/sglang/srt/arg_groups/speculative_hook.py:876–878` 强制 DSpark 在 Attention DP 下使用 DP LM Head。两臂均启用，保持 `--attention-dp 8 --dp-lm-head`、TP8/EP8、双阶段图、Radix、CPU per_node 和种子 1214。按 `layers/engram.py:1268–1300,1751–1778`，auto 可选 all_to_all，具体批次仍可能因形状回落到全局缓冲。显式 `--engram-lookup all_reduce` 只选全局缓冲路径。以实际结果和运行日志为准，配置开关不证明每次都走了某个内核。
+
+先做五例编码和贪心检查。独立诊断每次只发一个 /generate，五例分别路由到 0–7 共 40 个输入与 rank 组合，再将 40 条按相反顺序发送。核对实际 rank、输入长度和摘要、空缓存命中、输出与首处分歧。比较同一组合两遍的 ID、同例八个 rank 的 ID、与纯 TP8 的 ID。每臂完整保留 80 条及 Top-5 分数。改变通信方式时复用相同顺序。相同输出只能说明本组样本未见差别。无法从该试验单独归因到算子，未通过正确性时不得计时或启用。
+
 ## 历史回放
 
 固定种子复验之后的 [环境交叉诊断](../../ops/phase1/README.md#固定种子后的环境交叉诊断) 用 [greedy_trace.py](tools/greedy_trace.py) 追加非计时回放。仅在分歧步之前的输出相同且回放复现该步时报告对数概率差。例如左候选为 −0.4、右候选为 −0.8，则分差为 −0.4 − (−0.8) = 0.4，单位为自然对数。它不能替代原始 logits 或五例逐 ID 比较。

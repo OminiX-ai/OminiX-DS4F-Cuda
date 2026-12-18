@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Launch an explicitly selected DS4F-1214 checkout. No Supervisor is required."""
 import argparse
+import json
 import os
 from pathlib import Path
 import shlex
@@ -29,6 +30,8 @@ def main():
     parser.add_argument("--graph-context", type=int, default=12288)
     parser.add_argument("--attention-dp", type=int, choices=[1,2,4,8], default=1)
     parser.add_argument("--dp-lm-head", action="store_true")
+    parser.add_argument("--engram-lookup", choices=("auto", "all_reduce", "all_to_all", "reduce_scatter"),
+                        default="auto", help="CPU per-node Engram diagnostic. auto preserves upstream dispatch.")
     parser.add_argument("--static-memory", type=float, choices=[0.7,0.75,0.8])
     parser.add_argument("--running", type=int, choices=[128,256,512])
     parser.add_argument("--decode-bs", type=int, choices=[32,64,128])
@@ -76,6 +79,14 @@ def main():
         parser.error("chunk exceeds context or per-rank graph range")
     if args.dp_lm_head and args.attention_dp==1:
         parser.error("DP LM head requires attention DP")
+    if args.attention_dp>1 and not args.dp_lm_head:
+        parser.error("DSpark with Attention DP requires --dp-lm-head")
+    if args.engram_lookup in ("all_to_all", "reduce_scatter") and args.attention_dp==1:
+        parser.error("this Engram lookup requires Attention DP on CUDA")
+    if args.engram_lookup != "auto":
+        config = json.loads(flags["--engram-config"])
+        config["lookup"] = args.engram_lookup
+        flags["--engram-config"] = json.dumps(config)
     if args.attention_dp>1:
         flags["--attn-dp-size"]=str(args.attention_dp)
     if args.dp_lm_head:

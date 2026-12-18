@@ -51,6 +51,29 @@ print(json.dumps([os.getcwd(), os.environ['PYTHONPATH'].split(':')[0], sys.argv[
                 self.assertFalse(any(a.startswith("--disable-") for a in argv))
                 self.assertEqual([ar, read, int8], [None, None, None])
 
+    def test_dp_engram_changes_only_lookup(self):
+        cmd=[sys.executable,ROOT/"scripts/start_ds4f.py","--engine","base","--seed","1214",
+             "--phase1-graphs","--attention-dp","8","--dp-lm-head"]
+        default=self.launch(*cmd)[2]
+        pos=default.index("--engram-config")+1
+        cpu={"placement":"cpu","replication":"per_node"}
+        self.assertEqual(json.loads(default[pos]),cpu)
+        self.assertEqual(self.launch(*cmd,"--engram-lookup","auto")[2],default)
+        for name in ("all_reduce","all_to_all","reduce_scatter"):
+            got=self.launch(*cmd,"--engram-lookup",name)[2]
+            self.assertEqual(json.loads(got[pos]),dict(cpu,lookup=name))
+            got[pos]=default[pos]
+            self.assertEqual(got,default)
+
+    def test_invalid_dp_engram_combinations(self):
+        for flags,why in [(["--attention-dp","8"],"DSpark with Attention DP"),
+                          (["--engram-lookup","all_to_all"],"requires Attention DP"),
+                          (["--engram-lookup","reduce_scatter"],"requires Attention DP")]:
+            p=subprocess.run([sys.executable,ROOT/"scripts/start_ds4f.py","--engine","base",*flags],
+                             env=self.env,text=True,capture_output=True)
+            self.assertEqual(p.returncode,2)
+            self.assertIn(why,p.stderr)
+
     def test_fixed_seed_on_both_engines(self):
         for engine in ['opt','base']:
             argv=self.launch(sys.executable,ROOT/'scripts/start_ds4f.py','--engine',engine,
