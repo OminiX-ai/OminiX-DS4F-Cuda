@@ -34,21 +34,68 @@ print(json.dumps([os.getcwd(), os.environ['PYTHONPATH'].split(':')[0], sys.argv[
         return json.loads(subprocess.check_output(args, env=self.env, cwd="/tmp"))
 
     def test_optimized_and_base_are_distinct(self):
-        for option, expected, port in [("opt", ROOT/"sglang-opt", "31010"), ("base", BASE, "31000")]:
+        for option, expected, port in [("opt", ROOT/"sglang-opt", "31010"), ("base", BASE/"upstream/main", "31000")]:
             with self.subTest(option=option):
                 cwd, pythonpath, argv, ar, read, int8 = self.launch(
                     sys.executable, ROOT/"scripts/start_ds4f.py", "--engine", option)
                 self.assertEqual((cwd, pythonpath), (str(expected), str(expected/"python")))
                 self.assertEqual(argv[argv.index("--port")+1],port)
                 self.assertIn("--enable-cache-report",argv)
+                self.assertEqual(argv[argv.index("--tp")+1],"8")
+                self.assertEqual(argv[argv.index("--ep-size")+1],"8")
+                self.assertEqual(argv[argv.index("--cuda-graph-max-bs-prefill")+1],
+                                 argv[argv.index("--chunked-prefill-size")+1])
+                self.assertGreaterEqual(int(argv[argv.index("--cuda-graph-prefill-max-context")+1]),8192)
+                for key,val in [("--cuda-graph-backend-prefill","breakable"),("--cuda-graph-backend-decode","full"),("--speculative-algorithm","DSPARK")]:
+                    self.assertEqual(argv[argv.index(key)+1],val)
+                self.assertFalse(any(a.startswith("--disable-") for a in argv))
                 self.assertEqual([ar, read, int8], [None, None, None])
+
+    def test_fixed_seed_on_both_engines(self):
+        for engine in ['opt','base']:
+            argv=self.launch(sys.executable,ROOT/'scripts/start_ds4f.py','--engine',engine,
+                             '--phase1-graphs','--seed','1214')[2]
+            self.assertEqual(argv[argv.index('--random-seed')+1],'1214')
+            self.assertIn('DSPARK',argv)
+            self.assertFalse(any(k.startswith('--disable-') for k in argv))
+
+    def test_fixed_prefill_shapes(self):
+        for engine in ['opt','base']:
+            for size in (4096,8192):
+                argv=self.launch(sys.executable,ROOT/"scripts/start_ds4f.py","--engine",engine,
+                    "--phase1-graphs","--chunk",str(size))[2]
+                shapes=list(map(int,argv[argv.index('--cuda-graph-bs-prefill')+1:]))
+                self.assertEqual(shapes,sorted(set(shapes)))
+                self.assertEqual(shapes[-1],size)
+                self.assertTrue({6,12,17,37,40,52,92,96,133,142,174,193,256,338,340,512,4096}.issubset(shapes))
 
     def test_optional_a05(self):
         result = self.launch(sys.executable,ROOT/"scripts/start_ds4f.py","--engine","base","--a05")
         self.assertEqual(result[-3:],["1","1",None])
 
-    def test_baseline_checkout(self):
-        cwd, pythonpath, args, *_ = self.launch("bash",BASE/"scripts/sglang_repro/start_sglang_official_rtx6000.sh")
-        self.assertEqual((cwd,pythonpath), (str(BASE), str(BASE/"python")))
-        self.assertEqual(args[args.index("--tp")+1],"8")
-        self.assertEqual(args[args.index("--ep-size")+1],"8")
+    def test_phase1_model_identity(self):
+        manifest = json.loads((ROOT/"configs/models/1214.json").read_text())
+        self.assertEqual(manifest["checkpoint"], "deepseek-ai/DeepSeek-V4.1-Flash-1214")
+        for engine, options in [("base", []), ("opt", []), ("opt", ["--ipc"])]:
+            with self.subTest(engine=engine, options=options):
+                cwd, pythonpath, args, *_ = self.launch(
+                    sys.executable, ROOT/"scripts/start_ds4f.py",
+                    "--engine", engine, "--phase1-graphs", *options)
+                tree = BASE/"upstream/main" if engine == "base" else ROOT/"sglang-opt"
+                self.assertEqual((cwd, pythonpath), (str(tree), str(tree/"python")))
+                self.assertEqual(args[args.index("--tp")+1], "8")
+                self.assertEqual(args[args.index("--ep-size")+1], "8")
+                self.assertEqual(args[args.index("--served-model-name")+1], manifest["checkpoint"])
+                self.assertEqual(Path(args[args.index("--model-path")+1]),
+                                 Path(self.env["DEEPSEEK_MODEL_PATH"]).resolve())
+
+    def test_1214_controls(self):
+        cmd = (sys.executable, ROOT/"scripts/start_ds4f.py")
+        args = self.launch(*cmd)[2]
+        self.assertEqual(args[args.index("--served-model-name")+1], "deepseek-ai/DeepSeek-V4.1-Flash-1214")
+        self.assertEqual(args[args.index("--speculative-algorithm")+1], "DSPARK")
+        self.assertEqual(args[args.index("--speculative-dspark-block-size")+1], "5")
+        for field in ("--disable-radix-cache", "--disable-prefill-cuda-graph", "--disable-decode-cuda-graph"):
+            self.assertNotIn(field, args)
+        args = self.launch(*cmd, "--dspark", "3")[2]
+        self.assertEqual(args[args.index("--speculative-dspark-block-size")+1], "3")

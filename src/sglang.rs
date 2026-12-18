@@ -14,6 +14,7 @@ pub struct Sglang {
 }
 
 pub struct Completion {
+    pub calls: Vec<Value>,
     pub text: String,
     pub usage: Value,
     pub reason: String,
@@ -69,10 +70,21 @@ impl Sglang {
         })
     }
 
-    pub async fn count(&self, messages: &[Value]) -> Result<usize> {
-        let result:Value=self.http.post(self.origin.join("tokenize")?)
-            .json(&json!({"model":self.model,"messages":messages,"chat_template_kwargs":{"enable_thinking":false}}))
-            .timeout(Duration::from_secs(30)).send().await?.error_for_status()?.json().await?;
+    pub async fn count(&self, messages: &[Value], tools: &[Value]) -> Result<usize> {
+        let mut body = json!({"model":self.model,"messages":messages,"chat_template_kwargs":{"enable_thinking":false}});
+        if !tools.is_empty() {
+            body["tools"] = json!(tools);
+        }
+        let result: Value = self
+            .http
+            .post(self.origin.join("tokenize")?)
+            .json(&body)
+            .timeout(Duration::from_secs(30))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
         Ok(result["count"]
             .as_u64()
             .context("missing SGLang token count")? as usize)
@@ -96,6 +108,7 @@ impl Sglang {
         epoch: &str,
         messages: &[Value],
         max: usize,
+        generation: &Value,
         mut delta: impl FnMut(&str),
     ) -> Result<Completion> {
         // One opaque namespace per gateway epoch, principal and model. Never use
@@ -104,13 +117,22 @@ impl Sglang {
             "{:x}",
             Sha256::digest(serde_json::to_vec(&(epoch, principal, &self.model))?)
         );
+        let tools = crate::tools::declarations(&generation["tools"])?;
+        let mut calls = crate::tools::Calls::default();
+        let mut body = json!({"model":self.model,"rid":rid,"cache_salt":salt,
+                "messages":messages,"max_tokens":max,"temperature":0.0,
+                "chat_template_kwargs":{"enable_thinking":false},
+                "stream":true,"stream_options":{"include_usage":true}});
+        if !tools.is_empty() {
+            body["tools"] = json!(tools);
+            if !generation["tool_choice"].is_null() {
+                body["tool_choice"] = generation["tool_choice"].clone();
+            }
+        }
         let mut stream = self
             .http
             .post(self.origin.join("v1/chat/completions")?)
-            .json(&json!({"model":self.model,"rid":rid,"cache_salt":salt,
-                "messages":messages,"max_tokens":max,"temperature":0.0,
-                "chat_template_kwargs":{"enable_thinking":false},
-                "stream":true,"stream_options":{"include_usage":true}}))
+            .json(&body)
             .send()
             .await?
             .error_for_status()?;
@@ -139,9 +161,10 @@ impl Sglang {
                     .context("invalid SSE field")?
                     .trim();
                 if data == "[DONE]" {
-                    let reason = reason.context("missing finish reason")?;
+                    let reason: String = reason.context("missing finish reason")?;
                     let usage = usage.context("missing SGLang usage")?;
                     return Ok(Completion {
+                        calls: calls.finish(&tools, &reason)?,
                         text,
                         usage,
                         reason,
@@ -160,10 +183,13 @@ impl Sglang {
                 for item in frame["choices"].as_array().context("missing choices")? {
                     ensure!(item["index"] == 0, "unexpected choice");
                     let d = &item["delta"];
+                    if !d["tool_calls"].is_null() {
+                        ensure!(reason.is_none(), "tool delta after finish");
+                        calls.push(&d["tool_calls"])?;
+                    }
                     ensure!(
-                        d["tool_calls"].is_null()
-                            && d["reasoning_content"].as_str().unwrap_or("").is_empty(),
-                        "non-text delta on text-only backend"
+                        d["reasoning_content"].as_str().unwrap_or("").is_empty(),
+                        "unexpected reasoning on chat backend"
                     );
                     if let Some(piece) = d["content"].as_str().filter(|s| !s.is_empty()) {
                         ensure!(reason.is_none(), "content after finish");
@@ -171,7 +197,7 @@ impl Sglang {
                         delta(piece);
                     }
                     if let Some(value) = item["finish_reason"].as_str() {
-                        if !matches!(value, "length" | "stop") {
+                        if !matches!(value, "length" | "stop" | "tool_calls") {
                             bail!("unsupported SGLang finish reason")
                         }
                         reason = Some(value.to_owned());

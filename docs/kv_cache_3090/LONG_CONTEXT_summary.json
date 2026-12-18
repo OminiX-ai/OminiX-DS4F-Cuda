@@ -1,0 +1,616 @@
+{
+  "environment": {
+    "gpu": "NVIDIA GeForce RTX 3090",
+    "torch": "2.8.0+cu128",
+    "transformers": "4.56.1",
+    "config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+    "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+  },
+  "raw_sha256": "494e6040dec08aae9148ae9e4b840e0e4585b82dc0fc158f133e4ae3ac325b0c",
+  "warmup_36pct": {
+    "dynamic": "ok",
+    "static": "ok",
+    "static2x": "ok",
+    "int8": "ok",
+    "int4": "ok",
+    "recent": "ok",
+    "random": "ok",
+    "snap": "ok",
+    "h2o": "ok",
+    "sink": "ok"
+  },
+  "performance": [
+    {
+      "length": 2048,
+      "tokens": 2002,
+      "mode": "dynamic",
+      "prefill_ms": 305.8004127815366,
+      "tpot_ms": 24.960364418802783,
+      "tpot_range": [
+        24.64203821728006,
+        25.139401230262592
+      ],
+      "kv_mib": 281.53125,
+      "peak_allocated_gib": 7.986574649810791
+    },
+    {
+      "length": 2048,
+      "tokens": 2002,
+      "mode": "explicit",
+      "prefill_ms": 354.2469721287489,
+      "tpot_ms": 26.4208443404641,
+      "tpot_range": [
+        26.35681413812563,
+        26.586646330542862
+      ],
+      "kv_mib": 281.53125,
+      "peak_allocated_gib": 7.994889259338379
+    },
+    {
+      "length": 2048,
+      "tokens": 2002,
+      "mode": "h2o",
+      "prefill_ms": 370.57496700435877,
+      "tpot_ms": 36.72595624811947,
+      "tpot_range": [
+        36.645925720222294,
+        36.90923561225645
+      ],
+      "kv_mib": 141.1780242919922,
+      "peak_allocated_gib": 7.859726428985596
+    },
+    {
+      "length": 2048,
+      "tokens": 2002,
+      "mode": "int4",
+      "prefill_ms": 366.92076083272696,
+      "tpot_ms": 43.919237272348255,
+      "tpot_range": [
+        43.889494525501505,
+        43.99095373810269
+      ],
+      "kv_mib": 75.33160400390625,
+      "peak_allocated_gib": 7.789111137390137
+    },
+    {
+      "length": 2048,
+      "tokens": 2002,
+      "mode": "int8",
+      "prefill_ms": 373.2817256823182,
+      "tpot_ms": 39.205812936415896,
+      "tpot_range": [
+        39.106881158659235,
+        39.32406153762713
+      ],
+      "kv_mib": 145.71441650390625,
+      "peak_allocated_gib": 7.863771915435791
+    },
+    {
+      "length": 2048,
+      "tokens": 2002,
+      "mode": "random",
+      "prefill_ms": 359.67524349689484,
+      "tpot_ms": 30.716356763150543,
+      "tpot_range": [
+        30.70694304187782,
+        31.579170696204528
+      ],
+      "kv_mib": 141.04055786132812,
+      "peak_allocated_gib": 7.859720706939697
+    },
+    {
+      "length": 2048,
+      "tokens": 2002,
+      "mode": "recent",
+      "prefill_ms": 361.900364048779,
+      "tpot_ms": 28.618266485864297,
+      "tpot_range": [
+        28.395896748406813,
+        29.05358572024852
+      ],
+      "kv_mib": 141.04055786132812,
+      "peak_allocated_gib": 7.859720706939697
+    },
+    {
+      "length": 2048,
+      "tokens": 2002,
+      "mode": "sink",
+      "prefill_ms": 361.77916917949915,
+      "tpot_ms": 29.416753619443625,
+      "tpot_range": [
+        29.062537156278268,
+        29.531014850363135
+      ],
+      "kv_mib": 141.04055786132812,
+      "peak_allocated_gib": 7.859720706939697
+    },
+    {
+      "length": 2048,
+      "tokens": 2002,
+      "mode": "snap",
+      "prefill_ms": 373.48641734570265,
+      "tpot_ms": 28.451004036469385,
+      "tpot_range": [
+        28.364403144223616,
+        28.460062225349247
+      ],
+      "kv_mib": 141.04055786132812,
+      "peak_allocated_gib": 7.859589099884033
+    },
+    {
+      "length": 2048,
+      "tokens": 2002,
+      "mode": "static",
+      "prefill_ms": 363.55171632021666,
+      "tpot_ms": 27.962540480075404,
+      "tpot_range": [
+        27.40144348354079,
+        28.966354730073363
+      ],
+      "kv_mib": 286.171875,
+      "peak_allocated_gib": 7.994940280914307
+    },
+    {
+      "length": 2048,
+      "tokens": 2002,
+      "mode": "static2x",
+      "prefill_ms": 435.42769737541676,
+      "tpot_ms": 30.28713882667944,
+      "tpot_range": [
+        30.281561019364744,
+        30.585048225475475
+      ],
+      "kv_mib": 572.34375,
+      "peak_allocated_gib": 8.277917861938477
+    },
+    {
+      "length": 4096,
+      "tokens": 4050,
+      "mode": "dynamic",
+      "prefill_ms": 625.9201522916555,
+      "tpot_ms": 25.40787635371089,
+      "tpot_range": [
+        24.831548042129725,
+        25.919504812918603
+      ],
+      "kv_mib": 569.53125,
+      "peak_allocated_gib": 8.420713901519775
+    },
+    {
+      "length": 4096,
+      "tokens": 4050,
+      "mode": "explicit",
+      "prefill_ms": 842.9491743445396,
+      "tpot_ms": 32.469943223986775,
+      "tpot_range": [
+        32.01288703712635,
+        32.49635698739439
+      ],
+      "kv_mib": 569.53125,
+      "peak_allocated_gib": 8.45339822769165
+    },
+    {
+      "length": 4096,
+      "tokens": 4050,
+      "mode": "h2o",
+      "prefill_ms": 867.5024695694447,
+      "tpot_ms": 36.909017828293145,
+      "tpot_range": [
+        36.88550865626894,
+        37.68200398189947
+      ],
+      "kv_mib": 285.5998992919922,
+      "peak_allocated_gib": 8.17573595046997
+    },
+    {
+      "length": 4096,
+      "tokens": 4050,
+      "mode": "int4",
+      "prefill_ms": 862.0151802897453,
+      "tpot_ms": 70.31866084435023,
+      "tpot_range": [
+        70.12929738266394,
+        71.26248555141501
+      ],
+      "kv_mib": 152.39410400390625,
+      "peak_allocated_gib": 8.042205333709717
+    },
+    {
+      "length": 4096,
+      "tokens": 4050,
+      "mode": "int8",
+      "prefill_ms": 859.4800923019648,
+      "tpot_ms": 61.22924972441979,
+      "tpot_range": [
+        61.05960710556246,
+        61.45835996721871
+      ],
+      "kv_mib": 294.77691650390625,
+      "peak_allocated_gib": 8.181965351104736
+    },
+    {
+      "length": 4096,
+      "tokens": 4050,
+      "mode": "random",
+      "prefill_ms": 838.1135631352663,
+      "tpot_ms": 30.91162713826634,
+      "tpot_range": [
+        30.857078352710232,
+        31.222793826600537
+      ],
+      "kv_mib": 285.3218078613281,
+      "peak_allocated_gib": 8.175461292266846
+    },
+    {
+      "length": 4096,
+      "tokens": 4050,
+      "mode": "recent",
+      "prefill_ms": 843.575531616807,
+      "tpot_ms": 28.65360354189761,
+      "tpot_range": [
+        28.554501390317455,
+        28.710518643492833
+      ],
+      "kv_mib": 285.3218078613281,
+      "peak_allocated_gib": 8.175461292266846
+    },
+    {
+      "length": 4096,
+      "tokens": 4050,
+      "mode": "sink",
+      "prefill_ms": 837.3635914176702,
+      "tpot_ms": 29.012124869041145,
+      "tpot_range": [
+        28.975848224945366,
+        30.949811189202592
+      ],
+      "kv_mib": 285.3218078613281,
+      "peak_allocated_gib": 8.175461292266846
+    },
+    {
+      "length": 4096,
+      "tokens": 4050,
+      "mode": "snap",
+      "prefill_ms": 864.7887967526913,
+      "tpot_ms": 28.560934093547985,
+      "tpot_range": [
+        28.47245431621559,
+        28.67879206314683
+      ],
+      "kv_mib": 285.3218078613281,
+      "peak_allocated_gib": 8.175461292266846
+    },
+    {
+      "length": 4096,
+      "tokens": 4050,
+      "mode": "static",
+      "prefill_ms": 845.7794422283769,
+      "tpot_ms": 31.322796538006514,
+      "tpot_range": [
+        31.062849215231836,
+        31.618886830983683
+      ],
+      "kv_mib": 574.171875,
+      "peak_allocated_gib": 8.438080310821533
+    },
+    {
+      "length": 4096,
+      "tokens": 4050,
+      "mode": "static2x",
+      "prefill_ms": 1135.0111775100231,
+      "tpot_ms": 45.1841379981488,
+      "tpot_range": [
+        44.49324545566924,
+        46.00314312847331
+      ],
+      "kv_mib": 1148.34375,
+      "peak_allocated_gib": 9.053864479064941
+    }
+  ],
+  "qa": [
+    {
+      "length": 2048,
+      "mode": "dynamic",
+      "passed": 3,
+      "by_position": [
+        [
+          0,
+          "7319"
+        ],
+        [
+          0.5,
+          "4826"
+        ],
+        [
+          1,
+          "9053"
+        ]
+      ]
+    },
+    {
+      "length": 2048,
+      "mode": "h2o",
+      "passed": 3,
+      "by_position": [
+        [
+          0,
+          "7319"
+        ],
+        [
+          0.5,
+          "4826"
+        ],
+        [
+          1,
+          "9053"
+        ]
+      ]
+    },
+    {
+      "length": 2048,
+      "mode": "int4",
+      "passed": 3,
+      "by_position": [
+        [
+          0,
+          "7319"
+        ],
+        [
+          0.5,
+          "4826"
+        ],
+        [
+          1,
+          "9053"
+        ]
+      ]
+    },
+    {
+      "length": 2048,
+      "mode": "int8",
+      "passed": 3,
+      "by_position": [
+        [
+          0,
+          "7319"
+        ],
+        [
+          0.5,
+          "4826"
+        ],
+        [
+          1,
+          "9053"
+        ]
+      ]
+    },
+    {
+      "length": 2048,
+      "mode": "random",
+      "passed": 0,
+      "by_position": [
+        [
+          0,
+          "The secret access code for Project Cedar is 7319."
+        ],
+        [
+          0.5,
+          "The secret access code for Project Cedar is 4826."
+        ],
+        [
+          1,
+          "The secret access code for Project Cedar is 9053."
+        ]
+      ]
+    },
+    {
+      "length": 2048,
+      "mode": "recent",
+      "passed": 0,
+      "by_position": [
+        [
+          0,
+          ""
+        ],
+        [
+          0.5,
+          "The secret access code for Project Cedar is 777. This is the code that is used to access the project"
+        ],
+        [
+          1,
+          "The secret access code for Project Cedar is 9053.  The secret access code for Project Cedar is"
+        ]
+      ]
+    },
+    {
+      "length": 2048,
+      "mode": "sink",
+      "passed": 0,
+      "by_position": [
+        [
+          0,
+          "The information you're asking about—specifically, the \"secret access code for Project Cedar\"—is not publicly available or"
+        ],
+        [
+          0.5,
+          "The secret access code for Project Cedar is **73X4Z9**."
+        ],
+        [
+          1,
+          "The secret access code for Project Cedar is **9053**."
+        ]
+      ]
+    },
+    {
+      "length": 2048,
+      "mode": "snap",
+      "passed": 3,
+      "by_position": [
+        [
+          0,
+          "7319"
+        ],
+        [
+          0.5,
+          "4826"
+        ],
+        [
+          1,
+          "9053"
+        ]
+      ]
+    },
+    {
+      "length": 4096,
+      "mode": "dynamic",
+      "passed": 3,
+      "by_position": [
+        [
+          0,
+          "7319"
+        ],
+        [
+          0.5,
+          "4826"
+        ],
+        [
+          1,
+          "9053"
+        ]
+      ]
+    },
+    {
+      "length": 4096,
+      "mode": "h2o",
+      "passed": 3,
+      "by_position": [
+        [
+          0,
+          "7319"
+        ],
+        [
+          0.5,
+          "4826"
+        ],
+        [
+          1,
+          "9053"
+        ]
+      ]
+    },
+    {
+      "length": 4096,
+      "mode": "int4",
+      "passed": 3,
+      "by_position": [
+        [
+          0,
+          "7319"
+        ],
+        [
+          0.5,
+          "4826"
+        ],
+        [
+          1,
+          "9053"
+        ]
+      ]
+    },
+    {
+      "length": 4096,
+      "mode": "int8",
+      "passed": 3,
+      "by_position": [
+        [
+          0,
+          "7319"
+        ],
+        [
+          0.5,
+          "4826"
+        ],
+        [
+          1,
+          "9053"
+        ]
+      ]
+    },
+    {
+      "length": 4096,
+      "mode": "random",
+      "passed": 1,
+      "by_position": [
+        [
+          0,
+          "731"
+        ],
+        [
+          0.5,
+          "8642"
+        ],
+        [
+          1,
+          "9053"
+        ]
+      ]
+    },
+    {
+      "length": 4096,
+      "mode": "recent",
+      "passed": 0,
+      "by_position": [
+        [
+          0,
+          ""
+        ],
+        [
+          0.5,
+          ""
+        ],
+        [
+          1,
+          "The secret access code for Project Cedar is 9053.  The secret access code for Project Cedar is"
+        ]
+      ]
+    },
+    {
+      "length": 4096,
+      "mode": "sink",
+      "passed": 0,
+      "by_position": [
+        [
+          0,
+          "The information you're asking about—specifically, the \"secret access code for Project Cedar\"—is not publicly available or"
+        ],
+        [
+          0.5,
+          "The secret access code for Project Cedar is **4217**."
+        ],
+        [
+          1,
+          "The secret access code for Project Cedar is **9053**."
+        ]
+      ]
+    },
+    {
+      "length": 4096,
+      "mode": "snap",
+      "passed": 3,
+      "by_position": [
+        [
+          0,
+          "7319"
+        ],
+        [
+          0.5,
+          "4826"
+        ],
+        [
+          1,
+          "9053"
+        ]
+      ]
+    }
+  ]
+}

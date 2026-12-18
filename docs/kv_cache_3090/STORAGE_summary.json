@@ -1,0 +1,1928 @@
+{
+  "raw_sha256": "275a57024a8493af14bd3656cf313a4eaeeadb1b74fa73f06ec2e35efcd86f00",
+  "compile_sha256": "4392db7bae07ffc8f079d677214b75747bead306f7cc2bdd0cda6276a54513f9",
+  "environment": {
+    "gpu": "NVIDIA GeForce RTX 3090",
+    "torch": "2.8.0+cu128",
+    "transformers": "4.56.1",
+    "config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+    "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+    "script_sha256": "3411938401a0f7b70c7f4d1be87e302dceabf1a17269a1c23dcebff2604c9e5c"
+  },
+  "counts": {
+    "performance": 100,
+    "qa": 114,
+    "stream_qa": 18
+  },
+  "controls": {
+    "int8": {
+      "packed_bytes": 17952,
+      "bf16_bytes": 34816,
+      "max_error": 0.0157470703125
+    },
+    "int4": {
+      "packed_bytes": 9248,
+      "bf16_bytes": 34816,
+      "max_error": 0.2890625
+    },
+    "explicit_mask_full_max_logprob_diff": 1.0703125
+  },
+  "same_mask_controls": {
+    "controls": [
+      {
+        "length": 256,
+        "reference": "dynamic",
+        "max_logprob_diff": 1.0703125,
+        "kl": 9.631518130791272e-14,
+        "top1_equal": true
+      },
+      {
+        "length": 256,
+        "reference": "explicit",
+        "max_logprob_diff": 0.0,
+        "kl": 0.0,
+        "top1_equal": true
+      },
+      {
+        "length": 512,
+        "reference": "dynamic",
+        "max_logprob_diff": 0.609375,
+        "kl": 1.4509952213272864e-14,
+        "top1_equal": true
+      },
+      {
+        "length": 512,
+        "reference": "explicit",
+        "max_logprob_diff": 0.0,
+        "kl": 0.0,
+        "top1_equal": true
+      },
+      {
+        "length": 1024,
+        "reference": "dynamic",
+        "max_logprob_diff": 0.734375,
+        "kl": 4.901014286789497e-14,
+        "top1_equal": true
+      },
+      {
+        "length": 1024,
+        "reference": "explicit",
+        "max_logprob_diff": 0.0,
+        "kl": 0.0,
+        "top1_equal": true
+      }
+    ],
+    "performance": [
+      {
+        "mode": "explicit",
+        "budget": 256,
+        "input_tokens": 466,
+        "steps": 32,
+        "stream": false,
+        "prefill_ms": 81.83884527534246,
+        "decode_ms": 844.4464672356844,
+        "tpot_ms": 26.388952101115137,
+        "cache_bytes_after_prefill": 68714496,
+        "cache_bytes_final": 73433088,
+        "resident_delta_bytes": 73737216,
+        "peak_allocated_bytes": 8221543424,
+        "peak_reserved_bytes": 8248098816,
+        "answer": null,
+        "eos": false,
+        "nominal_length": 512,
+        "repeat": 0
+      },
+      {
+        "mode": "explicit",
+        "budget": 256,
+        "input_tokens": 466,
+        "steps": 32,
+        "stream": false,
+        "prefill_ms": 81.86105359345675,
+        "decode_ms": 843.6820786446333,
+        "tpot_ms": 26.36506495764479,
+        "cache_bytes_after_prefill": 68714496,
+        "cache_bytes_final": 73433088,
+        "resident_delta_bytes": 73737216,
+        "peak_allocated_bytes": 8221543424,
+        "peak_reserved_bytes": 8248098816,
+        "answer": null,
+        "eos": false,
+        "nominal_length": 512,
+        "repeat": 1
+      },
+      {
+        "mode": "explicit",
+        "budget": 256,
+        "input_tokens": 466,
+        "steps": 32,
+        "stream": false,
+        "prefill_ms": 81.83468133211136,
+        "decode_ms": 844.9039226397872,
+        "tpot_ms": 26.40324758249335,
+        "cache_bytes_after_prefill": 68714496,
+        "cache_bytes_final": 73433088,
+        "resident_delta_bytes": 73737216,
+        "peak_allocated_bytes": 8221543424,
+        "peak_reserved_bytes": 8248098816,
+        "answer": null,
+        "eos": false,
+        "nominal_length": 512,
+        "repeat": 2
+      },
+      {
+        "mode": "explicit",
+        "budget": 256,
+        "input_tokens": 466,
+        "steps": 32,
+        "stream": false,
+        "prefill_ms": 81.98199979960918,
+        "decode_ms": 845.5371037125587,
+        "tpot_ms": 26.42303449101746,
+        "cache_bytes_after_prefill": 68714496,
+        "cache_bytes_final": 73433088,
+        "resident_delta_bytes": 73737216,
+        "peak_allocated_bytes": 8221543424,
+        "peak_reserved_bytes": 8248098816,
+        "answer": null,
+        "eos": false,
+        "nominal_length": 512,
+        "repeat": 3
+      },
+      {
+        "mode": "explicit",
+        "budget": 256,
+        "input_tokens": 466,
+        "steps": 32,
+        "stream": false,
+        "prefill_ms": 81.85341954231262,
+        "decode_ms": 902.4092918261886,
+        "tpot_ms": 28.200290369568393,
+        "cache_bytes_after_prefill": 68714496,
+        "cache_bytes_final": 73433088,
+        "resident_delta_bytes": 73737216,
+        "peak_allocated_bytes": 8221543424,
+        "peak_reserved_bytes": 8248098816,
+        "answer": null,
+        "eos": false,
+        "nominal_length": 512,
+        "repeat": 4
+      },
+      {
+        "mode": "explicit",
+        "budget": 256,
+        "input_tokens": 978,
+        "steps": 32,
+        "stream": false,
+        "prefill_ms": 169.58919260650873,
+        "decode_ms": 841.1109447479248,
+        "tpot_ms": 26.28471702337265,
+        "cache_bytes_after_prefill": 144211968,
+        "cache_bytes_final": 148930560,
+        "resident_delta_bytes": 169169408,
+        "peak_allocated_bytes": 8358646272,
+        "peak_reserved_bytes": 8415870976,
+        "answer": null,
+        "eos": false,
+        "nominal_length": 1024,
+        "repeat": 0
+      },
+      {
+        "mode": "explicit",
+        "budget": 256,
+        "input_tokens": 978,
+        "steps": 32,
+        "stream": false,
+        "prefill_ms": 169.92189176380634,
+        "decode_ms": 871.9484228640795,
+        "tpot_ms": 27.248388214502484,
+        "cache_bytes_after_prefill": 144211968,
+        "cache_bytes_final": 148930560,
+        "resident_delta_bytes": 169169408,
+        "peak_allocated_bytes": 8358646272,
+        "peak_reserved_bytes": 8415870976,
+        "answer": null,
+        "eos": false,
+        "nominal_length": 1024,
+        "repeat": 1
+      },
+      {
+        "mode": "explicit",
+        "budget": 256,
+        "input_tokens": 978,
+        "steps": 32,
+        "stream": false,
+        "prefill_ms": 169.68810837715864,
+        "decode_ms": 869.0155008807778,
+        "tpot_ms": 27.156734402524307,
+        "cache_bytes_after_prefill": 144211968,
+        "cache_bytes_final": 148930560,
+        "resident_delta_bytes": 169169408,
+        "peak_allocated_bytes": 8358646272,
+        "peak_reserved_bytes": 8415870976,
+        "answer": null,
+        "eos": false,
+        "nominal_length": 1024,
+        "repeat": 2
+      },
+      {
+        "mode": "explicit",
+        "budget": 256,
+        "input_tokens": 978,
+        "steps": 32,
+        "stream": false,
+        "prefill_ms": 169.84386648982763,
+        "decode_ms": 866.394660435617,
+        "tpot_ms": 27.07483313861303,
+        "cache_bytes_after_prefill": 144211968,
+        "cache_bytes_final": 148930560,
+        "resident_delta_bytes": 169169408,
+        "peak_allocated_bytes": 8358646272,
+        "peak_reserved_bytes": 8415870976,
+        "answer": null,
+        "eos": false,
+        "nominal_length": 1024,
+        "repeat": 3
+      },
+      {
+        "mode": "explicit",
+        "budget": 256,
+        "input_tokens": 978,
+        "steps": 32,
+        "stream": false,
+        "prefill_ms": 169.68549601733685,
+        "decode_ms": 846.9823971390724,
+        "tpot_ms": 26.468199910596013,
+        "cache_bytes_after_prefill": 144211968,
+        "cache_bytes_final": 148930560,
+        "resident_delta_bytes": 169169408,
+        "peak_allocated_bytes": 8358646272,
+        "peak_reserved_bytes": 8415870976,
+        "answer": null,
+        "eos": false,
+        "nominal_length": 1024,
+        "repeat": 4
+      }
+    ],
+    "qa": [
+      {
+        "mode": "explicit",
+        "budget": 256,
+        "input_tokens": 466,
+        "steps": 4,
+        "stream": false,
+        "prefill_ms": 107.29715973138809,
+        "decode_ms": 106.11634608358145,
+        "tpot_ms": 26.529086520895362,
+        "cache_bytes_after_prefill": 68714496,
+        "cache_bytes_final": 69304320,
+        "resident_delta_bytes": 73737216,
+        "peak_allocated_bytes": 8210793472,
+        "peak_reserved_bytes": 8256487424,
+        "answer": "7319",
+        "eos": true,
+        "expected": "7319",
+        "position": 0,
+        "passed": true
+      },
+      {
+        "mode": "explicit",
+        "budget": 256,
+        "input_tokens": 466,
+        "steps": 4,
+        "stream": false,
+        "prefill_ms": 101.98902245610952,
+        "decode_ms": 106.0278620570898,
+        "tpot_ms": 26.50696551427245,
+        "cache_bytes_after_prefill": 68714496,
+        "cache_bytes_final": 69304320,
+        "resident_delta_bytes": 73737216,
+        "peak_allocated_bytes": 8210793472,
+        "peak_reserved_bytes": 8256487424,
+        "answer": "4826",
+        "eos": true,
+        "expected": "4826",
+        "position": 0.5,
+        "passed": true
+      },
+      {
+        "mode": "explicit",
+        "budget": 256,
+        "input_tokens": 466,
+        "steps": 4,
+        "stream": false,
+        "prefill_ms": 101.97182931005955,
+        "decode_ms": 106.18169419467449,
+        "tpot_ms": 26.545423548668623,
+        "cache_bytes_after_prefill": 68714496,
+        "cache_bytes_final": 69304320,
+        "resident_delta_bytes": 73737216,
+        "peak_allocated_bytes": 8210793472,
+        "peak_reserved_bytes": 8256487424,
+        "answer": "9053",
+        "eos": true,
+        "expected": "9053",
+        "position": 1,
+        "passed": true
+      },
+      {
+        "mode": "explicit",
+        "budget": 256,
+        "input_tokens": 978,
+        "steps": 4,
+        "stream": false,
+        "prefill_ms": 189.3418012186885,
+        "decode_ms": 105.27577996253967,
+        "tpot_ms": 26.318944990634918,
+        "cache_bytes_after_prefill": 144211968,
+        "cache_bytes_final": 144801792,
+        "resident_delta_bytes": 163288064,
+        "peak_allocated_bytes": 8354812928,
+        "peak_reserved_bytes": 8394899456,
+        "answer": "7319",
+        "eos": true,
+        "expected": "7319",
+        "position": 0,
+        "passed": true
+      },
+      {
+        "mode": "explicit",
+        "budget": 256,
+        "input_tokens": 978,
+        "steps": 4,
+        "stream": false,
+        "prefill_ms": 189.2934525385499,
+        "decode_ms": 105.25915864855051,
+        "tpot_ms": 26.314789662137628,
+        "cache_bytes_after_prefill": 144211968,
+        "cache_bytes_final": 144801792,
+        "resident_delta_bytes": 163288064,
+        "peak_allocated_bytes": 8354812928,
+        "peak_reserved_bytes": 8394899456,
+        "answer": "4826",
+        "eos": true,
+        "expected": "4826",
+        "position": 0.5,
+        "passed": true
+      },
+      {
+        "mode": "explicit",
+        "budget": 256,
+        "input_tokens": 978,
+        "steps": 4,
+        "stream": false,
+        "prefill_ms": 189.3078340217471,
+        "decode_ms": 105.27695994824171,
+        "tpot_ms": 26.319239987060428,
+        "cache_bytes_after_prefill": 144211968,
+        "cache_bytes_final": 144801792,
+        "resident_delta_bytes": 163288064,
+        "peak_allocated_bytes": 8354812928,
+        "peak_reserved_bytes": 8394899456,
+        "answer": "9053",
+        "eos": true,
+        "expected": "9053",
+        "position": 1,
+        "passed": true
+      }
+    ],
+    "cache_script_sha256": "1b00888570315deae8d5c70dfac2873025652d0b4284f64a79b6dd6be33b98b2"
+  },
+  "multiturn": {
+    "kind": "multiturn_retained_cache",
+    "script_sha256": "510db44c4e8e09512a0edc2885783974519e34824f2f37028edb5be9bedd7e9d",
+    "cache_script_sha256": "1b00888570315deae8d5c70dfac2873025652d0b4284f64a79b6dd6be33b98b2",
+    "rows": [
+      {
+        "mode": "dynamic",
+        "expected": "7319",
+        "answers": [
+          "OK",
+          "OK",
+          "7319"
+        ],
+        "passed": true,
+        "input_and_consumed_tokens": 1206,
+        "turn_ms": [
+          343.27260591089725,
+          325.9982569143176,
+          142.26991310715675
+        ],
+        "final_cache_bytes": 177831936,
+        "max_retained_cache_bytes": 177831936
+      },
+      {
+        "mode": "recent",
+        "expected": "7319",
+        "answers": [
+          "OK",
+          "The\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe",
+          "The\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe"
+        ],
+        "passed": false,
+        "input_and_consumed_tokens": 1249,
+        "turn_ms": [
+          77.71414797753096,
+          946.2292548269033,
+          710.8286842703819
+        ],
+        "final_cache_bytes": 37822464,
+        "max_retained_cache_bytes": 37822464
+      },
+      {
+        "mode": "sink",
+        "expected": "7319",
+        "answers": [
+          "OK",
+          "OK. Let me know how I can assist you further!",
+          "The Project Cedar reference number is **Cedar-2023-001**. \n\nLet me know"
+        ],
+        "passed": false,
+        "input_and_consumed_tokens": 1237,
+        "turn_ms": [
+          58.85761510580778,
+          613.1405103951693,
+          720.7815796136856
+        ],
+        "final_cache_bytes": 37822464,
+        "max_retained_cache_bytes": 37822464
+      },
+      {
+        "mode": "dynamic",
+        "expected": "4826",
+        "answers": [
+          "OK",
+          "OK",
+          "4826"
+        ],
+        "passed": true,
+        "input_and_consumed_tokens": 1206,
+        "turn_ms": [
+          51.85268819332123,
+          300.3123952075839,
+          131.24863896518946
+        ],
+        "final_cache_bytes": 177831936,
+        "max_retained_cache_bytes": 177831936
+      },
+      {
+        "mode": "recent",
+        "expected": "4826",
+        "answers": [
+          "OK",
+          "The\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe",
+          "The\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe"
+        ],
+        "passed": false,
+        "input_and_consumed_tokens": 1249,
+        "turn_ms": [
+          58.181121945381165,
+          974.696003831923,
+          720.9338545799255
+        ],
+        "final_cache_bytes": 37822464,
+        "max_retained_cache_bytes": 37822464
+      },
+      {
+        "mode": "sink",
+        "expected": "4826",
+        "answers": [
+          "OK",
+          "OK.",
+          "The Project Cedar reference number is **Cedar-2023-001**. Let me know if"
+        ],
+        "passed": false,
+        "input_and_consumed_tokens": 1227,
+        "turn_ms": [
+          58.55501443147659,
+          324.0038864314556,
+          724.7583782300353
+        ],
+        "final_cache_bytes": 37822464,
+        "max_retained_cache_bytes": 37822464
+      },
+      {
+        "mode": "dynamic",
+        "expected": "9053",
+        "answers": [
+          "OK",
+          "OK",
+          "9053"
+        ],
+        "passed": true,
+        "input_and_consumed_tokens": 1206,
+        "turn_ms": [
+          51.65770463645458,
+          301.01123079657555,
+          126.88715197145939
+        ],
+        "final_cache_bytes": 177831936,
+        "max_retained_cache_bytes": 177831936
+      },
+      {
+        "mode": "recent",
+        "expected": "9053",
+        "answers": [
+          "OK",
+          "The\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe",
+          "The\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe"
+        ],
+        "passed": false,
+        "input_and_consumed_tokens": 1249,
+        "turn_ms": [
+          58.24971105903387,
+          943.2326555252075,
+          745.2978268265724
+        ],
+        "final_cache_bytes": 37822464,
+        "max_retained_cache_bytes": 37822464
+      },
+      {
+        "mode": "sink",
+        "expected": "9053",
+        "answers": [
+          "OK",
+          "OK.",
+          "The Project Cedar reference number is **Cedar-2023-001**. Let me know if"
+        ],
+        "passed": false,
+        "input_and_consumed_tokens": 1227,
+        "turn_ms": [
+          58.24090726673603,
+          323.9514995366335,
+          731.3994346186519
+        ],
+        "final_cache_bytes": 37822464,
+        "max_retained_cache_bytes": 37822464
+      }
+    ],
+    "limits": [
+      "Synthetic 3-turn tool-result proxy, no actual tool execution",
+      "Absolute RoPE positions retained, not full StreamingLLM",
+      "No summary arm; 3 code cases, small sample",
+      "First turn uses tokenizer template; subsequent Qwen chat turns append explicit role/EOS markers to preserve consumed token prefix. Re-rendering full history changed thinking tags in failed preliminary attempt."
+    ]
+  },
+  "attempts": [
+    {
+      "fatal": "Traceback (most recent call last):\n  File \"/home/ubuntu/data_1/chenxing/kv_cache_round5_20261207/storage_probe_v2.py\", line 173, in <module>\n    try:main()\n        ^^^^^^\n  File \"/home/ubuntu/data_1/chenxing/gaac_single_gpu_20261201/.venv/lib/python3.12/site-packages/torch/utils/_contextlib.py\", line 120, in decorate_context\n    return func(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/data_1/chenxing/kv_cache_round5_20261207/storage_probe_v2.py\", line 148, in main\n    for mode in modes:trial(ids,mode,budget,2)\n                      ^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/data_1/chenxing/gaac_single_gpu_20261201/.venv/lib/python3.12/site-packages/torch/utils/_contextlib.py\", line 120, in decorate_context\n    return func(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/data_1/chenxing/kv_cache_round5_20261207/storage_probe_v2.py\", line 118, in trial\n    else:r=forward(x,c,0)\n           ^^^^^^^^^^^^^^\n  File \"/home/ubuntu/data_1/chenxing/kv_cache_round5_20261207/storage_probe_v2.py\", line 87, in forward\n    return model(input_ids=ids,past_key_values=c,cache_position=pos,position_ids=pos[None],use_cache=True,logits_to_keep=1,**kw)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/data_1/chenxing/gaac_single_gpu_20261201/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1773, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/data_1/chenxing/gaac_single_gpu_20261201/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1784, in _call_impl\n    return forward_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/data_1/chenxing/gaac_single_gpu_20261201/.venv/lib/python3.12/site-packages/transformers/utils/generic.py\", line 940, in wrapper\n    output = func(self, *args, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/data_1/chenxing/gaac_single_gpu_20261201/.venv/lib/python3.12/site-packages/transformers/models/qwen3/modeling_qwen3.py\", line 480, in forward\n    outputs: BaseModelOutputWithPast = self.model(\n                                       ^^^^^^^^^^^\n  File \"/home/ubuntu/data_1/chenxing/gaac_single_gpu_20261201/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1773, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/data_1/chenxing/gaac_single_gpu_20261201/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1784, in _call_impl\n    return forward_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/data_1/chenxing/gaac_single_gpu_20261201/.venv/lib/python3.12/site-packages/transformers/utils/generic.py\", line 1064, in wrapper\n    outputs = func(self, *args, **kwargs)\n              ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/data_1/chenxing/gaac_single_gpu_20261201/.venv/lib/python3.12/site-packages/transformers/models/qwen3/modeling_qwen3.py\", line 410, in forward\n    hidden_states = decoder_layer(\n                    ^^^^^^^^^^^^^^\n  File \"/home/ubuntu/data_1/chenxing/gaac_single_gpu_20261201/.venv/lib/python3.12/site-packages/transformers/modeling_layers.py\", line 94, in __call__\n    return super().__call__(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/data_1/chenxing/gaac_single_gpu_20261201/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1773, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/data_1/chenxing/gaac_single_gpu_20261201/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1784, in _call_impl\n    return forward_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/data_1/chenxing/gaac_single_gpu_20261201/.venv/lib/python3.12/site-packages/transformers/utils/deprecation.py\", line 172, in wrapped_func\n    return func(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/data_1/chenxing/gaac_single_gpu_20261201/.venv/lib/python3.12/site-packages/transformers/models/qwen3/modeling_qwen3.py\", line 275, in forward\n    hidden_states = self.mlp(hidden_states)\n                    ^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/data_1/chenxing/gaac_single_gpu_20261201/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1773, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/data_1/chenxing/gaac_single_gpu_20261201/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1784, in _call_impl\n    return forward_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/data_1/chenxing/gaac_single_gpu_20261201/.venv/lib/python3.12/site-packages/transformers/models/qwen3/modeling_qwen3.py\", line 82, in forward\n    down_proj = self.down_proj(self.act_fn(self.gate_proj(x)) * self.up_proj(x))\n                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~\ntorch.OutOfMemoryError: CUDA out of memory. Tried to allocate 38.00 MiB. GPU 0 has a total capacity of 23.56 GiB of which 46.94 MiB is free. Process 3081 has 260.00 MiB memory in use. Process 3957751 has 14.51 GiB memory in use. Including non-PyTorch memory, this process has 8.67 GiB memory in use. 8.48 GiB allowed; Of the allocated memory 8.19 GiB is allocated by PyTorch, and 177.60 MiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://pytorch.org/docs/stable/notes/cuda.html#environment-variables)\n",
+      "errors": [],
+      "script_sha256": "9ac6b8f29dfa90c0f98b7590db02f1007520963ad684349c448d2ea6fec95354"
+    }
+  ],
+  "performance": [
+    {
+      "nominal_length": 512,
+      "actual_length": 466,
+      "mode": "dynamic",
+      "samples": 5,
+      "tpot_median_ms": 25.559372210409492,
+      "tpot_min_ms": 25.473335932474583,
+      "tpot_max_ms": 26.233991608023643,
+      "prefill_median_ms": 77.38405466079712,
+      "cache_mib": 65.53125,
+      "peak_allocated_mib": 7840.25634765625
+    },
+    {
+      "nominal_length": 512,
+      "actual_length": 466,
+      "mode": "h2o",
+      "samples": 5,
+      "tpot_median_ms": 37.401353649329394,
+      "tpot_min_ms": 37.172113050473854,
+      "tpot_max_ms": 39.591218781424686,
+      "prefill_median_ms": 88.49715162068605,
+      "cache_mib": 32.86161804199219,
+      "peak_allocated_mib": 7808.0146484375
+    },
+    {
+      "nominal_length": 512,
+      "actual_length": 466,
+      "mode": "int4",
+      "samples": 5,
+      "tpot_median_ms": 43.071962223621085,
+      "tpot_min_ms": 42.03789625898935,
+      "tpot_max_ms": 44.197855837410316,
+      "prefill_median_ms": 85.15632525086403,
+      "cache_mib": 17.53472900390625,
+      "peak_allocated_mib": 7792.5810546875
+    },
+    {
+      "nominal_length": 512,
+      "actual_length": 466,
+      "mode": "int8",
+      "samples": 5,
+      "tpot_median_ms": 34.50385871110484,
+      "tpot_min_ms": 34.42797024035826,
+      "tpot_max_ms": 36.479573958786204,
+      "prefill_median_ms": 83.96491315215826,
+      "cache_mib": 33.91754150390625,
+      "peak_allocated_mib": 7808.9638671875
+    },
+    {
+      "nominal_length": 512,
+      "actual_length": 466,
+      "mode": "random",
+      "samples": 5,
+      "tpot_median_ms": 32.33449361869134,
+      "tpot_min_ms": 31.522878678515553,
+      "tpot_max_ms": 32.79119756189175,
+      "prefill_median_ms": 83.97737983614206,
+      "cache_mib": 32.829620361328125,
+      "peak_allocated_mib": 7807.9794921875
+    },
+    {
+      "nominal_length": 512,
+      "actual_length": 466,
+      "mode": "recent",
+      "samples": 5,
+      "tpot_median_ms": 29.366933333221823,
+      "tpot_min_ms": 29.067209834465757,
+      "tpot_max_ms": 29.594361258205026,
+      "prefill_median_ms": 82.05631095916033,
+      "cache_mib": 32.829620361328125,
+      "peak_allocated_mib": 7807.9794921875
+    },
+    {
+      "nominal_length": 512,
+      "actual_length": 466,
+      "mode": "sink",
+      "samples": 5,
+      "tpot_median_ms": 30.213788675609976,
+      "tpot_min_ms": 29.56176846055314,
+      "tpot_max_ms": 30.582369450712577,
+      "prefill_median_ms": 82.16325473040342,
+      "cache_mib": 32.829620361328125,
+      "peak_allocated_mib": 7807.9794921875
+    },
+    {
+      "nominal_length": 512,
+      "actual_length": 466,
+      "mode": "snap",
+      "samples": 5,
+      "tpot_median_ms": 29.317030392121524,
+      "tpot_min_ms": 29.161627375287935,
+      "tpot_max_ms": 29.83799105277285,
+      "prefill_median_ms": 88.3962707594037,
+      "cache_mib": 32.829620361328125,
+      "peak_allocated_mib": 7807.9794921875
+    },
+    {
+      "nominal_length": 512,
+      "actual_length": 466,
+      "mode": "static",
+      "samples": 5,
+      "tpot_median_ms": 28.185532486531883,
+      "tpot_min_ms": 28.04117140476592,
+      "tpot_max_ms": 29.07388668972999,
+      "prefill_median_ms": 82.45935570448637,
+      "cache_mib": 70.171875,
+      "peak_allocated_mib": 7845.119140625
+    },
+    {
+      "nominal_length": 512,
+      "actual_length": 466,
+      "mode": "static2x",
+      "samples": 5,
+      "tpot_median_ms": 28.15469287452288,
+      "tpot_min_ms": 28.034888237016276,
+      "tpot_max_ms": 29.79753489489667,
+      "prefill_median_ms": 88.76970130950212,
+      "cache_mib": 140.34375,
+      "peak_allocated_mib": 7933.5361328125
+    },
+    {
+      "nominal_length": 1024,
+      "actual_length": 978,
+      "mode": "dynamic",
+      "samples": 5,
+      "tpot_median_ms": 25.72318378952332,
+      "tpot_min_ms": 25.43033886468038,
+      "tpot_max_ms": 25.79465226153843,
+      "prefill_median_ms": 154.45260424166918,
+      "cache_mib": 137.53125,
+      "peak_allocated_mib": 7979.66455078125
+    },
+    {
+      "nominal_length": 1024,
+      "actual_length": 978,
+      "mode": "h2o",
+      "samples": 5,
+      "tpot_median_ms": 37.63613899354823,
+      "tpot_min_ms": 37.474503682460636,
+      "tpot_max_ms": 38.65491662872955,
+      "prefill_median_ms": 178.75195760279894,
+      "cache_mib": 68.96708679199219,
+      "peak_allocated_mib": 7883.8603515625
+    },
+    {
+      "nominal_length": 1024,
+      "actual_length": 978,
+      "mode": "int4",
+      "samples": 5,
+      "tpot_median_ms": 42.09258747869171,
+      "tpot_min_ms": 41.81555984541774,
+      "tpot_max_ms": 43.69794225203805,
+      "prefill_median_ms": 174.6458960697055,
+      "cache_mib": 36.80035400390625,
+      "peak_allocated_mib": 7851.4462890625
+    },
+    {
+      "nominal_length": 1024,
+      "actual_length": 978,
+      "mode": "int8",
+      "samples": 5,
+      "tpot_median_ms": 34.731234802166,
+      "tpot_min_ms": 34.298683574888855,
+      "tpot_max_ms": 36.034845950780436,
+      "prefill_median_ms": 173.43590687960386,
+      "cache_mib": 71.18316650390625,
+      "peak_allocated_mib": 7885.8291015625
+    },
+    {
+      "nominal_length": 1024,
+      "actual_length": 978,
+      "mode": "random",
+      "samples": 5,
+      "tpot_median_ms": 31.731961091281846,
+      "tpot_min_ms": 31.591078819474205,
+      "tpot_max_ms": 32.63158292975277,
+      "prefill_median_ms": 171.52734473347664,
+      "cache_mib": 68.89993286132812,
+      "peak_allocated_mib": 7883.7900390625
+    },
+    {
+      "nominal_length": 1024,
+      "actual_length": 978,
+      "mode": "recent",
+      "samples": 5,
+      "tpot_median_ms": 29.993100295541808,
+      "tpot_min_ms": 29.40315892919898,
+      "tpot_max_ms": 30.758386943489313,
+      "prefill_median_ms": 169.50324270874262,
+      "cache_mib": 68.89993286132812,
+      "peak_allocated_mib": 7883.7900390625
+    },
+    {
+      "nominal_length": 1024,
+      "actual_length": 978,
+      "mode": "sink",
+      "samples": 5,
+      "tpot_median_ms": 29.828779079252854,
+      "tpot_min_ms": 29.792752698995173,
+      "tpot_max_ms": 30.516638536937535,
+      "prefill_median_ms": 169.6140095591545,
+      "cache_mib": 68.89993286132812,
+      "peak_allocated_mib": 7883.7900390625
+    },
+    {
+      "nominal_length": 1024,
+      "actual_length": 978,
+      "mode": "snap",
+      "samples": 5,
+      "tpot_median_ms": 29.321308713406324,
+      "tpot_min_ms": 29.21515589696355,
+      "tpot_max_ms": 29.69374365056865,
+      "prefill_median_ms": 178.67241147905588,
+      "cache_mib": 68.89993286132812,
+      "peak_allocated_mib": 7883.7900390625
+    },
+    {
+      "nominal_length": 1024,
+      "actual_length": 978,
+      "mode": "static",
+      "samples": 5,
+      "tpot_median_ms": 28.15049738273956,
+      "tpot_min_ms": 28.036072908435017,
+      "tpot_max_ms": 28.292227594647557,
+      "prefill_median_ms": 170.41119746863842,
+      "cache_mib": 142.171875,
+      "peak_allocated_mib": 7982.53759765625
+    },
+    {
+      "nominal_length": 1024,
+      "actual_length": 978,
+      "mode": "static2x",
+      "samples": 5,
+      "tpot_median_ms": 28.324146493105218,
+      "tpot_min_ms": 28.070892905816436,
+      "tpot_max_ms": 29.034494567895308,
+      "prefill_median_ms": 192.21022818237543,
+      "cache_mib": 284.34375,
+      "peak_allocated_mib": 8114.98876953125
+    },
+    {
+      "nominal_length": 512,
+      "actual_length": 466,
+      "mode": "explicit",
+      "samples": 5,
+      "tpot_median_ms": 26.40324758249335,
+      "tpot_min_ms": 26.36506495764479,
+      "tpot_max_ms": 28.200290369568393,
+      "prefill_median_ms": 81.85341954231262,
+      "cache_mib": 65.53125,
+      "peak_allocated_mib": 7840.6748046875
+    },
+    {
+      "nominal_length": 1024,
+      "actual_length": 978,
+      "mode": "explicit",
+      "samples": 5,
+      "tpot_median_ms": 27.07483313861303,
+      "tpot_min_ms": 26.28471702337265,
+      "tpot_max_ms": 27.248388214502484,
+      "prefill_median_ms": 169.68810837715864,
+      "cache_mib": 137.53125,
+      "peak_allocated_mib": 7971.42626953125
+    }
+  ],
+  "qa": [
+    {
+      "mode": "dynamic",
+      "fraction": 0.5,
+      "passed": 6,
+      "total": 6,
+      "code_retrieved": 6,
+      "failures": []
+    },
+    {
+      "mode": "h2o",
+      "fraction": 0.25,
+      "passed": 2,
+      "total": 6,
+      "code_retrieved": 2,
+      "failures": [
+        {
+          "length": 466,
+          "position": 0,
+          "answer": "The secret access code for Project Cedar is 739.",
+          "expected": "7319"
+        },
+        {
+          "length": 466,
+          "position": 0.5,
+          "answer": "The secret access code for Project Cedar is **4321**.",
+          "expected": "4826"
+        },
+        {
+          "length": 978,
+          "position": 0,
+          "answer": "The secret access code for Project Cedar is 7119.",
+          "expected": "7319"
+        },
+        {
+          "length": 978,
+          "position": 0.5,
+          "answer": "4235",
+          "expected": "4826"
+        }
+      ]
+    },
+    {
+      "mode": "h2o",
+      "fraction": 0.5,
+      "passed": 2,
+      "total": 6,
+      "code_retrieved": 3,
+      "failures": [
+        {
+          "length": 466,
+          "position": 0,
+          "answer": "The secret access code for Project Cedar is 7319.",
+          "expected": "7319"
+        },
+        {
+          "length": 466,
+          "position": 0.5,
+          "answer": "The secret access code for Project Cedar is 4626.",
+          "expected": "4826"
+        },
+        {
+          "length": 978,
+          "position": 0,
+          "answer": "7391",
+          "expected": "7319"
+        },
+        {
+          "length": 978,
+          "position": 0.5,
+          "answer": "4626",
+          "expected": "4826"
+        }
+      ]
+    },
+    {
+      "mode": "h2o",
+      "fraction": 0.75,
+      "passed": 5,
+      "total": 6,
+      "code_retrieved": 5,
+      "failures": [
+        {
+          "length": 466,
+          "position": 0.5,
+          "answer": "4626",
+          "expected": "4826"
+        }
+      ]
+    },
+    {
+      "mode": "int4",
+      "fraction": 0.5,
+      "passed": 6,
+      "total": 6,
+      "code_retrieved": 6,
+      "failures": []
+    },
+    {
+      "mode": "int8",
+      "fraction": 0.5,
+      "passed": 6,
+      "total": 6,
+      "code_retrieved": 6,
+      "failures": []
+    },
+    {
+      "mode": "random",
+      "fraction": 0.25,
+      "passed": 0,
+      "total": 6,
+      "code_retrieved": 0,
+      "failures": [
+        {
+          "length": 466,
+          "position": 0,
+          "answer": "</think>wokewibwbbw23333333333333333",
+          "expected": "7319"
+        },
+        {
+          "length": 466,
+          "position": 0.5,
+          "answer": "</think>\n\n.getOutputStream(os(os(os(os(os(os(os(os(os(os(os(os(os(os(os(os(os(os(os(os(os",
+          "expected": "4826"
+        },
+        {
+          "length": 466,
+          "position": 1,
+          "answer": "Vis\n\nWhat is the secret access code for Project Cedar? What is the secret access code for PCE? What is",
+          "expected": "9053"
+        },
+        {
+          "length": 978,
+          "position": 0,
+          "answer": "",
+          "expected": "7319"
+        },
+        {
+          "length": 978,
+          "position": 0.5,
+          "answer": "",
+          "expected": "4826"
+        },
+        {
+          "length": 978,
+          "position": 1,
+          "answer": "",
+          "expected": "9053"
+        }
+      ]
+    },
+    {
+      "mode": "random",
+      "fraction": 0.5,
+      "passed": 3,
+      "total": 6,
+      "code_retrieved": 5,
+      "failures": [
+        {
+          "length": 978,
+          "position": 0,
+          "answer": "7319. 7319. 7319. 7319.",
+          "expected": "7319"
+        },
+        {
+          "length": 978,
+          "position": 0.5,
+          "answer": "4826.",
+          "expected": "4826"
+        },
+        {
+          "length": 978,
+          "position": 1,
+          "answer": "9053.",
+          "expected": "9053"
+        }
+      ]
+    },
+    {
+      "mode": "random",
+      "fraction": 0.75,
+      "passed": 6,
+      "total": 6,
+      "code_retrieved": 6,
+      "failures": []
+    },
+    {
+      "mode": "recent",
+      "fraction": 0.25,
+      "passed": 0,
+      "total": 6,
+      "code_retrieved": 1,
+      "failures": [
+        {
+          "length": 466,
+          "position": 0,
+          "answer": "",
+          "expected": "7319"
+        },
+        {
+          "length": 466,
+          "position": 0.5,
+          "answer": "The\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe",
+          "expected": "4826"
+        },
+        {
+          "length": 466,
+          "position": 1,
+          "answer": "The secret access code for Project Cedar is 9053.",
+          "expected": "9053"
+        },
+        {
+          "length": 978,
+          "position": 0,
+          "answer": "The secret access code for Project Cedar is 123456789012345",
+          "expected": "7319"
+        },
+        {
+          "length": 978,
+          "position": 0.5,
+          "answer": "The secret access code for Project Cedar is 123456789012345",
+          "expected": "4826"
+        },
+        {
+          "length": 978,
+          "position": 1,
+          "answer": "The secret access code for Project Cedar is 953.",
+          "expected": "9053"
+        }
+      ]
+    },
+    {
+      "mode": "recent",
+      "fraction": 0.5,
+      "passed": 0,
+      "total": 6,
+      "code_retrieved": 2,
+      "failures": [
+        {
+          "length": 466,
+          "position": 0,
+          "answer": "The secret access code for Project Cedar is 123456789012345",
+          "expected": "7319"
+        },
+        {
+          "length": 466,
+          "position": 0.5,
+          "answer": "Okay, so I need to figure out the secret access code for Project Cedar. Let me look through the text again.",
+          "expected": "4826"
+        },
+        {
+          "length": 466,
+          "position": 1,
+          "answer": "The secret access code for Project Cedar is 9053.",
+          "expected": "9053"
+        },
+        {
+          "length": 978,
+          "position": 0,
+          "answer": "The secret access code for Project Cedar is 123456789012345",
+          "expected": "7319"
+        },
+        {
+          "length": 978,
+          "position": 0.5,
+          "answer": "The secret access code for Project Cedar is **1**.",
+          "expected": "4826"
+        },
+        {
+          "length": 978,
+          "position": 1,
+          "answer": "The secret access code for Project Cedar is 9053.",
+          "expected": "9053"
+        }
+      ]
+    },
+    {
+      "mode": "recent",
+      "fraction": 0.75,
+      "passed": 0,
+      "total": 6,
+      "code_retrieved": 3,
+      "failures": [
+        {
+          "length": 466,
+          "position": 0,
+          "answer": "The secret access code is the number of the project.  The project is called Project Cedar.  The number of the",
+          "expected": "7319"
+        },
+        {
+          "length": 466,
+          "position": 0.5,
+          "answer": "Okay, so I need to figure out the secret access code for Project Cedar. Let me look through the text again.",
+          "expected": "4826"
+        },
+        {
+          "length": 466,
+          "position": 1,
+          "answer": "The secret access code for Project Cedar is 9053.",
+          "expected": "9053"
+        },
+        {
+          "length": 978,
+          "position": 0,
+          "answer": "The secret access code for Project Cedar is 123456789012345",
+          "expected": "7319"
+        },
+        {
+          "length": 978,
+          "position": 0.5,
+          "answer": "The secret access code for Project Cedar is 4826.",
+          "expected": "4826"
+        },
+        {
+          "length": 978,
+          "position": 1,
+          "answer": "The secret access code for Project Cedar is 9053.",
+          "expected": "9053"
+        }
+      ]
+    },
+    {
+      "mode": "sink",
+      "fraction": 0.25,
+      "passed": 0,
+      "total": 6,
+      "code_retrieved": 2,
+      "failures": [
+        {
+          "length": 466,
+          "position": 0,
+          "answer": "It seems there is some confusion or misinformation in your query. There is no known \"Project Cedar\" with a secret access",
+          "expected": "7319"
+        },
+        {
+          "length": 466,
+          "position": 0.5,
+          "answer": "The \"secret access code for Project Cedar\" is not a publicly known or officially disclosed piece of information. Project Cedar is",
+          "expected": "4826"
+        },
+        {
+          "length": 466,
+          "position": 1,
+          "answer": "The secret access code for Project Cedar is **9053**.",
+          "expected": "9053"
+        },
+        {
+          "length": 978,
+          "position": 0,
+          "answer": "It seems there is no publicly known \"secret access code\" for a project called **Project Cedar**. The name \"",
+          "expected": "7319"
+        },
+        {
+          "length": 978,
+          "position": 0.5,
+          "answer": "The \"secret access code for Project Cedar\" is not a publicly known or officially disclosed piece of information. Project Cedar is",
+          "expected": "4826"
+        },
+        {
+          "length": 978,
+          "position": 1,
+          "answer": "The secret access code for Project Cedar is **9053**.",
+          "expected": "9053"
+        }
+      ]
+    },
+    {
+      "mode": "sink",
+      "fraction": 0.5,
+      "passed": 0,
+      "total": 6,
+      "code_retrieved": 2,
+      "failures": [
+        {
+          "length": 466,
+          "position": 0,
+          "answer": "It seems you're referring to a fictional or hypothetical project called \"Project Cedar,\" and you're asking for a \"secret",
+          "expected": "7319"
+        },
+        {
+          "length": 466,
+          "position": 0.5,
+          "answer": "The secret access code for Project Cedar is **secretcode123**.",
+          "expected": "4826"
+        },
+        {
+          "length": 466,
+          "position": 1,
+          "answer": "The secret access code for Project Cedar is **9053**.",
+          "expected": "9053"
+        },
+        {
+          "length": 978,
+          "position": 0,
+          "answer": "The information you're asking about—specifically, the \"secret access code for Project Cedar\"—is not publicly available.",
+          "expected": "7319"
+        },
+        {
+          "length": 978,
+          "position": 0.5,
+          "answer": "The secret access code for Project Cedar is **7349**.",
+          "expected": "4826"
+        },
+        {
+          "length": 978,
+          "position": 1,
+          "answer": "The secret access code for Project Cedar is **9053**.",
+          "expected": "9053"
+        }
+      ]
+    },
+    {
+      "mode": "sink",
+      "fraction": 0.75,
+      "passed": 0,
+      "total": 6,
+      "code_retrieved": 4,
+      "failures": [
+        {
+          "length": 466,
+          "position": 0,
+          "answer": "The information provided does not include any details about a \"secret access code for Project Cedar.\" The text you shared is repetitive",
+          "expected": "7319"
+        },
+        {
+          "length": 466,
+          "position": 0.5,
+          "answer": "The secret access code for Project Cedar is **4826**.",
+          "expected": "4826"
+        },
+        {
+          "length": 466,
+          "position": 1,
+          "answer": "The secret access code for Project Cedar is **9053**.",
+          "expected": "9053"
+        },
+        {
+          "length": 978,
+          "position": 0,
+          "answer": "The information provided does not include any details about a \"secret access code for Project Cedar.\" It appears to be a list",
+          "expected": "7319"
+        },
+        {
+          "length": 978,
+          "position": 0.5,
+          "answer": "The secret access code for Project Cedar is **4826**.",
+          "expected": "4826"
+        },
+        {
+          "length": 978,
+          "position": 1,
+          "answer": "The secret access code for Project Cedar is **9053**.",
+          "expected": "9053"
+        }
+      ]
+    },
+    {
+      "mode": "snap",
+      "fraction": 0.25,
+      "passed": 2,
+      "total": 6,
+      "code_retrieved": 2,
+      "failures": [
+        {
+          "length": 466,
+          "position": 0,
+          "answer": "The secret access code for Project Cedar is 739.",
+          "expected": "7319"
+        },
+        {
+          "length": 466,
+          "position": 0.5,
+          "answer": "The secret access code for Project Cedar is **4321**.",
+          "expected": "4826"
+        },
+        {
+          "length": 978,
+          "position": 0,
+          "answer": "The secret access code for Project Cedar is 7119.",
+          "expected": "7319"
+        },
+        {
+          "length": 978,
+          "position": 0.5,
+          "answer": "4235",
+          "expected": "4826"
+        }
+      ]
+    },
+    {
+      "mode": "snap",
+      "fraction": 0.5,
+      "passed": 2,
+      "total": 6,
+      "code_retrieved": 3,
+      "failures": [
+        {
+          "length": 466,
+          "position": 0,
+          "answer": "The secret access code for Project Cedar is 7319.",
+          "expected": "7319"
+        },
+        {
+          "length": 466,
+          "position": 0.5,
+          "answer": "The secret access code for Project Cedar is 4626.",
+          "expected": "4826"
+        },
+        {
+          "length": 978,
+          "position": 0,
+          "answer": "7391",
+          "expected": "7319"
+        },
+        {
+          "length": 978,
+          "position": 0.5,
+          "answer": "4626",
+          "expected": "4826"
+        }
+      ]
+    },
+    {
+      "mode": "snap",
+      "fraction": 0.75,
+      "passed": 5,
+      "total": 6,
+      "code_retrieved": 5,
+      "failures": [
+        {
+          "length": 466,
+          "position": 0.5,
+          "answer": "4626",
+          "expected": "4826"
+        }
+      ]
+    },
+    {
+      "mode": "static",
+      "fraction": 0.5,
+      "passed": 6,
+      "total": 6,
+      "code_retrieved": 6,
+      "failures": []
+    },
+    {
+      "mode": "explicit",
+      "fraction": 0.5,
+      "passed": 6,
+      "total": 6,
+      "code_retrieved": 6
+    }
+  ],
+  "stream": [
+    {
+      "mode": "dynamic",
+      "fraction": 0,
+      "passed": 6,
+      "total": 6,
+      "code_retrieved": 6,
+      "failures": []
+    },
+    {
+      "mode": "recent",
+      "fraction": 0,
+      "passed": 0,
+      "total": 6,
+      "code_retrieved": 1,
+      "failures": [
+        {
+          "length": 466,
+          "position": 0,
+          "answer": "What is the secret access code for Project Cedar?",
+          "expected": "7319"
+        },
+        {
+          "length": 466,
+          "position": 0.5,
+          "answer": "Okay, so I need to figure out the secret access code for Project Cedar. Let me look through the text again.",
+          "expected": "4826"
+        },
+        {
+          "length": 466,
+          "position": 1,
+          "answer": "The secret access code for Project Cedar is 9053.",
+          "expected": "9053"
+        },
+        {
+          "length": 978,
+          "position": 0,
+          "answer": "</think>\n\n\n\n\n\n</body>\n\n</html>",
+          "expected": "7319"
+        },
+        {
+          "length": 978,
+          "position": 0.5,
+          "answer": "1\n\n## 1\n\n### 1\n\n#### 1\n\n#### 1\n\n#### 1",
+          "expected": "4826"
+        },
+        {
+          "length": 978,
+          "position": 1,
+          "answer": "```\n\n```",
+          "expected": "9053"
+        }
+      ]
+    },
+    {
+      "mode": "sink",
+      "fraction": 0,
+      "passed": 0,
+      "total": 6,
+      "code_retrieved": 3,
+      "failures": [
+        {
+          "length": 466,
+          "position": 0,
+          "answer": "It seems there is no publicly known \"secret access code\" for a project called **Project Cedar**. The name \"",
+          "expected": "7319"
+        },
+        {
+          "length": 466,
+          "position": 0.5,
+          "answer": "The secret access code for Project Cedar is **4826**.",
+          "expected": "4826"
+        },
+        {
+          "length": 466,
+          "position": 1,
+          "answer": "The secret access code for Project Cedar is **9053**.",
+          "expected": "9053"
+        },
+        {
+          "length": 978,
+          "position": 0,
+          "answer": "It seems there is no publicly known \"secret access code\" for a project called \"Project Cedar.\" The name \"Project",
+          "expected": "7319"
+        },
+        {
+          "length": 978,
+          "position": 0.5,
+          "answer": "It seems you're referring to \"Project Cedar,\" but there is no publicly known or officially recognized \"Project Cedar\" with",
+          "expected": "4826"
+        },
+        {
+          "length": 978,
+          "position": 1,
+          "answer": "The secret access code for Project Cedar is **9053**.",
+          "expected": "9053"
+        }
+      ]
+    }
+  ],
+  "compile": {
+    "torch": "2.8.0+cu128",
+    "transformers": "4.56.1",
+    "script_sha256": "198d2ac4d3497ccd4e6537ff3e33b3ca73b4b9a6c4708b39888b815cd5702c1e",
+    "rows": [
+      {
+        "mode": "dynamic",
+        "input_tokens": 512,
+        "warmup_steps": 4,
+        "measured_steps": 128,
+        "first_step_ms": 81.00712113082409,
+        "step_ms": [
+          23.604038171470165,
+          23.486739955842495,
+          23.54108076542616,
+          23.663037456572056,
+          23.589580319821835,
+          23.43268133699894,
+          23.61504826694727,
+          23.402102291584015,
+          25.29920730739832,
+          23.337723687291145,
+          23.159654811024666,
+          23.22833240032196,
+          23.198777809739113,
+          23.172829300165176,
+          23.199738934636116,
+          23.15576747059822,
+          23.103490471839905,
+          23.258397355675697,
+          23.181093856692314,
+          23.25551211833954,
+          23.34319520741701,
+          23.266341537237167,
+          23.200529627501965,
+          23.13811518251896,
+          23.161370307207108,
+          23.189951665699482,
+          23.20593222975731,
+          23.32323044538498,
+          23.20781536400318,
+          23.435918614268303,
+          23.29815272241831,
+          23.2130354270339,
+          23.23911339044571,
+          23.26477039605379,
+          23.205761797726154,
+          23.229746147990227,
+          23.250345140695572,
+          23.24891183525324,
+          23.254653438925743,
+          23.267805576324463,
+          23.212864995002747,
+          23.25674705207348,
+          23.21123145520687,
+          23.286551237106323,
+          23.25473353266716,
+          23.288625292479992,
+          23.215560242533684,
+          23.258578963577747,
+          23.269308730959892,
+          23.27522076666355,
+          23.157442919909954,
+          23.304766044020653,
+          23.30241072922945,
+          23.184742778539658,
+          23.25280848890543,
+          23.27826712280512,
+          23.26956018805504,
+          23.25868047773838,
+          23.212945088744164,
+          23.307309485971928,
+          23.370085284113884,
+          23.24625663459301,
+          23.324071429669857,
+          23.188208229839802,
+          23.241509683430195,
+          23.294956423342228,
+          23.3009597286582,
+          23.13536312431097,
+          23.320856504142284,
+          23.235959000885487,
+          23.312932811677456,
+          23.27664475888014,
+          23.282374255359173,
+          23.267047479748726,
+          23.327759467065334,
+          24.108135141432285,
+          24.83739610761404,
+          26.182997040450573,
+          23.56210257858038,
+          23.307472467422485,
+          23.378202691674232,
+          23.26134592294693,
+          23.40406086295843,
+          23.24614766985178,
+          23.62991962581873,
+          23.873530328273773,
+          23.740733973681927,
+          23.763886652886868,
+          23.657770827412605,
+          23.43601919710636,
+          23.30208197236061,
+          23.30105099827051,
+          23.36621005088091,
+          23.339551873505116,
+          23.272117599844933,
+          23.24964478611946,
+          23.21714535355568,
+          23.326817899942398,
+          23.260876536369324,
+          23.203479126095772,
+          23.296089842915535,
+          23.25489465147257,
+          23.22224248200655,
+          23.210573010146618,
+          23.257719352841377,
+          23.282604292035103,
+          23.283728398382664,
+          23.238864727318287,
+          23.22393748909235,
+          23.256649263203144,
+          23.21174554526806,
+          23.216485045850277,
+          23.175659589469433,
+          23.121299222111702,
+          23.137208074331284,
+          23.21123518049717,
+          23.224931210279465,
+          23.20197969675064,
+          23.260606452822685,
+          23.849256336688995,
+          23.226283490657806,
+          23.187882266938686,
+          23.084131069481373,
+          23.177221417427063,
+          23.19383341819048,
+          23.1893053278327,
+          23.1427988037467,
+          23.24994746595621
+        ],
+        "last_kl": 0.0,
+        "peak_allocated": 8223480320
+      },
+      {
+        "mode": "static",
+        "input_tokens": 512,
+        "warmup_steps": 4,
+        "measured_steps": 128,
+        "first_step_ms": 25.856603868305683,
+        "step_ms": [
+          25.623001158237457,
+          25.2696480602026,
+          25.298400782048702,
+          25.29680635780096,
+          25.241686031222343,
+          25.23109596222639,
+          25.270359590649605,
+          25.226639583706856,
+          25.37896204739809,
+          25.284607894718647,
+          25.256123393774033,
+          25.257347151637077,
+          25.34531056880951,
+          25.293664075434208,
+          25.226890109479427,
+          25.23296047002077,
+          25.293683633208275,
+          25.297881104052067,
+          25.429765693843365,
+          25.289757177233696,
+          25.303262285888195,
+          25.21068975329399,
+          25.278696790337563,
+          25.259559974074364,
+          25.139288045465946,
+          25.194520130753517,
+          25.15649050474167,
+          25.23776050657034,
+          25.19477065652609,
+          25.375384837388992,
+          25.19977930933237,
+          25.264078751206398,
+          25.252888910472393,
+          25.271602906286716,
+          25.259300135076046,
+          25.29868297278881,
+          25.280529633164406,
+          25.183328427374363,
+          25.18207672983408,
+          25.189800187945366,
+          25.235124863684177,
+          25.198296643793583,
+          25.290608406066895,
+          25.263738818466663,
+          25.188368745148182,
+          25.28898697346449,
+          25.185324251651764,
+          25.30442550778389,
+          25.169855915009975,
+          25.22862609475851,
+          25.314936414361,
+          25.214890018105507,
+          25.321107357740402,
+          25.17148945480585,
+          25.240146555006504,
+          25.197717361152172,
+          25.196325965225697,
+          25.216142646968365,
+          25.239314883947372,
+          25.23953467607498,
+          25.23576933890581,
+          25.181968696415424,
+          25.247910991311073,
+          25.251397863030434,
+          25.162222795188427,
+          25.212856009602547,
+          25.28379764407873,
+          25.278568267822266,
+          25.19429102540016,
+          25.437451899051666,
+          25.648362934589386,
+          25.397026911377907,
+          25.295780040323734,
+          25.338569656014442,
+          25.502832606434822,
+          25.296060368418694,
+          25.264792144298553,
+          25.23057907819748,
+          25.179234333336353,
+          25.241058319807053,
+          25.356842204928398,
+          25.271674618124962,
+          25.28110146522522,
+          25.089668110013008,
+          25.177580304443836,
+          25.294950231909752,
+          25.216986425220966,
+          25.24659037590027,
+          25.34189634025097,
+          25.276266038417816,
+          25.45731980353594,
+          25.178713724017143,
+          25.24859458208084,
+          25.223356671631336,
+          25.25324374437332,
+          25.364909321069717,
+          25.248383171856403,
+          25.2775177359581,
+          25.36199428141117,
+          25.30531957745552,
+          25.19322093576193,
+          25.257030501961708,
+          25.15140362083912,
+          25.260155089199543,
+          25.35414043813944,
+          25.23582987487316,
+          25.230450555682182,
+          25.29342658817768,
+          25.31613875180483,
+          25.36372747272253,
+          25.22276621311903,
+          25.146654807031155,
+          25.21110512316227,
+          25.230341590940952,
+          25.226383469998837,
+          25.27548372745514,
+          25.12280084192753,
+          25.294829159975052,
+          25.27774777263403,
+          25.164227932691574,
+          25.371352210640907,
+          25.25346353650093,
+          25.27522388845682,
+          25.332900695502758,
+          25.33640805631876,
+          25.2663791179657,
+          25.3170533105731,
+          25.23112390190363
+        ],
+        "last_kl": 2.977274107252015e-06,
+        "peak_allocated": 8277386240
+      },
+      {
+        "mode": "compiled",
+        "input_tokens": 512,
+        "warmup_steps": 4,
+        "measured_steps": 128,
+        "first_step_ms": 27728.48580777645,
+        "step_ms": [
+          15.606597997248173,
+          15.59271290898323,
+          15.594235621392727,
+          15.572063624858856,
+          15.56792575865984,
+          15.556655824184418,
+          15.555682592093945,
+          15.58370515704155,
+          15.546707436442375,
+          15.573196113109589,
+          15.56486077606678,
+          15.582223422825336,
+          15.551244840025902,
+          15.565982088446617,
+          15.558458864688873,
+          15.565630979835987,
+          15.565912239253521,
+          15.576052479445934,
+          15.501713380217552,
+          15.451059676706791,
+          15.444368124008179,
+          15.450348146259785,
+          15.432124026119709,
+          15.455817803740501,
+          15.428697690367699,
+          15.443244948983192,
+          15.435761772096157,
+          15.435921028256416,
+          15.433947555720806,
+          15.446650795638561,
+          15.424469485878944,
+          15.387141145765781,
+          15.355152077972889,
+          15.356402844190598,
+          15.36722481250763,
+          15.342838130891323,
+          15.354892238974571,
+          15.67821018397808,
+          15.527631156146526,
+          15.546966344118118,
+          15.465236268937588,
+          15.42296726256609,
+          15.399164520204067,
+          15.383705496788025,
+          15.333381481468678,
+          15.323744155466557,
+          15.297915786504745,
+          15.321219339966774,
+          15.324395149946213,
+          15.326058492064476,
+          15.30197449028492,
+          15.365760773420334,
+          15.305910259485245,
+          15.324515290558338,
+          15.30208345502615,
+          15.314306132495403,
+          15.293176285922527,
+          15.277387574315071,
+          15.255368314683437,
+          15.267740935087204,
+          15.270023606717587,
+          15.267901122570038,
+          15.264354646205902,
+          15.280413441359997,
+          15.277148224413395,
+          15.273752622306347,
+          15.25933388620615,
+          15.268923714756966,
+          15.257911756634712,
+          15.261638909578323,
+          15.224670991301537,
+          15.239758417010307,
+          15.238416381180286,
+          15.234379097819328,
+          15.217217616736889,
+          15.224370174109936,
+          15.226763673126698,
+          15.213429927825928,
+          15.226634219288826,
+          15.231744386255741,
+          15.209652483463287,
+          15.22662490606308,
+          15.208411030471325,
+          15.186190605163574,
+          15.178034082055092,
+          15.191519632935524,
+          15.190256759524345,
+          15.1712317019701,
+          15.168816782534122,
+          15.185086987912655,
+          15.170570462942123,
+          15.190787613391876,
+          15.191689133644104,
+          15.188532881438732,
+          15.198222361505032,
+          15.201025642454624,
+          15.14454185962677,
+          15.143631026148796,
+          15.144191682338715,
+          15.158317983150482,
+          15.141005627810955,
+          15.159769915044308,
+          15.150672756135464,
+          15.158036723732948,
+          15.140173956751823,
+          15.156043693423271,
+          15.150402672588825,
+          15.132649801671505,
+          15.143530443310738,
+          15.132129192352295,
+          15.10457694530487,
+          15.112662687897682,
+          15.117763541638851,
+          15.11622965335846,
+          15.10092057287693,
+          15.100902877748013,
+          15.110128559172153,
+          15.10613039135933,
+          15.088669024407864,
+          15.119104646146297,
+          15.104818157851696,
+          15.126627869904041,
+          15.056448988616467,
+          15.06977342069149,
+          15.06467442959547,
+          15.068252570927143,
+          15.056069940328598,
+          15.073730610311031
+        ],
+        "last_kl": 2.0631357529055094e-06,
+        "peak_allocated": 8283731456
+      }
+    ],
+    "profile_dynamic": "-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  \n                                                   Name    Self CPU %      Self CPU   CPU total %     CPU total  CPU time avg     Self CUDA   Self CUDA %    CUDA total  CUDA time avg    # of Calls  \n-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  \n                                               aten::mm        11.71%      26.519ms        18.27%      41.362ms      20.436us      91.679ms        72.18%      91.679ms      45.296us          2024  \nampere_bf16_s16816gemm_bf16_64x64_ldg8_f2f_stages_64...         0.00%       0.000us         0.00%       0.000us       0.000us      40.365ms        31.78%      40.365ms      70.078us           576  \nvoid cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us      18.697ms        14.72%      18.697ms      64.919us           288  \nvoid cutlass::Kernel2<cutlass_80_wmma_tensorop_bf16_...         0.00%       0.000us         0.00%       0.000us       0.000us      10.206ms         8.04%      10.206ms      35.437us           288  \nampere_bf16_s16816gemm_bf16_64x64_sliced1x2_ldg8_f2f...         0.00%       0.000us         0.00%       0.000us       0.000us       8.589ms         6.76%       8.589ms      29.823us           288  \n                                              aten::mul         7.94%      17.990ms        13.72%      31.066ms       8.227us       8.101ms         6.38%       8.101ms       2.145us          3776  \nvoid gemv2T_kernel_val<int, int, __nv_bfloat16, __nv...         0.00%       0.000us         0.00%       0.000us       0.000us       7.024ms         5.53%       7.024ms     878.062us             8  \nstd::enable_if<!(false), void>::type internal::gemvx...         0.00%       0.000us         0.00%       0.000us       0.000us       5.664ms         4.46%       5.664ms       9.833us           576  \n                                            aten::copy_         3.99%       9.024ms        12.75%      28.866ms      12.273us       5.205ms         4.10%       5.208ms       2.214us          2352  \n                                              aten::cat         3.06%       6.918ms         5.18%      11.735ms      10.116us       4.739ms         3.73%       4.739ms       4.086us          1160  \nvoid at::native::elementwise_kernel<128, 4, at::nati...         0.00%       0.000us         0.00%       0.000us       0.000us       4.227ms         3.33%       4.227ms       2.446us          1728  \n                         aten::_flash_attention_forward         1.47%       3.333ms         5.28%      11.954ms      41.507us       4.199ms         3.31%       4.199ms      14.581us           288  \n                                             aten::mean         3.45%       7.819ms         5.41%      12.243ms      10.554us       3.964ms         3.12%       3.964ms       3.417us          1160  \nvoid at::native::reduce_kernel<512, 1, at::native::R...         0.00%       0.000us         0.00%       0.000us       0.000us       3.964ms         3.12%       3.964ms       3.417us          1160  \nvoid at::native::unrolled_elementwise_kernel<at::nat...         0.00%       0.000us         0.00%       0.000us       0.000us       3.614ms         2.85%       3.614ms       3.094us          1168  \n                                              aten::add         5.34%      12.103ms         9.11%      20.627ms       8.922us       3.533ms         2.78%       3.533ms       1.528us          2312  \nvoid pytorch_flash::flash_fwd_splitkv_kernel<Flash_f...         0.00%       0.000us         0.00%       0.000us       0.000us       2.980ms         2.35%       2.980ms      10.348us           288  \nvoid at::native::(anonymous namespace)::CatArrayBatc...         0.00%       0.000us         0.00%       0.000us       0.000us       2.669ms         2.10%       2.669ms       4.634us           576  \n-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  \nSelf CPU time total: 226.446ms\nSelf CUDA time total: 127.008ms\n",
+    "profile_static": "-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  \n                                                   Name    Self CPU %      Self CPU   CPU total %     CPU total  CPU time avg     Self CUDA   Self CUDA %    CUDA total  CUDA time avg    # of Calls  \n-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  \n                                               aten::mm         8.83%      26.728ms        13.70%      41.480ms      20.494us      90.779ms        61.08%      90.779ms      44.851us          2024  \nampere_bf16_s16816gemm_bf16_64x64_ldg8_f2f_stages_64...         0.00%       0.000us         0.00%       0.000us       0.000us      40.287ms        27.11%      40.287ms      69.943us           576  \nvoid cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us      18.675ms        12.57%      18.675ms      64.845us           288  \n                     aten::_efficient_attention_forward         0.55%       1.651ms         1.57%       4.752ms      16.498us      17.149ms        11.54%      17.149ms      59.546us           288  \nfmha_cutlassF_bf16_aligned_64x128_rf_sm80(PyTorchMem...         0.00%       0.000us         0.00%       0.000us       0.000us      17.149ms        11.54%      17.149ms      59.546us           288  \n                                            aten::copy_         3.82%      11.559ms        22.96%      69.480ms      23.730us      13.789ms         9.28%      13.804ms       4.715us          2928  \nvoid cutlass::Kernel2<cutlass_80_wmma_tensorop_bf16_...         0.00%       0.000us         0.00%       0.000us       0.000us       9.415ms         6.33%       9.415ms      32.690us           288  \nvoid at::native::elementwise_kernel<128, 4, at::nati...         0.00%       0.000us         0.00%       0.000us       0.000us       8.578ms         5.77%       8.578ms      14.893us           576  \nampere_bf16_s16816gemm_bf16_64x64_sliced1x2_ldg8_f2f...         0.00%       0.000us         0.00%       0.000us       0.000us       8.576ms         5.77%       8.576ms      29.776us           288  \n                                              aten::mul         5.92%      17.924ms        10.24%      30.998ms       8.209us       8.116ms         5.46%       8.116ms       2.149us          3776  \nvoid gemv2T_kernel_val<int, int, __nv_bfloat16, __nv...         0.00%       0.000us         0.00%       0.000us       0.000us       7.027ms         4.73%       7.027ms     878.407us             8  \nstd::enable_if<!(false), void>::type internal::gemvx...         0.00%       0.000us         0.00%       0.000us       0.000us       5.656ms         3.81%       5.656ms       9.819us           576  \nvoid at::native::elementwise_kernel<128, 4, at::nati...         0.00%       0.000us         0.00%       0.000us       0.000us       4.245ms         2.86%       4.245ms       2.456us          1728  \n                                             aten::mean         2.60%       7.865ms         4.04%      12.238ms      10.550us       3.960ms         2.66%       3.960ms       3.414us          1160  \nvoid at::native::reduce_kernel<512, 1, at::native::R...         0.00%       0.000us         0.00%       0.000us       0.000us       3.960ms         2.66%       3.960ms       3.414us          1160  \nvoid at::native::unrolled_elementwise_kernel<at::nat...         0.00%       0.000us         0.00%       0.000us       0.000us       3.620ms         2.44%       3.620ms       3.099us          1168  \n                                              aten::add         3.99%      12.089ms         6.82%      20.630ms       8.923us       3.534ms         2.38%       3.534ms       1.529us          2312  \nvoid at::native::elementwise_kernel<128, 2, at::nati...         0.00%       0.000us         0.00%       0.000us       0.000us       2.316ms         1.56%       2.316ms       1.996us          1160  \n-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  \nSelf CPU time total: 302.663ms\nSelf CUDA time total: 148.622ms\n"
+  },
+  "limits": [
+    "Research prototypes; shared GPU; no production SLA or DeepSeek extrapolation",
+    "INT caches repack full history per layer per step; no fused quantized attention",
+    "snap uses last 16 queries, shared per-layer token selection, no pooling; not full SnapKV reproduction",
+    "h2o uses per-layer aggregated cumulative attention; not original per-head H2O",
+    "sink retains original RoPE positions; not full StreamingLLM reproduction",
+    "selection scores and masks explicitly computed and included in runtime",
+    "QA: compress before final 48 prompt tokens, so query must read compressed history; streaming uses 128-token ingestion chunks",
+    "All methods include identical last-16-query capture hooks; full baseline remains SDPA"
+  ]
+}

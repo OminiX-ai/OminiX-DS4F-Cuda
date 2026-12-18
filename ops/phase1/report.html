@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeepSeek-V4.1-Flash-1214 · 六项任务执行结果与第一阶段进展</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f7fb;color:#152a41;font:15px/1.62 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft Yahei",sans-serif}main,nav{width:min(1280px,92%);margin:auto}nav,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}nav{padding:20px 0}nav b{font:700 18px system-ui;letter-spacing:.05em}nav div{display:flex;flex-wrap:wrap;gap:22px}a{color:#195abd;text-decoration:none}a:hover{text-decoration:underline}header{background:#112a46;color:white;border-radius:19px;padding:30px 34px;position:relative;overflow:hidden}header:after{content:"";position:absolute;pointer-events:none;inset:0 0 0 58%;opacity:.2;background-image:radial-gradient(#79b7e2 1px,transparent 1px);background-size:16px 16px;mask-image:linear-gradient(90deg,transparent,#000)}h1{font-size:clamp(26px,3.5vw,42px);line-height:1.3;margin:10px 0;letter-spacing:-.025em}h2{font-size:24px;line-height:1.28;margin:0}h3{font-size:17px;margin:8px 0}header p{max-width:790px;color:#e1edf8;margin:10px 0 6px}header small{color:#bbd9f6}small,.sub{color:#536b85;font-size:13px}section{margin:35px 0}section>p{margin:7px 0 14px}span.tag,.code{font:650 13px/1.6 ui-monospace,monospace;letter-spacing:.015em}.tag{display:inline-block;background:#e4edff;color:#24539a;padding:4px 10px;border-radius:7px}.warn{color:#8b4a0c;background:#ffefd5}.good{color:#006d5b;background:#d6f5ec}header .tag{color:#ffda93;background:#ffffff12;border:1px solid #ffffff35}#devices{display:grid;grid-template-columns:repeat(8,1fr);gap:16px;margin-top:22px}.track{height:6px;border-radius:4px;background:#38516a;overflow:hidden;margin-top:5px}.track div{height:100%;background:#76d9c6}header .code{color:#bfdbec;font-size:12px}.box,.table,details,.metricrow{border:1px solid #d9e2ed;border-radius:13px;background:#fff}.box{padding:18px 20px;overflow-wrap:anywhere}.box p{margin:5px 0 0}.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:13px;margin-top:16px}.table{overflow:auto;margin:12px 0}table{width:100%;border-collapse:collapse;text-align:left;font-size:14px;font-variant-numeric:tabular-nums}td,th{padding:12px 15px;border-bottom:1px solid #e6ebf2;vertical-align:top}tr:last-child td{border:0}th{background:#eaf0f7;color:#435c77;font-weight:600;white-space:nowrap}td{overflow-wrap:anywhere}td.num{white-space:nowrap;text-align:right}#trials table{min-width:850px}#history td:first-child{min-width:110px}details{padding:14px 17px;margin-top:10px}summary{font-weight:600;cursor:pointer}input{font:inherit;background:white;padding:10px 16px;border:1px solid #b9c9df;border-radius:10px;min-width:min(310px,100%);max-width:100%;color:#17293d}input:focus{outline:2px solid #417ed1}.metricrow{display:grid;grid-template-columns:192px 1fr;margin:12px 0;overflow:hidden;--accent:#2155bd;--tint:#e6efff}.metricrow:nth-child(2){--accent:#027567;--tint:#e0f6f1}.metricrow:nth-child(3){--accent:#6840ae;--tint:#f0eafd}.metricrow:nth-child(4){--accent:#994f0a;--tint:#fff0db}.metricrow>div:first-child{background:var(--tint);color:var(--accent);padding:20px;font-weight:650;font-size:17px}.metricgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));align-items:start}.metricgrid details{border:none;margin:14px 0;border-left:1px solid #d9e2ed;border-radius:0;min-height:92px;padding:6px 18px}.metricgrid details:first-child{border:none}.metricgrid details[open]{grid-column:1/-1;border-width:0;padding:12px 22px}.metricgrid summary{list-style:none}.metricgrid summary:after{float:right;content:"＋";color:var(--accent)}.metricgrid details[open] summary:after{content:"−"}.metricgrid summary:hover{color:var(--accent)}.metricgrid .tag{color:var(--accent);background:var(--tint);margin-right:7px}.metricgrid strong{display:block;margin-top:9px}.row2{display:grid;grid-template-columns:1fr 1fr;gap:14px}.compact{font-size:14px}.note{border-left:3px solid #5085ca;padding-left:14px;color:#465e77}.scroll{overflow:auto}footer{padding:18px 0 30px;border-top:1px solid #d4dfeb}button{cursor:pointer;border:1px solid #c7d4e7;background:white;padding:7px 13px;border-radius:8px;color:#234878;font:inherit}button:hover{background:#e5effc}
+#guide .box{margin-top:12px;padding:0;overflow:hidden}
+#guide .row2{gap:0;background:#f0f5fc;border-bottom:1px solid #d9e2ed}
+#guide .row2>div,#guide dl{padding:14px 18px}
+#guide dl{display:grid;grid-template-columns:auto 1fr;gap:10px 16px;margin:0}
+#guide dt{font-weight:650;color:#24539a}
+#guide dd{margin:0}
+#guide code,.run-id{white-space:nowrap;color:#24539a;font:600 14px ui-monospace,monospace}
+#guide .row2 code{font-size:16px}
+#measure details:target{border-color:#5085ca;box-shadow:0 0 0 2px #d9e9ff}
+#measure details{scroll-margin-top:12px}
+#measure summary .run-id{margin-right:12px;display:inline-block}
+#tasks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:12px;margin-top:16px}
+#tasks article{display:flex;flex-direction:column;gap:8px;padding:16px 18px;break-inside:avoid}
+#tasks h3{margin:0}
+#tasks h3 span{color:#265ea7;margin-right:10px;font-variant-numeric:tabular-nums}
+#tasks p{margin:0}
+#tasks .limit{color:#775124}
+#tasks .evidence{margin-top:auto;border-top:1px solid #e6ebf2;padding-top:9px;display:flex;gap:7px 16px;flex-wrap:wrap;font-size:13px}
+#baseline table{min-width:710px}
+#baseline td:not(:first-child),#baseline th:not(:first-child){white-space:nowrap;text-align:right}
+#next{border-left:4px solid #c5832f;margin-top:16px}
+#next p{margin-top:8px}
+@media print{#work,#baseline{break-inside:auto}#baseline table{min-width:0;font-size:9pt}#tasks{display:block}#tasks article{margin-bottom:6px}}
+@media(max-width:980px){.cards{grid-template-columns:1fr 1fr}.metricrow{grid-template-columns:150px 1fr}.metricgrid{grid-template-columns:repeat(2,1fr)}#devices{grid-template-columns:repeat(4,1fr)}}
+@media(max-width:650px){header{padding:20px}nav div{gap:13px}section{margin:26px 0}.row2,.cards,.metricrow,.metricgrid{grid-template-columns:1fr}.metricrow>div:first-child{padding:12px 16px}.metricgrid details{min-height:0;margin:0;padding:14px 16px;border:none;border-top:1px solid #e5e9f1}.metricgrid strong{margin-top:4px}#devices{gap:10px}header .code{font-size:10px}td,th{padding:10px 11px}#history table{min-width:480px}h2{font-size:22px}}
+@media print{body{background:white;font-size:11pt}main{width:100%}nav,button,input{display:none}header,.metricrow{print-color-adjust:exact}section,.box,tr{break-inside:avoid}#trials table{min-width:0;font-size:8pt}.table{overflow:visible}td,th{padding:5px}#metrics{break-inside:auto}.metricgrid details{grid-column:1/-1}details>p{display:block}}
+#burst .bars{height:155px;display:flex;align-items:flex-end;gap:1.2%;border-bottom:1px solid #b8c6dc;background:repeating-linear-gradient(0deg,#e8eef5,#e8eef5 1px,transparent 1px,transparent 25%)}
+#burst .bars span{flex:1;background:#167e76;border-radius:4px 4px 0 0}
+#burst .bars span:hover,#burst .bars span:focus{background:#295bcb}
+#burst select{max-width:100%;color:#152a41;background:white;border:1px solid #cad8eb;border-radius:7px;padding:8px;font:inherit}
+#burst .sub{margin:10px 0}
+#arrival-summary td,#arrival-summary th{white-space:nowrap}
+@media(max-width:650px){
+ #arrival-summary .table{background:none;border:none}
+ #arrival-summary table,#arrival-summary tbody,#arrival-summary td{display:block;min-width:0;width:100%}
+ #arrival-summary thead{display:none}
+ #arrival-summary tr{display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:10px 0;border-top:1px solid #d8e1eb}
+ #arrival-summary td{background:none;border:none;padding:0;text-align:left}
+ #arrival-summary td:nth-child(n+3){grid-column:1/-1;display:flex;justify-content:space-between}
+ #arrival-summary td:nth-child(3):before{content:"发送跨度 ms"}
+ #arrival-summary td:nth-child(4):before{content:"首响应间隔中位数 ms"}
+ #arrival-summary td:nth-child(5):before{content:"观测排队峰值"}
+}
+</style>
+<nav><b>OminiX <span class="sub">/ CUDA</span></b><div><a href="#work">六项任务</a><a href="#baseline">基线结果</a><a href="#guide">编号说明</a><a href="#trials">实测明细</a><a href="#metrics">指标</a><a href="#history">异常</a><a href="#audit">验收</a></div></nav>
+<main>
+<header>
+<div class="line"><small>DS4F-1214-C0-G1　 /　 PHASE 01</small><span id="state" class="tag"></span></div>
+<h1>DeepSeek-V4.1-Flash-1214 · 六项任务执行报告</h1>
+<p id="headline"></p><small id="stamp"></small>
+<div id="devices"></div><p><small>G1 测试期快照 · <span id="observed"></span>（上海）　上行显存 GiB，下行 GPU 利用率。缺少观测时显示 —。</small></p>
+</header>
+<section id="work">
+<div class="line"><h2>六项任务的执行结果与问题</h2><a href="../../CUDA-PLAN.md">第一阶段验收指南 ↗</a></div>
+<p>C0 负责 Agent，G1 使用八卡推理。B0、B1、B2 唯一被测模型为 DeepSeek-V4.1-Flash-1214，权重修订 1589eba。<a href="#guide">查看编号与基线说明 ↓</a></p>
+<div id="tasks"></div>
+</section>
+<section id="baseline">
+<div class="line"><h2>八卡基线与第一阶段进展</h2><a href="#trials">查看 HTTP 和 OASP 明细 ↓</a></div>
+<div id="quick"></div>
+<div id="next" class="box"></div>
+</section>
+<section id="burst" hidden>
+<div class="line"><h2>长输入的首 token 等待</h2><a href="prefill.json">脱敏批次记录 ↗</a></div>
+<div class="box"><div class="line"><label for="path">8192 输入 · 并发 16 · 各排除 2 次预热</label><select id="path"></select></div>
+<p id="desc"></p><div class="bars" id="arrivals"></div>
+<div class="line sub"><span>第 1 个</span><span>到达时间 · 0–8 秒</span><span>第 16 个</span></div>
+<div id="arrival-summary"></div>
+<p class="sub">按每组首 token 到达先后排序，取相邻 15 个到达间隔的中位数。图中时间相对同组首个请求的发送时刻，逐请求 TTFT 另见实测明细。日志按 HTTP、OASP 顺序分别切分。</p>
+<p>两套引擎每批只接收一条新序列，预填充均重放 CUDA 图，独立前缀的缓存命中为 0。HTTP 直连也出现相似的等待。优先检查预填充吞吐和调度，单轮数据无法拆出每个算子的耗时。</p>
+</div></section>
+<section id="guide">
+<div class="line"><h2>运行编号与基线</h2><a href="#trials">查看实测 ↓</a></div>
+<p>T 表示验收任务，B 表示参与对比的配置。运行编号里用小写字母，末尾是本阶段八卡队列的全局尝试序号。</p>
+<div class="box">
+<div class="row2">
+<div><code>p1-t1-1</code><p><b>p1</b> 指第一阶段，<b>t1</b> 指模型功能验证，末尾的 <b>1</b> 表示第 1 次尝试。</p></div>
+<div><code>p1-b0-seed-7</code><p><b>b0</b> 指上游基线，<b>seed</b> 表示固定随机种子 1214，<b>7</b> 表示第 7 次尝试。</p></div>
+</div>
+<dl>
+<dt>T1 / T2</dt><dd>功能验证。T1 检查 1214 模型身份和 5 例输入编码，T2 检查 12 条 Agent 任务。两项合在 <code>t1</code> 轮执行，经 OASP 验证工具调用。该轮不计吞吐。</dd>
+<dt>B0</dt><dd><b>上游 SGLang 基线。</b>使用 OminiX-ds4f-SGLang-base 的独立上游代码，衡量原生 SGLang 在同一台八卡服务器上的表现。</dd>
+<dt>B1</dt><dd><b>OminiX 原始基线。</b>使用 OminiX-ds4f-Cuda 的 sglang-opt，固定本轮新增优化前的配置。投机解码、CUDA 图和前缀缓存均已开启。</dd>
+<dt>diag</dt><dd>固定种子诊断。base 与 opt 分别复现原始 B0、B1。cross 使用 B1 源码和 B0 数值运行环境，repeat 为跨环境复测。chunk、ipc、read 是条件快筛，均不替换原基线。</dd>
+<dt>B2</dt><dd><b>单项优化候选。</b>在 B1 上每次改一项。B0 与 B1 用于对比两套系统，B1 与 B2 的同环境配对用于判断单项优化收益。</dd>
+</dl>
+</div>
+<p class="sub">失败和作废也占号。<code>p1-b0-2</code> 预热失败，<code>p1-b0-3</code> 因资源冲突作废，因此 <code>p1-b0-4</code> 是全局第 4 次尝试，也是 B0 第 3 次尝试。</p>
+</section>
+<section id="trials"><div class="line"><h2>推理与 Agent 实测</h2><a href="../../tests/phase1/README.md">负载与原始记录规范 ↗</a></div>
+<p class="sub"><a href="#guide">编号与基线说明 ↑</a>　TP8 / EP8 表示张量并行和专家并行共用 8 张卡。HTTP 直连与跨机 OASP 分开统计。历史 TP4 四卡诊断不计入八卡基线。</p>
+<p class="note">“单轮通过”只说明该次运行的检查通过。比较两套引擎时还要核对同一输入生成的 token ID 是否逐个一致，详见下方快速对照。</p>
+<div id="measure"></div>
+<details><summary>运行环境与配对条件</summary>
+<p>G1 使用 8 × RTX PRO 6000 Blackwell Max-Q，每卡 97887 MiB，驱动 580.196.07。C0 使用 Xeon Platinum 8558。Engram 驻留 G1 主存。仅验证文本与工具。权重 revision 1589ebaad349c28fa53ee02584ff0b48c1728522，校验 48 个分片。</p>
+<p>p1-b0-2 在 a0646f11 预热失败。重试上游固定 <a href="https://github.com/sgl-project/sglang/commit/9b0ad089062627f263a7148faf3ed223973baab3">9b0ad089</a>，Torch 2.15.0+cu132、FlashInfer 0.7.7。模型仓 b631e8e 加工作区改动，Torch 2.14.1+cu130、FlashInfer 0.7.4。两环境依赖不同，B0/B1 仅比较整套系统。B1/B2 在同一环境选择优化。</p>
+<p>要求 TP8/EP8，上下文 32768，DSpark 块长 5 起测，双阶段 CUDA 图及 Radix 缓存开启。TP4/EP4 的上下文为 12288。quick 测 512/C1、8192/C16，每格预热 2、计时 16。formal 交叉 4 格，各预热 16、计时 128，交替 3 对。从 p1-b0-3 起按实际负载显式指定预填充图尺寸，避免 C2 补齐行数不一致。仅适用于本套件。固定温度 0，HTTP 生成 128，OASP 最多 128。</p>
+<p>Goodput 用工程筛查时限 TTFT ≤ 500 ms 且端到端 ≤ 3000 ms。TPOT 只取累计 token 可追踪的完整响应。展示分位数用线性插值。正式尾延迟门槛单独采用最近秩。缺测显示 —。</p></details>
+</section>
+<section><h2>算子实验 · Engram 残差门控</h2><p class="sub">GPU 4 · BF16 · 4 头 × 5120 · CUDA Event · 每轮图中 64 次，11 轮中位数。比较原算子和预打包 4 warps。</p><div id="kernel"></div></section>
+<section id="metrics"><div class="line"><h2>15 项核心指标</h2><input type="search" id="query" aria-label="搜索指标" placeholder="搜索编号、名称或关键词"></div>
+<p class="sub">点击展开计算规则和算例。↑ 越高越好，↓ 越低越好。算例不计入实测。赛事门槛及权重待定。 <a href="../../docs/metrics.md">现行口径 ↗</a></p>
+<div id="metricrows"></div><p id="empty" hidden>未找到匹配的指标。</p></section>
+<section id="history"><h2>异常、重试与恢复</h2><div id="failures"></div></section>
+<section id="audit"><h2>验收记录</h2><div class="row2" style="margin-top:14px"><div class="box"><h3>复核责任</h3>开发人员核对输入、工具事件及回执。性能工程师核查设备独占、逐请求记录和尾延迟。独立评测方重建并复测留出集。具名负责人和签核待定。</div>
+<div class="box"><h3>晋级条件</h3>质量全过且计时零错。主负载三对增幅全正，中位数至少 3% 且超过自比噪声。各格 TTFT 与总延迟 P95 不高于对照 105%。完整故障演练与独立重建通过后才可交付。</div></div>
+<p class="note">已实测 SSH 断开后回传、控制通道短时中断及两端进程重启后的配置提议。C0 本地提议限于受控参数。T1–T4 按本页记录逐项核查。T5 全套故障演练与 T6 独立重建、留出集和回退待验。12 条工程回归不计作 127 题赛务成绩。</p>
+<p><a href="../../docs/codex-setup.md">Codex 配置与执行交接 ↗</a></p><div id="links" class="line"></div></section>
+<footer class="line"><small>OminiX · 2026-12-17 · 报告 v0.7.2 · 验收指南 v0.7.1 · L0 讨论稿 · 未经人工签核</small><button onclick="window.print()">打印报告</button></footer>
+</main>
+<script>
+const D=/*DATA*/, S=D.state, $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+const raw=(file,name)=>'<a href="'+esc(D.raw+file)+'">'+esc(name)+'</a>';
+const fmt=(n,d=2)=>Number.isFinite(n)?n.toFixed(d):'—';
+function tbl(cols,rows){return '<div class="table"><table><thead><tr>'+cols.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'}
+const tag=(s,ok)=>'<span class="tag '+(ok?'good':'warn')+'">'+esc(s)+'</span>';
+const eight=D.runs.filter(r=>r.tp===8&&r.ok), passed=k=>eight.find(r=>r.key.startsWith('p1-'+k+'-'));
+$('state').textContent=S.phase||'待运行';
+const gateBlocked=S.phase==='BLOCKED'&&S.current?.reason==='T1/T2, B0 or B1 incomplete, or greedy ID mismatch';
+const diag=S.diagnosis;
+const failedPair=(gateBlocked||!!diag)&&D.matched.some(m=>m.tp===(S.calibration?'TP8 种子 1214':'TP8 初测')&&!m.greedy);
+$('headline').textContent=failedPair?'八卡推理、OASP 和两套基线快测已完成。上游 SGLang 与 OminiX 的贪心输出一致性检查未通过，队列已阻塞，第一阶段尚未进入单项优化测试。':S.phase==='WAIT_GPU'?'八卡队列正在等待同一台主机的八张卡同时空闲。每 15 秒检查一次，不抢占其他任务。':(S.current?.reason||'当前任务 '+(S.current?.id||S.phase||'未开始')+'。阶段验收待完成。');
+const outcome={cross_unavailable:'交叉运行失败，检查依赖与日志。',cross_unstable:'交叉环境在复测时未能稳定复现。',same_stack_divergence:'数值运行环境一致后仍有差异，继续排查源码和算子。',reproduction_incomplete:'未完整复现两套原始基线，暂不归因。',cross_reproduced:'交叉环境两次复现上游的五例输出，具体影响因素仍需单独验证。'};
+if(diag){
+ const cards=S.current?.other_compute||[];
+ const note=S.phase==='WAIT_GPU'?'等待整机八卡。'+(cards.length?'外部任务占用 GPU '+cards.join('、')+'。':'')+'下一项为 '+(S.current.next||'诊断')+'。':S.phase==='RUNNING'?'正在执行 '+S.current.id+'。':outcome[diag.outcome]||S.current?.reason||S.phase;
+ $('headline').textContent='固定种子下 B0 与 B1 输出一致性检查未通过。'+note+' 原成绩保留，未认定性能增益。';
+}
+$('stamp').textContent='报告生成于 '+D.time+' · 上海时间　/　'+(S.epoch||0)+' 次八卡尝试';
+$('observed').textContent=D.observed;
+$('devices').innerHTML=D.devices.map((n,i)=>'<div><div class="code">GPU '+i+' · '+fmt(n/1024,1)+'<br>'+fmt(D.latest?.['utilization.gpu']?.[i],0)+'%</div><div class="track"><div style="width:'+Math.min(100,n*100/97887)+'%"></div></div></div>').join('');
+
+function runLabel(key){
+ const match=/^p1-(.+?)(-seed)?-\d+$/.exec(key);
+ if(!match)return '历史四卡诊断';
+ const [,name,seeded]=match;
+ const labels={t1:'T1 / T2 · 模型与 OASP 功能验证',b0:'B0 · 上游 SGLang 基线',b1:'B1 · OminiX 原始基线',
+  probe:'B2 · 单项优化快测',noise:'B1 · 自比噪声',match:'正式配对',hold:'留出集复验',rollback:'回退到 B1',restore:'恢复 B2'};
+ const [stage,id]=name.split('-');
+ if(stage==='diag')return '诊断 · '+({cross:'项目源码与基线运行环境',base:'复现 B0',opt:'复现 B1',repeat:'跨环境复测',chunk:'4096 分块',ipc:'PCIe IPC',read:'NCCL P2P Read'}[id]||name)+' · 固定种子 1214';
+ let label=labels[stage]||name;
+ if(stage==='match'||stage==='hold')label+=name.endsWith('-0')?' · B1 对照':' · B2 候选';
+ return label+(seeded?' · 固定种子 1214':'');
+}
+const runLink=key=>'<a class="run-id" href="#run-'+esc(key)+'" title="'+esc(runLabel(key))+'">'+esc(key)+'</a>';
+const review=D.review, version=review.version_check||D.prior_version;
+const pair=D.comparisons.at(-1);
+const pick=key=>eight.find(r=>r.key===key);
+const b0=pick(pair?.left)||passed('b0'), b1=pick(pair?.right)||passed('b1');
+const t1=passed('t1-seed')||passed('t1');
+const timed=r=>r?.profile==='quick'&&r.oasp.length===2&&r.http.length===2;
+const mainRate=(r,route)=>fmt(r[route].find(x=>x.length===8192&&x.concurrency===16)?.tok_s);
+const rateText=r=>'8192 tokens、并发 16，HTTP '+mainRate(r,'http')+' tok/s，OASP '+mainRate(r,'oasp')+' tok/s。';
+const evidence=r=>r?runLink(r.key):raw('plan.json','调度记录');
+const timeText=s=>esc(s.slice(0,16).replace('T',' '));
+function commitLink(sha){
+ return /^[0-9a-f]{40}$/.test(sha)?'<a href="https://github.com/sgl-project/sglang/commit/'+sha+'">'+sha.slice(0,8)+'</a>':'待核对';
+}
+const head=version?.stdout.split('\t')[0];
+const changed=version&&version.g1_head!==head;
+const versionNote=version?timeText(version.observed_at)+' 核查时，上游 main 指向 '+commitLink(head)+(changed?'。该提交尚未跑基线，原配对保留锁定版本。':'，与实测版本一致。'):'上游最新提交待重新核查，已有数据仅对应本轮锁定版本。';
+const completeT1=t1?.ids===5&&t1.passed===12&&t1.cases===12&&
+ ['speculation','prefill','decode','prefix'].every(k=>t1.proof?.verified?.[k]);
+const formal=eight.filter(r=>r.profile==='formal');
+const both=pair?.complete&&timed(b0)&&timed(b1);
+const sameLoad=both&&['http','oasp'].every(route=>b0[route].every((x,i)=>{
+ const y=b1[route][i];
+ return x.inputs===y.inputs&&x.length===y.length&&x.concurrency===y.concurrency&&
+        x.peak_inflight===x.concurrency&&y.peak_inflight===y.concurrency&&x.sent===y.sent;
+}));
+const agreement=pair?.complete?'5 例中输入 ID 一致 '+pair.inputs+'/5，贪心输出逐 token 一致 '+pair.outputs+'/5。':'五例输入与生成序列待配对。';
+const jobs=[
+ ['GPU 推理与 Agent OASP',completeT1?'功能跑通':'待验',completeT1,
+  completeT1?'TP8 / EP8 实机推理通过。输入编码 5/5，跨机 OASP 六类任务 12/12。DSpark、预填充与解码 CUDA 图、前缀缓存均有生效记录。':'八卡功能记录或优化生效证据尚不完整。',
+  failedPair?'单轮功能通过，跨引擎生成序列仍有分歧。仅验证文本及工具任务。':'验证范围限于文本及工具任务，输出一致性另行判定。',
+  [evidence(t1),raw('evidence/model.log','权重校验'),raw('evidence/encode.log','编码记录')]],
+ ['两仓分工与编译验证',D.build?'回归通过':'待验',D.build,
+  'OminiX-ds4f-Cuda 管理模型、网关和调度，OminiX-Cuda 管理算子、参考实现和微基准。'+(D.build?'Rust 7 项、网关与 SDK 13 项、Python 28 项、GPU 算子 2 项通过。':'编译或回归记录待补齐。'),
+  D.kernel.length?'Engram 预打包的 4 warps 方案在四种形状下均更慢，2 和 8 warps 部分形状有数值差异。未采用。':'算子微基准及整机收益待验。',
+  [raw('evidence/tools8.log','编译与网关'),raw('evidence/launch28.txt','启动与调度'),raw('evidence/kernel1.log','算子测试'),'<a href="#kernel">微基准</a>']],
+ ['指标文档与 HTML 报告','已整理',true,
+  '按 GAAC 核心指标指南 v0.2 整理四类 '+D.metrics.length+' 项指标。Markdown 与 HTML 共用定义、单位、计算方法和算例，保留逐轮证据与失败记录。',
+  '成本、上下文恢复、系统韧性等仍缺完整实测。前缀缓存始终开启，KV-2 缺少关闭对照。OASP 缺累计 token 计数，TPOT 待验。',
+  ['<a href="../../docs/metrics.md">指标 Markdown</a>','<a href="#metrics">指标及算例</a>','<a href="#history">异常与重试</a>']],
+ ['测试工具与两套验证集',!D.datasets?'待验':!both?'清单已核对':formal.length?'已进入正式测试':'快测完成',D.datasets&&both,
+  D.datasets?'已核对测试工具、快速集与正式集配置。快速集 2 档负载，每档计时 16 次。正式集 4 档，每档每侧 128 次，计划交替测 3 对。':'测试工具或数据清单待核查。',
+  (formal.length?'已有 '+formal.length+' 个正式单轮通过，配对结论见实测。':D.runs.some(r=>r.profile==='formal')?'尚无通过的正式轮次。':'正式集尚未执行。')+'Ascend 参考套件保留 127 个任务 ID 和 3 个脚本，任务包与沙箱待准备，未计赛事成绩。',
+  ['<a href="../../tests/phase1/README.md">验证方法</a>','<a href="../../tests/phase1/data/quick.json">快速集</a>','<a href="../../tests/phase1/data/formal.json">正式集</a>','<a href="../../tests/phase1/data/suite127.json">127 题清单</a>']],
+ ['原生 SGLang 基线 B0',timed(b0)?'锁定版已测':'待验',timed(b0)&&version&&!changed,
+  timed(b0)?'在同一台八卡机上使用独立上游代码 '+commitLink(version?.g1_head||'9b0ad089062627f263a7148faf3ed223973baab3')+'。'+rateText(b0):'尚无完整的八卡快速集基线。',
+  versionNote,[evidence(b0),'<a href="#history">预热与资源冲突</a>',...(version?['<a href="review.json">版本核查</a>']:[])]],
+ ['OminiX 原始性能 B1',!timed(b1)?'待验':failedPair?'已测 · 一致性未通过':'已测',sameLoad&&pair.outputs===5&&pair.inputs===5,
+  timed(b1)?(sameLoad?'与 B0 共用测试工具，输入摘要与实际并发一致。':'与 B0 的负载一致性待核对。')+rateText(b1):'尚无完整的模型仓原始性能记录。',
+  agreement+'两套软件环境不同，不能从单轮差异推断优化收益。',
+  [evidence(b1),'<a href="#baseline">两套基线对照</a>',raw('evidence/optenv.runtime.lock','B1 环境')]]
+];
+$('tasks').innerHTML=jobs.map(([title,status,ok,body,limit,links],i)=>
+ '<article class="box" id="task-'+(i+1)+'"><div class="line"><h3><span>0'+(i+1)+'</span>'+title+'</h3>'+tag(status,ok)+'</div>'+
+ '<p>'+body+'</p><p class="limit compact"><b>问题与限制　</b>'+limit+'</p><div class="evidence">'+links.join('')+'</div></article>').join('');
+if(both){
+ const rows=[];
+ for(const m of b0.oasp){
+  for(const [name,run] of [['B0 上游',b0],['B1 OminiX',b1]]){
+   const x=run.oasp.find(y=>y.length===m.length&&y.concurrency===m.concurrency);
+   if(!x)continue;
+   const count=x.goodput*x.seconds;
+   const qualified=Number.isFinite(count)&&Math.abs(count-Math.round(count))<1e-6?Math.round(count):'—';
+   rows.push([name,x.length+' / '+x.concurrency,x.ok+'/'+x.sent,fmt(x.tok_s),fmt(x.ttft_ms?.p95,1),fmt(x.e2e_ms?.p95,1),qualified+'/'+x.sent]);
+  }
+ }
+ $('quick').innerHTML='<p>跨机 OASP 快速集 · '+(b0.key.includes('-seed-')?'固定种子 1214':'初测')+' · '+evidence(b0)+' 与 '+evidence(b1)+'。每档排除 2 次预热，每请求最多输出 128 tokens。</p>'+
+  tbl(['配置','输入 tokens / 并发','成功 / 实发','输出 tok/s','首 token P95 ms','端到端 P95 ms','双达标 / 实发'],rows)+
+  '<p class="sub">双达标要求请求成功、首 token 延迟 ≤ 500 ms 且端到端延迟 ≤ 3000 ms。此处为工程筛查标准。请求成功只表示完成响应。</p>';
+}else $('quick').textContent='等待两套八卡基线的完整记录。';
+let next='';
+if(diag){
+ const end=new Date(diag.deadline*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
+ const rows=Object.values(diag.comparisons||{}).filter(c=>c.left.includes('-diag-'));
+ next='<b>固定种子诊断 · '+esc(S.phase)+'</b><p>'+agreement+'测试保留 DSpark、双阶段 CUDA 图和前缀缓存。交叉组使用 B1 源码与 B0 的 Torch、FlashInfer、Triton 及 CUDA 运行库，单独补入 orjson。复现两臂且交叉组连续两次通过五例和 OASP 后，才快筛分块与通信参数。</p>';
+ next+='<p>原始轮次首次分歧位于输出第 '+diag.seeded.differences.map(x=>esc(x.position)).join('、')+' 个 token。'+esc(outcome[diag.outcome]||'诊断结果待验。')+' 保留原预算至 '+esc(end)+'（上海）。</p>';
+ if(rows.length){
+   next+=tbl(['新对照','逐条一致','首次分歧 · 位置 / 左侧分差 / 右侧分差'],rows.map(c=>[
+    runLink(c.left)+' / '+runLink(c.right),esc(c.equal)+'/5',c.differences.map(x=>esc(x.case)+' · '+esc(x.position)+' / '+fmt(x.gap_a,4)+' / '+fmt(x.gap_b,4)).join('<br>')||'全部一致']));
+   next+='<p class="sub">分差为同一历史下 log P(左 token) − log P(右 token)，取自追加的前五名回放。回放路径不一致或候选缺失时显示 —。未取得原始 logits。仅用于诊断。</p>';
+ }
+ const tests=Object.values(diag.probes||{}).filter(x=>x.candidate!=null);
+ if(tests.length)next+=tbl(['交叉组快筛','同输入与输出检查','对照 tok/s','实测 tok/s'],tests.map(x=>[runLink(x.id),x.consistent?'通过':'未通过',fmt(x.reference),fmt(x.candidate)]));
+}else if(failedPair){
+ next='<b>第一阶段受阻</b><p>'+agreement+'调度器要求五例全部一致。'+(S.calibration?'初测和一次固定种子复验均未通过，自动复验已用完。':'')+'本轮未进入 B2 候选测试，尚无正式优化收益。</p>'+
+  '<p><b>下一步　</b>独占八卡后，先用同一输入和精度复现首次分歧，比较该步的模型输出分数（logits）及算子实现。查明原因并复验通过后，再做 B1 自比、B2 单项优化和正式配对。保留本轮失败记录。</p>';
+}
+const longRuns=[b0,b1].map(r=>r?.oasp.find(m=>m.length===8192&&m.concurrency===16));
+if(both&&longRuns.every(x=>x?.sent===16&&x.ok===16&&x.goodput===0&&x.ttft_ms?.p95>7000)){
+ next+='<p><b>性能问题　</b>输入 8192 tokens、并发 16 时，两边各成功 16/16，延迟双达标均为 0/16。首 token P95 均超过 7 秒。后续优先拆分排队和预填充耗时，确认瓶颈。</p>';
+}
+if(review.g1&&failedPair){
+ next+='<p><b>现场核查　</b>'+timeText(review.observed_at)+'（上海），C0 代理与 G1 通信正常，调度和复验进程均已停止。其他任务占用 '+review.g1.other_compute.length+' 张卡，我方占用 '+review.g1.own_compute.length+' 张。此次阻塞由输出检查触发，释放 GPU 后仍需修复并重新调度。 <a href="review.json">查看核查记录</a></p>';
+ next+='<p class="sub">原 48 小时调度预算截至 2026-12-18 19:15（上海）。仅允许单机八卡独占，保留投机解码、双阶段 CUDA 图和前缀缓存。</p>';
+}
+if(D.prefill?.length===4){
+ $('burst').hidden=false;
+ const paths=D.prefill;
+ const label=r=>(r.key==='p1-b0-seed-7'?'B0':'B1')+' · '+r.route;
+ $('path').innerHTML=paths.map((r,i)=>'<option value="'+i+'">'+esc(label(r))+'</option>').join('');
+ const draw=()=>{
+   const r=paths[Number($('path').value)];
+   $('desc').textContent='16 条请求在 '+fmt(r.launch_span_ms,1)+' ms 内发出。第一个首响应出现在 '+fmt(r.replies_ms[0]/1000)+' 秒，最后一个出现在 '+fmt(r.replies_ms.at(-1)/1000)+' 秒。';
+   $('arrivals').innerHTML=r.replies_ms.map((t,i)=>'<span tabindex="0" title="第 '+(i+1)+' 个 · '+fmt(t,1)+' ms" style="height:'+Math.min(100,t/80)+'%"></span>').join('');
+ };
+ $('path').value='3'; $('path').onchange=draw; draw();
+ $('arrival-summary').innerHTML=tbl(['轮次','链路','发送跨度 ms','相邻首响应间隔中位数 ms','观测排队峰值'],paths.map(r=>[runLink(r.key),esc(r.route),fmt(r.launch_span_ms,1),fmt(r.interval_ms,1),esc(r.queue)]));
+}
+$('next').innerHTML=next+'<p class="sub">'+raw('plan.json','调度原始记录')+'　<a href="#audit">验收分工与通过条件</a></p>';
+let measurements='', samples=[], issues=[...D.history];
+for(const r of D.runs){
+ const proof=r.proof?.verified||{}, delta=r.proof?.delta||{};
+ const stamp=r.ok?(r.tp===4?'历史诊断通过':'单轮通过'):(r.interrupted?'已中止':(r.ended?'未通过':'等待结果'));
+ const profile=({quick:'快速集',formal:'正式集'})[r.profile]||r.profile;
+ measurements+='<details id="run-'+esc(r.key)+'"'+(r.tp===8?' open':'')+'><summary><span class="run-id">'+esc(r.key)+'</span>'+esc(runLabel(r.key))+'　'+tag(stamp,r.ok)+'</summary><p class="sub">TP'+r.tp+' · '+esc(profile)+'（'+esc(r.profile)+'） · 服务 '+esc(r.unit)+'</p><p>编码 '+(r.ids??'—')+'/5　 ·　OASP '+(r.cases?r.passed:'—')+'/12　 ·　'+raw(r.key+'/result.json','原始结果')+'</p>';
+ if(r.activity){
+  const a=r.activity;
+  measurements+='<p class="compact">HTTP 与 OASP 测试窗口约每 5 秒抽查，含预热与准备。八卡同时有计算且归属正确 '+a.busy+' / '+a.samples+' 次，归属异常 '+a.foreign+' 次。'+raw(r.key+'/gpu.jsonl','逐卡记录')+'</p>';
+  if(a.foreign||a.incomplete)issues.push([r.key,'逐卡归属异常 '+a.foreign+' 次，记录不完整 '+a.incomplete+' 条。须复核。',r.key+'/gpu.jsonl']);
+ }
+ if(r.proof?.flags){
+ const x=r.proof.flags;
+ const miss=(r.proof.after?.prefill_none||0)-(r.proof.before?.prefill_none||0);
+ measurements+='<div class="compact">预填充图上限 '+fmt(x.prefill_max,0)+' token　·　预填充未重放 '+(r.proof.after?fmt(miss,0):'—')+' 次。以整轮计数，含探针与预热。</div>';
+ if(r.key==='cg4a')measurements+='<p class="note">初次诊断的 2048 token 分块超过 512 的图上限。该轮只验证功能，后续两臂统一扩展图覆盖。</p>';
+ measurements+='<div class="compact">DSpark '+esc(x.speculative_dspark_block_size)+'　验证次数 Δ '+fmt(delta.spec_verify_calls_total,0)+'　·　预填充图 Δ '+fmt(delta.prefill_cuda_graph,0)+'　·　解码图 Δ '+fmt(delta.decode_cuda_graph,0)+'　·　重复前缀命中 '+fmt(r.proof.prefix?.[1]?.cached,0)+' token</div>';
+ }
+ if(r.err)measurements+='<p class="note">'+esc(r.err)+'</p>';
+ if(!r.ok&&r.ended)issues.push([r.key,r.err||'验收条件未全通过，保留原始记录。',r.key+'/result.json']);
+ measurements+='</details>';
+ if(r.tp===4)continue;
+ for(const k of ['http','oasp'])for(const m of r[k]){
+  samples.push([runLink(r.key)+' · '+k.toUpperCase(),m.length+' / '+m.concurrency,m.ok+'/'+m.sent,m.peak_inflight,fmt(m.tok_s),fmt(m.ttft_ms?.p50)+' / '+fmt(m.ttft_ms?.p95),fmt(m.e2e_ms?.p95),fmt(m.tpot_ms?.p50)+' / '+fmt(m.tpot_ms?.p90)+' ('+(m.tpot_ms?.n||0)+')',fmt(m.goodput)]);
+ }
+}
+if(samples.length)measurements+=tbl(['轮次 · 路径','输入 / 并发','成功 / 实发','在途峰值','输出 tok/s','TTFT P50 / P95 ms','E2E P95 ms','TPOT P50 / P90 ms/tok (n)','达标请求/s'],samples);
+if(D.matched.length){
+ measurements+='<h3>同卡同输入快速对照</h3><p class="sub">输入摘要、五例贪心 ID、运行配置和在途峰值全部对齐时显示单次差异。B0 与 B1 软件栈不同，差异不能归因于一个改动。</p>';
+ measurements+=tbl(['卡组 · 路径','输入 / 并发','输入一致','贪心一致','配置一致','B0 上游 tok/s','B1 OminiX tok/s','单轮差异'],D.matched.map(m=>[m.tp+' '+m.via.toUpperCase(),m.cell.join(' / '),...[m.inputs,m.greedy,m.config].map(x=>x?'是':'否'),fmt(m.b0),fmt(m.b1),m.pct==null?'—':fmt(m.pct)+'%']));
+}
+if(D.mismatches.length){
+ measurements+='<details open><summary>贪心输出分歧 · 首次不一致的 token</summary><p>位置从 1 起算。初测的引擎随机种子不同，原因待核查。分歧轮次不计提升。</p>'+tbl(['左侧轮次','右侧轮次','样例','位置','左 token ID','右 token ID'],D.mismatches.map(([a,b,...rest])=>[runLink(a),runLink(b),...rest.map(esc)]))+'</details>';
+}
+if(S.calibration)measurements+='<p class="note">原轮次完整保留。固定种子 1214 的复验重新检查 T1、B0 和 B1。全项通过前不能晋级。</p>';
+if(!passed('b0')||!passed('b1'))measurements+='<p class="note">尚无通过全部检查的八卡 B0/B1 配对，暂无可发布的提升比例。</p>';
+if(S.scores)measurements+=tbl(['正式配对','三对增幅','中位数','判定'], Object.entries(S.scores).map(([k,r])=>[esc(k),(r.gains||[]).map(g=>fmt(g*100)+'%').join(' / '),fmt(r.median*100)+'%',k==='noise'?'噪声参考':r.pass_gate?'通过':'未通过']));
+$('measure').innerHTML=measurements;
+let kernel=D.kernel.filter(x=>x.warps==='base').map(b=>{let k=D.kernel.find(x=>x.tokens===b.tokens&&x.warps===4);return [b.tokens,fmt(b.median_us,3),fmt(k?.median_us,3),k?.exact?'逐元素一致':'待核查',k?.median_us<b.median_us?'候选更快':'原实现更快']});
+$('kernel').innerHTML=kernel.length?tbl(['输入 token','原实现 µs','预打包 µs','数值校验','本轮观察'],kernel)+'<p>本轮未采用预打包。2 和 8 warps 存在非逐元素一致的形状。 '+raw('kernel.jsonl','逐轮原始数据 ↗')+'</p>':'待测';
+const groups=[...new Set(D.metrics.map(m=>m[0]))];
+$('metricrows').innerHTML=groups.map((name,i)=>'<div class="metricrow"><div>0'+(i+1)+'<br>'+esc(name)+'</div><div class="metricgrid">'+D.metrics.filter(m=>m[0]===name).map(([,id,title,unit,formula,example])=>'<details><summary><span class="tag">'+esc(id)+'</span><small>'+esc(unit)+'</small><strong>'+esc(title)+'</strong></summary><p>'+esc(formula)+'</p><p class="sub">算例　'+esc(example)+'</p></details>').join('')+'</div></div>').join('');
+$('query').oninput=e=>{
+ const s=e.target.value.trim().toLowerCase();let n=0;
+ for(const row of document.querySelectorAll('.metricrow')){
+  let count=0;
+  for(const d of row.querySelectorAll('details')){
+    d.hidden=!(row.firstElementChild.textContent+d.textContent).toLowerCase().includes(s);
+    if(!d.hidden)count++;
+  }
+  row.style.display=count?'':'none';n+=count;
+ }
+ $('empty').hidden=n!==0;
+};
+if(failedPair)issues.unshift(['跨引擎一致性',agreement+(S.calibration?'固定种子 1214 复验仍未通过。保留 B0 和 B1 的实测值，不计优化收益。':'原始记录保留，等待复核。'),'plan.json']);
+for(const r of S.history||[])if(r.error||r.event==='blocked'||r.event==='interrupted')issues.push([r.id||r.name,r.error||r.event,'plan.json']);
+$('failures').innerHTML=tbl(['环节','发生情况与处理结果','记录'],issues.map(([name,body,file])=>[esc(name),esc(body),raw(file,'查看')]));
+$('links').innerHTML=raw('plan.json','调度状态')+(D.source?.verified?raw('evidence/source.json','源码包复核 · '+D.source.count+' 项'):'')+(D.audited?'<a href="audit.jsonl">离线复核</a>':'')+raw('evidence/recovery.txt','受控恢复')+raw('evidence/manifest.json','工作区摘要')+raw('evidence/device.txt','GPU 快照')+raw('evidence/model.log','权重校验')+raw('evidence/tools8.log','代码回归')+raw('evidence/launch28.txt','启动与调度')+raw('evidence/engine8.txt','启动记录')+raw('evidence/seeds.json','引擎种子')+raw('evidence/encode.log','离线编码')+raw('evidence/optenv.runtime.lock','B1 环境')+raw('evidence/baseenv.runtime.lock','B0 环境')+'<a href="../../ops/phase1/README.md">运维手册</a>';
+</script></html>

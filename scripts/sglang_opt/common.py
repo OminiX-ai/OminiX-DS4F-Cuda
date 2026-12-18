@@ -7,12 +7,12 @@ ROOT = pathlib.Path(os.environ.get('DEEPSEEK_PROJECT_ROOT', pathlib.Path(__file_
 OUT = pathlib.Path(os.environ.get('SGLANG_OPT_OUTPUT', ROOT / 'results/sglang-live'))
 DOCS = ROOT / 'docs/sglang_opt_rtx6000'
 SCRIPTS = ROOT / 'scripts/sglang_opt'
-BASE_SRC = pathlib.Path(os.environ.get('SGLANG_BASE_ROOT', ROOT.parent / 'OminiX-ds4f-SGLang-base'))
+BASE_SRC = pathlib.Path(os.environ.get('SGLANG_BASE_ROOT', ROOT.parent / 'OminiX-ds4f-SGLang-base/upstream/main'))
 OPT_REPO = ROOT / 'sglang-opt'
 RUNS_DIR = ROOT / 'sglang-opt-runs'        # frozen worktrees, one per tested commit
 BASE_PY = os.environ.get('SGLANG_PYTHON', str(BASE_SRC / '.venv/bin/python'))
-MODEL_PATH = os.environ.get('DEEPSEEK_MODEL_PATH', str(ROOT.parent / 'models/DeepSeek-V4.1-Flash-1017'))
-SERVED = 'deepseek-ai/DeepSeek-V4.1-Flash-1017'
+MODEL_PATH = os.environ.get('DEEPSEEK_MODEL_PATH', str(ROOT.parent / 'models/DeepSeek-V4.1-Flash-1214'))
+SERVED = 'deepseek-ai/DeepSeek-V4.1-Flash-1214'
 DATA = ROOT / 'datasets/deepseek-inference-bench-v1'
 
 TRIAL_PORT = 31010
@@ -35,6 +35,9 @@ BASELINE_ARGS = {
     '--fp8-gemm-backend': 'flashinfer_cutlass',
     '--speculative-algorithm': 'DSPARK',
     '--speculative-dspark-block-size': '5',
+    '--cuda-graph-backend-prefill': 'breakable',
+    '--cuda-graph-max-bs-prefill': '2048',
+    '--cuda-graph-backend-decode': 'full',
     '--cuda-graph-max-bs-decode': '128',
     '--max-running-requests': '128',
     '--chunked-prefill-size': '8192',

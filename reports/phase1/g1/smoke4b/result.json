@@ -1,0 +1,1 @@
+{"id": "smoke4b", "unit": "diag3", "start": 1797416641.2449808, "profile": "quick", "ok": false, "error": "RuntimeError: diag3 stopped, inspect .phase1/logs/diag3.log", "end": 1797416641.2489645}

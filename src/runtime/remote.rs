@@ -12,8 +12,12 @@ pub(super) fn validate_task(p: &Value, messages: &[Value]) -> Result<(), RpcErro
         || !p["tools"].is_null()
         || !p["tool_choice"].is_null()
         || p["generation"].as_object().is_some_and(|g| {
-            g.keys()
-                .any(|k| !matches!(k.as_str(), "max_output_tokens" | "temperature"))
+            g.keys().any(|k| {
+                !matches!(
+                    k.as_str(),
+                    "max_output_tokens" | "temperature" | "tools" | "tool_choice"
+                )
+            })
         })
     {
         return Err(RpcError::new(
@@ -79,8 +83,17 @@ impl Runtime {
         if messages.is_empty() {
             return Err(RpcError::new(-32602, "empty context"));
         }
+        let tools = if p["tools"].is_null() {
+            match parent.as_ref() {
+                Some(cid) => checked_context(&self.store.lock().unwrap(), cid, principal)?.tools,
+                None => vec![],
+            }
+        } else {
+            crate::tools::declarations(&p["tools"])
+                .map_err(|e| RpcError::new(-32602, e.to_string()))?
+        };
         let count = client
-            .count(&messages)
+            .count(&messages, &tools)
             .await
             .map_err(|e| RpcError::new(-32603, format!("SGLang tokenize: {e}")))?;
         if count > self.settings.context_limit {
@@ -94,6 +107,7 @@ impl Runtime {
         st.contexts.insert(
             cid.clone(),
             Context {
+                tools,
                 parent: parent.clone(),
                 owner: principal.id.clone(),
                 shared: shared(p),
@@ -114,30 +128,43 @@ impl Runtime {
         let rt = self.clone();
         tokio::spawn(async move {
             let capacity = rt.settings.replay_capacity;
-            let (mut cancelled, messages, owner) = {
+            let (mut cancelled, messages, owner, generation) = {
                 let mut st = rt.store.lock().unwrap();
                 emit(&mut st, &tid, json!({"type":"task.queued"}), capacity);
                 let t = &st.tasks[&tid];
-                (t.cancel.subscribe(), t.messages.clone(), t.owner.clone())
+                (
+                    t.cancel.subscribe(),
+                    t.messages.clone(),
+                    t.owner.clone(),
+                    t.params["generation"].clone(),
+                )
             };
             let mut first = None;
             let result = if *cancelled.borrow_and_update() {
                 Ok(None)
             } else {
-                let generate = client.generate(&tid, &owner, &rt.epoch, &messages, max, |piece| {
-                    let mut st = rt.store.lock().unwrap();
-                    let task = &st.tasks[&tid];
-                    if *task.cancel.borrow() {
-                        return;
-                    }
-                    first.get_or_insert_with(|| task.received.elapsed().as_millis() as u64);
-                    emit(
-                        &mut st,
-                        &tid,
-                        json!({"type":"task.delta","kind":"text","delta":piece}),
-                        capacity,
-                    );
-                });
+                let generate = client.generate(
+                    &tid,
+                    &owner,
+                    &rt.epoch,
+                    &messages,
+                    max,
+                    &generation,
+                    |piece| {
+                        let mut st = rt.store.lock().unwrap();
+                        let task = &st.tasks[&tid];
+                        if *task.cancel.borrow() {
+                            return;
+                        }
+                        first.get_or_insert_with(|| task.received.elapsed().as_millis() as u64);
+                        emit(
+                            &mut st,
+                            &tid,
+                            json!({"type":"task.delta","kind":"text","delta":piece}),
+                            capacity,
+                        );
+                    },
+                );
                 tokio::select! {
                     biased;
                     _=cancelled.changed()=>client.abort(&tid).await.map(|_|None),
@@ -174,6 +201,17 @@ impl Runtime {
                 if let Some(n) = cached {
                     usage["input_tokens_details"] = json!({"cached_tokens":n});
                 }
+                let mut assistant = json!({"role":"assistant","content":completion.text});
+                let mut output = Vec::new();
+                if !completion.text.is_empty() || completion.calls.is_empty() {
+                    output.push(json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":completion.text}]}));
+                }
+                if !completion.calls.is_empty() {
+                    assistant["tool_calls"] = json!(completion.calls);
+                    for call in &completion.calls {
+                        output.push(json!({"type":"function_call","call_id":call["id"],"name":call["function"]["name"],"arguments":call["function"]["arguments"]}));
+                    }
+                }
                 let ctx = if t
                     .params
                     .pointer("/cache/on_complete")
@@ -182,8 +220,12 @@ impl Runtime {
                 {
                     let cid = id("ctx");
                     let mut messages = t.messages.clone();
-                    messages.push(json!({"role":"assistant","content":completion.text}));
+                    messages.push(assistant);
                     let c = Context {
+                        tools: t.params["generation"]["tools"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default(),
                         parent: t.parent.clone(),
                         owner: t.owner.clone(),
                         shared: t.shared.clone(),
@@ -198,11 +240,19 @@ impl Runtime {
                 } else {
                     None
                 };
+                for item in output.iter().filter(|item| item["type"] == "function_call") {
+                    emit(
+                        &mut st,
+                        tid,
+                        json!({"type":"task.delta","kind":"tool_call","call_id":item["call_id"],"name":item["name"],"arguments":item["arguments"],"item":item}),
+                        self.settings.replay_capacity,
+                    );
+                }
                 st.reused_tokens = st.reused_tokens.saturating_add(cached.unwrap_or(0));
                 json!({"type":"task.completed","usage":usage,"output_ctx_id":ctx,
                     "cache_retention":{"handle_retained":ctx.is_some(),"reason":"backend_managed"},
                     "status":if completion.reason=="length"{"incomplete"}else{"completed"},
-                    "output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":completion.text}]}]})
+                    "output":output})
             }
         };
         if event["type"] == "task.cancelled" {

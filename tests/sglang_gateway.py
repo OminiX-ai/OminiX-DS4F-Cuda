@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT / "sglang-opt/python/sglang/api/v1"))
 from api_types import (AbortRequest, OpenAiChatCompletionRequest, OpenAiTokenizeRequest)
 
 BINARY = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "debug/ominix-ds4f-cuda"
-MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1214"
 HELLO = {"protocol": "oasp/1.0-draft", "profiles": ["oasp.core.v1"]}
 
 
@@ -69,6 +69,37 @@ class Engine(BaseHTTPRequestHandler):
             self.wfile.write(wire[:split])
             self.wfile.write(wire[split:])
 
+        if body["messages"][0].get("content","").startswith("You are a concise testing assistant."):
+            calls=[]
+            if prompt.startswith("Call read_code") or prompt.startswith("ERROR:"):
+                names=["alpha","beta"] if "alpha and beta" in prompt else ["alpha"]
+                for i,name in enumerate(names):
+                    calls.append({"index":i,"id":"call_"+name,"type":"function",
+                                  "function":{"name":"read_code","arguments":json.dumps(dict(file=name))}})
+                answer={"tool_calls":calls}
+            elif body['messages'][-1]['role']=='tool':
+                values={m["tool_call_id"]:m["content"] for m in body["messages"] if m["role"]=="tool"}
+                answer={"content":" ".join(values[k] for k in sorted(values))}
+            elif prompt.startswith("Return the exact"):
+                answer={"content":body["messages"][1]["content"].split()[1].strip(".")}
+            else:
+                answer={"content":"OK"}
+            if prompt.startswith("Write an extensive"):
+                time.sleep(.25)
+                return
+            frame({"choices":[{"index":0,"delta":answer}]})
+            frame({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls" if calls else "stop"}]})
+            frame({"choices":[],"usage":{"prompt_tokens":16,"completion_tokens":4}})
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
+        if prompt == "use tool":
+            for call in ({"index":0,"id":"f1","type":"function","function":{"name":"lookup","arguments":"{"}},
+                         {"index":0,"function":{"arguments":"}"}}):
+                frame({"choices":[{"index":0,"delta":{"tool_calls":[call]}}]})
+            frame({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]})
+            frame({"choices":[],"usage":{"prompt_tokens":8,"completion_tokens":4}})
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
         frame({"choices": [{"index": 0, "delta": {"content": "好"}}]})
         if prompt == "wait":
             self.server.hold.wait(6)
@@ -233,6 +264,44 @@ class Gateway(unittest.TestCase):
         b.call("task.attach", task_id=tid, after_seq=0, expect=-32003)
         b.finish(b.call("task.submit", **p)["task_id"])
         self.assertNotEqual(self.engine.calls[-1]["cache_salt"],self.engine.calls[-2]["cache_salt"])
+
+    def test_agent_sandbox_scenarios(self):
+        from unittest.mock import patch
+        sys.path.insert(0,str(ROOT/'tests/phase1/tools'))
+        import agent
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/'tls').mkdir()
+            (root/'tls/auth.json').write_text(json.dumps([dict(token=t) for t in ("alice","bob")]))
+            def connect_mock(url,**kwargs):
+                kwargs.pop("ssl")
+                return connect("ws://"+self.address+"/v1/oasp/ws",**kwargs)
+            with patch.object(agent,"P",root), patch.object(agent,"connect",connect_mock), patch.object(agent,"tls",return_value=None):
+                job=dict(id="sandbox-simulation")
+                out=agent.run(job)
+                self.assertEqual(len(out["records"]),12)
+                self.assertTrue(out["ok"],[r.get("error") for r in out["records"] if not r["ok"]])
+                before=len(self.engine.calls)
+                self.assertEqual(out,agent.run(job))
+                self.assertEqual(before,len(self.engine.calls))
+
+    def test_agent_tool_roundtrip(self):
+        a = self.client()
+        tools = [{"type":"function","name":"lookup","parameters":{"type":"object","properties":{}}}]
+        ctx = a.call("ctx.fork", items="root", tools=tools)["ctx_id"]
+        t = a.call("task.submit", ctx_id=ctx, delta="use tool")["task_id"]
+        out = a.finish(t)
+        self.assertEqual(out["output"], [{"type":"function_call","name":"lookup","call_id":"f1","arguments":"{}"}])
+        event = next(e for e in a.events if e.get("kind")=="tool_call")
+        self.assertEqual(event["call_id"],"f1")
+        delta = [{"type":"function_call_output","call_id":"f1","output":"42"}]
+        tail = a.call("task.submit", ctx_id=out["output_ctx_id"],delta=delta)["task_id"]
+        self.assertEqual(a.finish(tail)["type"],"task.completed")
+        last=self.engine.calls[-1]
+        self.assertEqual(last["messages"][-2]["tool_calls"][0]["id"],"f1")
+        self.assertEqual(last["messages"][-1]["tool_call_id"],"f1")
+        self.assertEqual(last["tools"][0]["function"]["name"],"lookup")
+        a.call("task.submit",delta="x",generation={"tools":[{}]}, expect=-32602)
 
     def test_reject_unavailable_controls(self):
         a = self.client()

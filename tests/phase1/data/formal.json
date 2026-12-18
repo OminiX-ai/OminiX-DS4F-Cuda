@@ -1,0 +1,1 @@
+{"id":"formal-v1","cells":[[512,1],[512,16],[8192,1],[8192,16]],"output":128,"warmup":16,"count":128,"pairs":3,"ttft_ms":500,"e2e_ms":3000,"seed":"ds4f-f-1214"}

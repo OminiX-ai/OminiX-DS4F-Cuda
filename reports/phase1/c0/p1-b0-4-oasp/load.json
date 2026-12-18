@@ -1,0 +1,1 @@
+{"profile": {"id": "quick-v1", "cells": [[512, 1], [8192, 16]], "output": 128, "warmup": 2, "count": 16, "pairs": 1, "ttft_ms": 500, "e2e_ms": 3000, "seed": "ds4f-q-1214"}, "via": "oasp", "round": 0, "model": "deepseek-ai/DeepSeek-V4.1-Flash-1214"}

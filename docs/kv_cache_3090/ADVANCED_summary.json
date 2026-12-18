@@ -1,0 +1,1876 @@
+{
+  "kind": "advanced_diagnostic_probe",
+  "gpu": "NVIDIA GeForce RTX 3090",
+  "torch": "2.8.0+cu128",
+  "transformers": "4.56.1",
+  "script_sha256": "adbb32081d1599c86e912902e4420fb25f3846b332cb3d24b33be1ee30dd78ce",
+  "config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+  "settings": {
+    "prefix": 128,
+    "block": 384,
+    "query": 24,
+    "block_size": 32,
+    "repeats": 3
+  },
+  "limitations": [
+    "six synthetic teacher-forced cases; no task accuracy",
+    "oracle replacement needs full correct cache and is NOT a deployable speedup",
+    "quantized storage is restored to BF16 before attention; no native quantized kernel",
+    "shared RTX3090; no DeepSeek hybrid or multi-GPU claims"
+  ],
+  "peak_allocated_bytes": 8522016768,
+  "cases": [
+    {
+      "id": "layout_0",
+      "bf16_cache_bytes": 75497472,
+      "rows": [
+        {
+          "strategy": "exact_cache",
+          "kl": 0.0,
+          "top1_agreement": 1.0,
+          "max_abs": 0.0,
+          "median_ms": 27.889687567949295,
+          "ms_samples": [
+            29.555534943938255,
+            27.889687567949295,
+            27.793257497251034
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "stale",
+          "kl": 0.008520345203578472,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 1.7109375,
+          "median_ms": 28.431609272956848,
+          "ms_samples": [
+            28.431609272956848,
+            28.431138023734093,
+            28.724029660224915
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "replay128",
+          "kl": 0.001843846752308309,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 2.9375,
+          "median_ms": 54.638370871543884,
+          "ms_samples": [
+            54.33191452175379,
+            54.638370871543884,
+            54.67895790934563
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_blocks64",
+          "kl": 0.0051153600215911865,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 1.625,
+          "median_ms": 29.298830777406693,
+          "ms_samples": [
+            32.04696346074343,
+            29.115084558725357,
+            29.298830777406693
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_blocks128",
+          "kl": 0.004772383254021406,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 1.5625,
+          "median_ms": 29.25535850226879,
+          "ms_samples": [
+            29.102942906320095,
+            29.521380551159382,
+            29.25535850226879
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_blocks256",
+          "kl": 0.0040138401091098785,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 1.46875,
+          "median_ms": 29.48989998549223,
+          "ms_samples": [
+            29.48989998549223,
+            30.04642855376005,
+            29.358393512666225
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_random128",
+          "kl": 0.00910853873938322,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 3.5,
+          "median_ms": 29.276679269969463,
+          "ms_samples": [
+            29.17946595698595,
+            29.284724965691566,
+            29.276679269969463
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_first128",
+          "kl": 0.002207464538514614,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 3.125,
+          "median_ms": 29.162084683775902,
+          "ms_samples": [
+            29.162084683775902,
+            29.096199199557304,
+            29.288792982697487
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_last128",
+          "kl": 0.008470951579511166,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 2.96875,
+          "median_ms": 29.493628069758415,
+          "ms_samples": [
+            29.786509461700916,
+            29.493628069758415,
+            29.379532672464848
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_layers12",
+          "kl": 0.001909321523271501,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 1.625,
+          "median_ms": 28.132235631346703,
+          "ms_samples": [
+            28.08137983083725,
+            28.132235631346703,
+            28.5074720159173
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "int8_head",
+          "kl": 0.0011859912192448974,
+          "top1_agreement": 1.0,
+          "max_abs": 5.1875,
+          "median_ms": 33.81860721856356,
+          "ms_samples": [
+            36.25721577554941,
+            33.03859941661358,
+            33.81860721856356
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 37751040,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "int8_token",
+          "kl": 0.000624875130597502,
+          "top1_agreement": 1.0,
+          "max_abs": 1.125,
+          "median_ms": 33.89969002455473,
+          "ms_samples": [
+            34.032080322504044,
+            33.008843660354614,
+            33.89969002455473
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "int4_token_roundtrip",
+          "kl": 0.017524905502796173,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 6.125,
+          "median_ms": 33.01140759140253,
+          "ms_samples": [
+            32.9853193834424,
+            33.253854140639305,
+            33.01140759140253
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "replay128_int8_token",
+          "kl": 0.0020674862898886204,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 2.75,
+          "median_ms": 60.26117317378521,
+          "ms_samples": [
+            61.63142155855894,
+            60.00065244734287,
+            60.26117317378521
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle128_int8_token",
+          "kl": 0.0050695654936134815,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 1.875,
+          "median_ms": 34.963082522153854,
+          "ms_samples": [
+            34.561445005238056,
+            34.963082522153854,
+            35.4929082095623
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        }
+      ],
+      "oracle_ranked_blocks": [
+        1,
+        4,
+        2,
+        11,
+        3,
+        8,
+        9,
+        7,
+        6,
+        5,
+        10,
+        0
+      ],
+      "oracle_ranked_layers": [
+        26,
+        28,
+        27,
+        31,
+        30,
+        29,
+        23,
+        21,
+        33,
+        25,
+        24,
+        22,
+        20,
+        18,
+        32,
+        34,
+        19,
+        17,
+        35,
+        16,
+        15,
+        14,
+        13,
+        12,
+        11,
+        10,
+        9,
+        4,
+        5,
+        8,
+        2,
+        7,
+        3,
+        6,
+        1,
+        0
+      ]
+    },
+    {
+      "id": "layout_1",
+      "bf16_cache_bytes": 75497472,
+      "rows": [
+        {
+          "strategy": "exact_cache",
+          "kl": 0.0,
+          "top1_agreement": 1.0,
+          "max_abs": 0.0,
+          "median_ms": 27.85559371113777,
+          "ms_samples": [
+            27.87996083498001,
+            27.814016677439213,
+            27.85559371113777
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "stale",
+          "kl": 0.0056219506077468395,
+          "top1_agreement": 1.0,
+          "max_abs": 3.2578125,
+          "median_ms": 28.493234887719154,
+          "ms_samples": [
+            28.503242880105972,
+            28.433112427592278,
+            28.493234887719154
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "replay128",
+          "kl": 0.002094995230436325,
+          "top1_agreement": 1.0,
+          "max_abs": 1.6875,
+          "median_ms": 54.571324959397316,
+          "ms_samples": [
+            54.640013724565506,
+            54.553442634642124,
+            54.571324959397316
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_blocks64",
+          "kl": 0.004732187837362289,
+          "top1_agreement": 1.0,
+          "max_abs": 3.625,
+          "median_ms": 29.388991184532642,
+          "ms_samples": [
+            29.388991184532642,
+            29.51218280941248,
+            29.36864271759987
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_blocks128",
+          "kl": 0.0051017217338085175,
+          "top1_agreement": 1.0,
+          "max_abs": 2.875,
+          "median_ms": 29.39776796847582,
+          "ms_samples": [
+            29.39776796847582,
+            29.439215548336506,
+            29.388930648565292
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_blocks256",
+          "kl": 0.004221368581056595,
+          "top1_agreement": 1.0,
+          "max_abs": 2.75,
+          "median_ms": 29.52513564378023,
+          "ms_samples": [
+            29.442531056702137,
+            29.52513564378023,
+            29.584098607301712
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_random128",
+          "kl": 0.003442364512011409,
+          "top1_agreement": 1.0,
+          "max_abs": 3.875,
+          "median_ms": 29.413407668471336,
+          "ms_samples": [
+            29.413407668471336,
+            29.382538981735706,
+            29.419618658721447
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_first128",
+          "kl": 0.0019436357542872429,
+          "top1_agreement": 1.0,
+          "max_abs": 1.6875,
+          "median_ms": 29.490482062101364,
+          "ms_samples": [
+            29.56394013017416,
+            29.490482062101364,
+            29.391495510935783
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_last128",
+          "kl": 0.005872429348528385,
+          "top1_agreement": 1.0,
+          "max_abs": 3.09375,
+          "median_ms": 29.393428936600685,
+          "ms_samples": [
+            29.393428936600685,
+            29.392116703093052,
+            29.498185962438583
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_layers12",
+          "kl": 0.0025415231939405203,
+          "top1_agreement": 1.0,
+          "max_abs": 3.8125,
+          "median_ms": 28.646783903241158,
+          "ms_samples": [
+            28.46685517579317,
+            28.764786198735237,
+            28.646783903241158
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "int8_head",
+          "kl": 0.0010780633892863989,
+          "top1_agreement": 1.0,
+          "max_abs": 1.25,
+          "median_ms": 33.17438531666994,
+          "ms_samples": [
+            33.20183604955673,
+            33.16283319145441,
+            33.17438531666994
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 37751040,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "int8_token",
+          "kl": 0.0005763789522461593,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 0.75,
+          "median_ms": 33.14264491200447,
+          "ms_samples": [
+            33.323987387120724,
+            33.14264491200447,
+            33.09019561856985
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "int4_token_roundtrip",
+          "kl": 0.020238375291228294,
+          "top1_agreement": 1.0,
+          "max_abs": 5.1875,
+          "median_ms": 33.20516273379326,
+          "ms_samples": [
+            33.20516273379326,
+            33.337753266096115,
+            33.16313400864601
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "replay128_int8_token",
+          "kl": 0.001782492734491825,
+          "top1_agreement": 1.0,
+          "max_abs": 1.8125,
+          "median_ms": 60.03513839095831,
+          "ms_samples": [
+            60.14725845307112,
+            60.03513839095831,
+            59.97095629572868
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle128_int8_token",
+          "kl": 0.004889440722763538,
+          "top1_agreement": 1.0,
+          "max_abs": 3.375,
+          "median_ms": 34.739941358566284,
+          "ms_samples": [
+            34.717388451099396,
+            34.739941358566284,
+            34.75971892476082
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        }
+      ],
+      "oracle_ranked_blocks": [
+        6,
+        7,
+        8,
+        4,
+        9,
+        3,
+        5,
+        10,
+        11,
+        2,
+        1,
+        0
+      ],
+      "oracle_ranked_layers": [
+        26,
+        28,
+        27,
+        31,
+        23,
+        30,
+        29,
+        21,
+        33,
+        25,
+        22,
+        24,
+        20,
+        32,
+        18,
+        34,
+        19,
+        35,
+        17,
+        16,
+        15,
+        14,
+        13,
+        12,
+        11,
+        10,
+        9,
+        4,
+        2,
+        8,
+        3,
+        5,
+        7,
+        6,
+        1,
+        0
+      ]
+    },
+    {
+      "id": "research_0",
+      "bf16_cache_bytes": 75497472,
+      "rows": [
+        {
+          "strategy": "exact_cache",
+          "kl": 0.0,
+          "top1_agreement": 1.0,
+          "max_abs": 0.0,
+          "median_ms": 27.759935706853867,
+          "ms_samples": [
+            27.759935706853867,
+            28.272629715502262,
+            27.634969912469387
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "stale",
+          "kl": 0.01377556286752224,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 2.921875,
+          "median_ms": 28.51027622818947,
+          "ms_samples": [
+            28.51027622818947,
+            31.509270891547203,
+            28.458138927817345
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "replay128",
+          "kl": 0.0029422040097415447,
+          "top1_agreement": 1.0,
+          "max_abs": 3.09375,
+          "median_ms": 54.71182893961668,
+          "ms_samples": [
+            54.71182893961668,
+            54.92272600531578,
+            54.203963838517666
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_blocks64",
+          "kl": 0.010662384331226349,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 2.546875,
+          "median_ms": 29.441078193485737,
+          "ms_samples": [
+            29.390834271907806,
+            29.441078193485737,
+            31.92613460123539
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_blocks128",
+          "kl": 0.0077981664799153805,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 2.5,
+          "median_ms": 29.403858818113804,
+          "ms_samples": [
+            29.403858818113804,
+            29.397577978670597,
+            29.444976709783077
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_blocks256",
+          "kl": 0.007246395573019981,
+          "top1_agreement": 1.0,
+          "max_abs": 2.0732421875,
+          "median_ms": 29.275106266140938,
+          "ms_samples": [
+            29.492375440895557,
+            29.275106266140938,
+            29.264286160469055
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_random128",
+          "kl": 0.008994899690151215,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 3.40625,
+          "median_ms": 29.26795370876789,
+          "ms_samples": [
+            29.37318105250597,
+            29.26795370876789,
+            29.266970232129097
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_first128",
+          "kl": 0.0026220735162496567,
+          "top1_agreement": 1.0,
+          "max_abs": 3.734375,
+          "median_ms": 29.367330484092236,
+          "ms_samples": [
+            29.367330484092236,
+            29.373089782893658,
+            29.351670295000076
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_last128",
+          "kl": 0.009549456648528576,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 2.15625,
+          "median_ms": 29.554923065006733,
+          "ms_samples": [
+            29.507053084671497,
+            29.554923065006733,
+            30.312749557197094
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_layers12",
+          "kl": 0.00400833273306489,
+          "top1_agreement": 1.0,
+          "max_abs": 2.1875,
+          "median_ms": 28.404557146131992,
+          "ms_samples": [
+            28.397634625434875,
+            28.404557146131992,
+            28.463088907301426
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "int8_head",
+          "kl": 0.0008793130400590599,
+          "top1_agreement": 1.0,
+          "max_abs": 2.04296875,
+          "median_ms": 32.978556118905544,
+          "ms_samples": [
+            33.35535619407892,
+            32.95709565281868,
+            32.978556118905544
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 37751040,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "int8_token",
+          "kl": 0.0006255918415263295,
+          "top1_agreement": 1.0,
+          "max_abs": 1.55859375,
+          "median_ms": 33.01956318318844,
+          "ms_samples": [
+            33.263794146478176,
+            33.01956318318844,
+            33.01728889346123
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "int4_token_roundtrip",
+          "kl": 0.01586262136697769,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 5.0,
+          "median_ms": 33.32707192748785,
+          "ms_samples": [
+            33.32707192748785,
+            35.65831948071718,
+            33.12828857451677
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "replay128_int8_token",
+          "kl": 0.002715944079682231,
+          "top1_agreement": 1.0,
+          "max_abs": 2.3125,
+          "median_ms": 59.95453614741564,
+          "ms_samples": [
+            60.14545448124409,
+            59.95453614741564,
+            59.83388889580965
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle128_int8_token",
+          "kl": 0.007711079902946949,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 2.1328125,
+          "median_ms": 34.68718193471432,
+          "ms_samples": [
+            34.91003159433603,
+            34.68718193471432,
+            34.6409548074007
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        }
+      ],
+      "oracle_ranked_blocks": [
+        2,
+        1,
+        8,
+        4,
+        6,
+        5,
+        3,
+        9,
+        7,
+        10,
+        11,
+        0
+      ],
+      "oracle_ranked_layers": [
+        21,
+        26,
+        23,
+        18,
+        20,
+        22,
+        28,
+        27,
+        31,
+        25,
+        30,
+        29,
+        24,
+        33,
+        17,
+        19,
+        32,
+        16,
+        34,
+        15,
+        35,
+        13,
+        14,
+        11,
+        12,
+        10,
+        9,
+        8,
+        7,
+        6,
+        5,
+        4,
+        3,
+        2,
+        1,
+        0
+      ]
+    },
+    {
+      "id": "research_1",
+      "bf16_cache_bytes": 75497472,
+      "rows": [
+        {
+          "strategy": "exact_cache",
+          "kl": 0.0,
+          "top1_agreement": 1.0,
+          "max_abs": 0.0,
+          "median_ms": 27.8390534222126,
+          "ms_samples": [
+            27.79232617467642,
+            27.924474328756332,
+            27.8390534222126
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "stale",
+          "kl": 0.01079057902097702,
+          "top1_agreement": 1.0,
+          "max_abs": 8.875,
+          "median_ms": 28.39618269354105,
+          "ms_samples": [
+            28.39618269354105,
+            28.495758771896362,
+            28.36668584495783
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "replay128",
+          "kl": 0.0015463388990610838,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 4.0,
+          "median_ms": 54.61178068071604,
+          "ms_samples": [
+            54.61178068071604,
+            54.685299284756184,
+            54.51825447380543
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_blocks64",
+          "kl": 0.010037059895694256,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 8.044921875,
+          "median_ms": 29.45142798125744,
+          "ms_samples": [
+            29.460646212100983,
+            29.416032135486603,
+            29.45142798125744
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_blocks128",
+          "kl": 0.008643153123557568,
+          "top1_agreement": 1.0,
+          "max_abs": 8.625,
+          "median_ms": 29.368963092565536,
+          "ms_samples": [
+            29.437330551445484,
+            29.368963092565536,
+            29.337954707443714
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_blocks256",
+          "kl": 0.004261024296283722,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 5.5,
+          "median_ms": 29.394591227173805,
+          "ms_samples": [
+            29.396926052868366,
+            29.394591227173805,
+            29.343624599277973
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_random128",
+          "kl": 0.006386186927556992,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 10.1875,
+          "median_ms": 29.381506145000458,
+          "ms_samples": [
+            29.364123940467834,
+            29.437321238219738,
+            29.381506145000458
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_first128",
+          "kl": 0.0017012851312756538,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 3.8125,
+          "median_ms": 29.363753274083138,
+          "ms_samples": [
+            29.363753274083138,
+            29.35077715665102,
+            29.481644742190838
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_last128",
+          "kl": 0.008913123980164528,
+          "top1_agreement": 0.9166666865348816,
+          "max_abs": 8.625,
+          "median_ms": 29.409829527139664,
+          "ms_samples": [
+            29.409829527139664,
+            29.376125894486904,
+            29.46775872260332
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_layers12",
+          "kl": 0.0036723471712321043,
+          "top1_agreement": 1.0,
+          "max_abs": 7.75,
+          "median_ms": 28.47409900277853,
+          "ms_samples": [
+            28.427441604435444,
+            28.47409900277853,
+            28.713829815387726
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "int8_head",
+          "kl": 0.0007992872269824147,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 2.25,
+          "median_ms": 33.16749166697264,
+          "ms_samples": [
+            33.16749166697264,
+            33.25011767446995,
+            33.092200756073
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 37751040,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "int8_token",
+          "kl": 0.0006173664005473256,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 1.375,
+          "median_ms": 33.11586566269398,
+          "ms_samples": [
+            33.10651704668999,
+            33.11586566269398,
+            33.15119072794914
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "int4_token_roundtrip",
+          "kl": 0.016449689865112305,
+          "top1_agreement": 1.0,
+          "max_abs": 10.2578125,
+          "median_ms": 33.28452166169882,
+          "ms_samples": [
+            33.236402086913586,
+            33.3068547770381,
+            33.28452166169882
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "replay128_int8_token",
+          "kl": 0.0015760420355945826,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 5.140625,
+          "median_ms": 60.16780715435743,
+          "ms_samples": [
+            60.26477087289095,
+            60.00389903783798,
+            60.16780715435743
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle128_int8_token",
+          "kl": 0.00883626937866211,
+          "top1_agreement": 1.0,
+          "max_abs": 6.5625,
+          "median_ms": 34.78864300996065,
+          "ms_samples": [
+            34.78864300996065,
+            34.72133632749319,
+            34.951058216392994
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        }
+      ],
+      "oracle_ranked_blocks": [
+        3,
+        8,
+        11,
+        6,
+        2,
+        9,
+        1,
+        7,
+        5,
+        4,
+        10,
+        0
+      ],
+      "oracle_ranked_layers": [
+        18,
+        21,
+        26,
+        23,
+        22,
+        28,
+        27,
+        20,
+        31,
+        17,
+        25,
+        30,
+        29,
+        33,
+        24,
+        19,
+        32,
+        16,
+        34,
+        35,
+        15,
+        13,
+        14,
+        12,
+        11,
+        10,
+        9,
+        8,
+        4,
+        7,
+        6,
+        5,
+        3,
+        2,
+        1,
+        0
+      ]
+    },
+    {
+      "id": "finance_0",
+      "bf16_cache_bytes": 75497472,
+      "rows": [
+        {
+          "strategy": "exact_cache",
+          "kl": 0.0,
+          "top1_agreement": 1.0,
+          "max_abs": 0.0,
+          "median_ms": 27.72709261626005,
+          "ms_samples": [
+            27.72709261626005,
+            27.839554473757744,
+            27.677769772708416
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "stale",
+          "kl": 0.010952474549412727,
+          "top1_agreement": 1.0,
+          "max_abs": 5.75,
+          "median_ms": 28.193301521241665,
+          "ms_samples": [
+            28.193301521241665,
+            28.19615602493286,
+            28.190715238451958
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "replay128",
+          "kl": 0.00125828105956316,
+          "top1_agreement": 1.0,
+          "max_abs": 2.09375,
+          "median_ms": 55.15038501471281,
+          "ms_samples": [
+            55.15038501471281,
+            55.66581431776285,
+            54.508124478161335
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_blocks64",
+          "kl": 0.01022771280258894,
+          "top1_agreement": 1.0,
+          "max_abs": 5.75,
+          "median_ms": 29.23683449625969,
+          "ms_samples": [
+            29.038880951702595,
+            29.724922962486744,
+            29.23683449625969
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_blocks128",
+          "kl": 0.00923345610499382,
+          "top1_agreement": 1.0,
+          "max_abs": 5.75,
+          "median_ms": 29.542358592152596,
+          "ms_samples": [
+            30.109195969998837,
+            29.542358592152596,
+            29.13445048034191
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_blocks256",
+          "kl": 0.007898693904280663,
+          "top1_agreement": 1.0,
+          "max_abs": 3.5,
+          "median_ms": 29.274876229465008,
+          "ms_samples": [
+            29.20922264456749,
+            29.28712870925665,
+            29.274876229465008
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_random128",
+          "kl": 0.009343858808279037,
+          "top1_agreement": 1.0,
+          "max_abs": 6.75,
+          "median_ms": 29.215242713689804,
+          "ms_samples": [
+            29.215242713689804,
+            29.280916787683964,
+            29.10582721233368
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_first128",
+          "kl": 0.0015035130782052875,
+          "top1_agreement": 1.0,
+          "max_abs": 2.5,
+          "median_ms": 29.286527074873447,
+          "ms_samples": [
+            29.286527074873447,
+            30.124875716865063,
+            29.27656937390566
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_last128",
+          "kl": 0.01043885201215744,
+          "top1_agreement": 1.0,
+          "max_abs": 4.25,
+          "median_ms": 29.273563995957375,
+          "ms_samples": [
+            29.273563995957375,
+            29.717449098825455,
+            29.197169467806816
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_layers12",
+          "kl": 0.003600403666496277,
+          "top1_agreement": 1.0,
+          "max_abs": 3.75,
+          "median_ms": 28.389399871230125,
+          "ms_samples": [
+            28.31882704049349,
+            28.83710153400898,
+            28.389399871230125
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "int8_head",
+          "kl": 0.0011656763963401318,
+          "top1_agreement": 1.0,
+          "max_abs": 1.75,
+          "median_ms": 32.98305440694094,
+          "ms_samples": [
+            33.120714128017426,
+            32.98305440694094,
+            32.93952252715826
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 37751040,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "int8_token",
+          "kl": 0.0005459715612232685,
+          "top1_agreement": 1.0,
+          "max_abs": 1.0,
+          "median_ms": 32.8621668741107,
+          "ms_samples": [
+            32.8621668741107,
+            32.99118019640446,
+            32.85987302660942
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "int4_token_roundtrip",
+          "kl": 0.025379665195941925,
+          "top1_agreement": 1.0,
+          "max_abs": 7.703125,
+          "median_ms": 33.0882016569376,
+          "ms_samples": [
+            33.37182570248842,
+            33.0882016569376,
+            32.8467283397913
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "replay128_int8_token",
+          "kl": 0.0015376042574644089,
+          "top1_agreement": 1.0,
+          "max_abs": 2.25,
+          "median_ms": 59.61928516626358,
+          "ms_samples": [
+            59.750291518867016,
+            59.61928516626358,
+            59.4423608854413
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle128_int8_token",
+          "kl": 0.009528236463665962,
+          "top1_agreement": 1.0,
+          "max_abs": 6.0,
+          "median_ms": 34.58659164607525,
+          "ms_samples": [
+            34.53993517905474,
+            34.58659164607525,
+            34.656453877687454
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        }
+      ],
+      "oracle_ranked_blocks": [
+        2,
+        4,
+        3,
+        10,
+        8,
+        11,
+        5,
+        7,
+        9,
+        6,
+        1,
+        0
+      ],
+      "oracle_ranked_layers": [
+        26,
+        21,
+        23,
+        28,
+        22,
+        25,
+        27,
+        20,
+        24,
+        31,
+        29,
+        30,
+        33,
+        18,
+        19,
+        32,
+        34,
+        17,
+        16,
+        35,
+        15,
+        14,
+        13,
+        12,
+        11,
+        10,
+        9,
+        8,
+        7,
+        6,
+        4,
+        5,
+        3,
+        2,
+        1,
+        0
+      ]
+    },
+    {
+      "id": "finance_1",
+      "bf16_cache_bytes": 75497472,
+      "rows": [
+        {
+          "strategy": "exact_cache",
+          "kl": 0.0,
+          "top1_agreement": 1.0,
+          "max_abs": 0.0,
+          "median_ms": 27.90302410721779,
+          "ms_samples": [
+            27.90302410721779,
+            27.58928295224905,
+            28.074677102267742
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "stale",
+          "kl": 0.017494402825832367,
+          "top1_agreement": 1.0,
+          "max_abs": 4.0,
+          "median_ms": 28.287015855312347,
+          "ms_samples": [
+            28.287015855312347,
+            28.29540241509676,
+            28.262881562113762
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "replay128",
+          "kl": 0.00294689554721117,
+          "top1_agreement": 1.0,
+          "max_abs": 3.125,
+          "median_ms": 54.30107656866312,
+          "ms_samples": [
+            54.29974291473627,
+            54.41491026431322,
+            54.30107656866312
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_blocks64",
+          "kl": 0.014130175113677979,
+          "top1_agreement": 1.0,
+          "max_abs": 2.734375,
+          "median_ms": 29.269265942275524,
+          "ms_samples": [
+            29.269265942275524,
+            29.37194984406233,
+            29.22882977873087
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_blocks128",
+          "kl": 0.01190308015793562,
+          "top1_agreement": 1.0,
+          "max_abs": 3.46875,
+          "median_ms": 29.245009645819664,
+          "ms_samples": [
+            29.245009645819664,
+            29.226133599877357,
+            29.306133277714252
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_blocks256",
+          "kl": 0.01293432991951704,
+          "top1_agreement": 1.0,
+          "max_abs": 3.484375,
+          "median_ms": 29.317395761609077,
+          "ms_samples": [
+            29.317395761609077,
+            29.251581989228725,
+            29.58869654685259
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_random128",
+          "kl": 0.012684265151619911,
+          "top1_agreement": 1.0,
+          "max_abs": 2.875,
+          "median_ms": 29.431169852614403,
+          "ms_samples": [
+            29.431169852614403,
+            29.300403781235218,
+            31.97176195681095
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_first128",
+          "kl": 0.0031440849415957928,
+          "top1_agreement": 1.0,
+          "max_abs": 2.5,
+          "median_ms": 29.266920872032642,
+          "ms_samples": [
+            29.266920872032642,
+            29.15963903069496,
+            29.57398910075426
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_last128",
+          "kl": 0.016284946352243423,
+          "top1_agreement": 1.0,
+          "max_abs": 5.5625,
+          "median_ms": 29.21113558113575,
+          "ms_samples": [
+            29.259616509079933,
+            29.21113558113575,
+            29.175058007240295
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle_layers12",
+          "kl": 0.005168786738067865,
+          "top1_agreement": 1.0,
+          "max_abs": 3.625,
+          "median_ms": 28.270726092159748,
+          "ms_samples": [
+            28.23415771126747,
+            28.32613978534937,
+            28.270726092159748
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": null,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "int8_head",
+          "kl": 0.0007342702592723072,
+          "top1_agreement": 1.0,
+          "max_abs": 2.75,
+          "median_ms": 33.029732294380665,
+          "ms_samples": [
+            32.94982295483351,
+            33.06364640593529,
+            33.029732294380665
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 37751040,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "int8_token",
+          "kl": 0.0007497951155528426,
+          "top1_agreement": 1.0,
+          "max_abs": 1.5625,
+          "median_ms": 33.211205154657364,
+          "ms_samples": [
+            33.07437617331743,
+            33.361416310071945,
+            33.211205154657364
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "int4_token_roundtrip",
+          "kl": 0.01764574646949768,
+          "top1_agreement": 0.9583333730697632,
+          "max_abs": 8.78125,
+          "median_ms": 32.99255296587944,
+          "ms_samples": [
+            32.91221056133509,
+            32.99255296587944,
+            33.12070295214653
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "replay128_int8_token",
+          "kl": 0.0030589569360017776,
+          "top1_agreement": 1.0,
+          "max_abs": 2.875,
+          "median_ms": 59.643639251589775,
+          "ms_samples": [
+            59.71554573625326,
+            59.51443687081337,
+            59.643639251589775
+          ],
+          "diagnostic_oracle": false,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        },
+        {
+          "strategy": "oracle128_int8_token",
+          "kl": 0.010494133457541466,
+          "top1_agreement": 1.0,
+          "max_abs": 3.375,
+          "median_ms": 34.656514413654804,
+          "ms_samples": [
+            34.464623779058456,
+            34.656514413654804,
+            37.59026527404785
+          ],
+          "diagnostic_oracle": true,
+          "packed_storage_bytes": 38928384,
+          "timing_scope": "build/restore/clone + Q forward; excludes old/new precompute and oracle ranking"
+        }
+      ],
+      "oracle_ranked_blocks": [
+        4,
+        2,
+        6,
+        10,
+        8,
+        5,
+        3,
+        9,
+        1,
+        11,
+        7,
+        0
+      ],
+      "oracle_ranked_layers": [
+        26,
+        23,
+        28,
+        21,
+        27,
+        25,
+        22,
+        31,
+        30,
+        29,
+        24,
+        20,
+        33,
+        32,
+        18,
+        19,
+        34,
+        17,
+        35,
+        16,
+        15,
+        14,
+        13,
+        12,
+        10,
+        9,
+        11,
+        8,
+        7,
+        6,
+        4,
+        5,
+        3,
+        2,
+        1,
+        0
+      ]
+    }
+  ],
+  "aggregate": {
+    "exact_cache": {
+      "mean_kl": 0.0,
+      "min_kl": 0.0,
+      "max_kl": 0.0,
+      "top1_matches": 144,
+      "positions": 144,
+      "median_of_case_medians_ms": 27.847323566675186,
+      "packed_storage_bytes": null,
+      "diagnostic_oracle": false
+    },
+    "stale": {
+      "mean_kl": 0.011192552512511611,
+      "min_kl": 0.0056219506077468395,
+      "max_kl": 0.017494402825832367,
+      "top1_matches": 142,
+      "positions": 144,
+      "median_of_case_medians_ms": 28.41389598324895,
+      "packed_storage_bytes": null,
+      "diagnostic_oracle": false
+    },
+    "replay128": {
+      "mean_kl": 0.002105426916386932,
+      "min_kl": 0.00125828105956316,
+      "max_kl": 0.00294689554721117,
+      "top1_matches": 142,
+      "positions": 144,
+      "median_of_case_medians_ms": 54.62507577612996,
+      "packed_storage_bytes": null,
+      "diagnostic_oracle": false
+    },
+    "oracle_blocks64": {
+      "mean_kl": 0.009150813333690166,
+      "min_kl": 0.004732187837362289,
+      "max_kl": 0.014130175113677979,
+      "top1_matches": 141,
+      "positions": 144,
+      "median_of_case_medians_ms": 29.343910980969667,
+      "packed_storage_bytes": null,
+      "diagnostic_oracle": true
+    },
+    "oracle_blocks128": {
+      "mean_kl": 0.007908660142372051,
+      "min_kl": 0.004772383254021406,
+      "max_kl": 0.01190308015793562,
+      "top1_matches": 142,
+      "positions": 144,
+      "median_of_case_medians_ms": 29.383365530520678,
+      "packed_storage_bytes": null,
+      "diagnostic_oracle": true
+    },
+    "oracle_blocks256": {
+      "mean_kl": 0.006762608730544646,
+      "min_kl": 0.0040138401091098785,
+      "max_kl": 0.01293432991951704,
+      "top1_matches": 142,
+      "positions": 144,
+      "median_of_case_medians_ms": 29.35599349439144,
+      "packed_storage_bytes": null,
+      "diagnostic_oracle": true
+    },
+    "oracle_random128": {
+      "mean_kl": 0.008326685638166964,
+      "min_kl": 0.003442364512011409,
+      "max_kl": 0.012684265151619911,
+      "top1_matches": 141,
+      "positions": 144,
+      "median_of_case_medians_ms": 29.32909270748496,
+      "packed_storage_bytes": null,
+      "diagnostic_oracle": true
+    },
+    "oracle_first128": {
+      "mean_kl": 0.002187009493354708,
+      "min_kl": 0.0015035130782052875,
+      "max_kl": 0.0031440849415957928,
+      "top1_matches": 142,
+      "positions": 144,
+      "median_of_case_medians_ms": 29.325140174478292,
+      "packed_storage_bytes": null,
+      "diagnostic_oracle": true
+    },
+    "oracle_last128": {
+      "mean_kl": 0.009921626653522253,
+      "min_kl": 0.005872429348528385,
+      "max_kl": 0.016284946352243423,
+      "top1_matches": 140,
+      "positions": 144,
+      "median_of_case_medians_ms": 29.401629231870174,
+      "packed_storage_bytes": null,
+      "diagnostic_oracle": true
+    },
+    "oracle_layers12": {
+      "mean_kl": 0.0034834525043455264,
+      "min_kl": 0.001909321523271501,
+      "max_kl": 0.005168786738067865,
+      "top1_matches": 143,
+      "positions": 144,
+      "median_of_case_medians_ms": 28.39697850868106,
+      "packed_storage_bytes": null,
+      "diagnostic_oracle": true
+    },
+    "int8_head": {
+      "mean_kl": 0.0009737669218642017,
+      "min_kl": 0.0007342702592723072,
+      "max_kl": 0.0011859912192448974,
+      "top1_matches": 143,
+      "positions": 144,
+      "median_of_case_medians_ms": 33.09861198067665,
+      "packed_storage_bytes": 37751040,
+      "diagnostic_oracle": false
+    },
+    "int8_token": {
+      "mean_kl": 0.0006233298336155713,
+      "min_kl": 0.0005459715612232685,
+      "max_kl": 0.0007497951155528426,
+      "top1_matches": 142,
+      "positions": 144,
+      "median_of_case_medians_ms": 33.129255287349224,
+      "packed_storage_bytes": 38928384,
+      "diagnostic_oracle": false
+    },
+    "int4_token_roundtrip": {
+      "mean_kl": 0.018850167281925678,
+      "min_kl": 0.01586262136697769,
+      "max_kl": 0.025379665195941925,
+      "top1_matches": 141,
+      "positions": 144,
+      "median_of_case_medians_ms": 33.14668219536543,
+      "packed_storage_bytes": 38928384,
+      "diagnostic_oracle": false
+    },
+    "replay128_int8_token": {
+      "mean_kl": 0.002123087722187241,
+      "min_kl": 0.0015376042574644089,
+      "max_kl": 0.0030589569360017776,
+      "top1_matches": 142,
+      "positions": 144,
+      "median_of_case_medians_ms": 59.994837269186974,
+      "packed_storage_bytes": 38928384,
+      "diagnostic_oracle": false
+    },
+    "oracle128_int8_token": {
+      "mean_kl": 0.007754787569865584,
+      "min_kl": 0.004889440722763538,
+      "max_kl": 0.010494133457541466,
+      "top1_matches": 142,
+      "positions": 144,
+      "median_of_case_medians_ms": 34.7135616466403,
+      "packed_storage_bytes": 38928384,
+      "diagnostic_oracle": true
+    }
+  },
+  "raw_sha256": "c9f15c379b76632341083c2ce127b1edf36f8d05061ae2d6a8dea8c9a4062dd2",
+  "validation": "PASS: 6 cases x 15 strategies, finite measurements, exact-cache zero difference"
+}

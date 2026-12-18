@@ -1,0 +1,22 @@
+{
+  "plan_sha256": "aa9d122b83b8c3301d0ae3fb6f0255fe2c83f921c3e9d6b646da14557ddfe7c9",
+  "observed_at": "2026-12-17T09:41:32+08:00",
+  "c0": {"agent": "active", "ping": "connected"},
+  "g1": {
+    "bridge": "active", "plan": "inactive", "recheck": "inactive",
+    "phase": "BLOCKED", "epoch": 8, "engine_pid": 0,
+    "other_compute": [0, 1, 2, 3, 4, 5, 6, 7], "own_compute": []
+  },
+  "version_check": {
+    "g1_checkout": "OminiX-ds4f-SGLang-base/upstream/main",
+    "g1_head": "9b0ad089062627f263a7148faf3ed223973baab3",
+    "g1_matches_lock": true,
+    "command": "git ls-remote https://github.com/sgl-project/sglang.git refs/heads/main",
+    "observed_at": "2026-12-17T09:42:27+08:00",
+    "stdout": "d142cfc704e03aca4f9cb5712f1e60d5fb1eb7af\trefs/heads/main"
+  },
+  "offline_check": {
+    "command": "python3 -B tests/phase1/tools/audit.py p1-t1-1 p1-b0-4 p1-b1-5 p1-t1-seed-6 p1-b0-seed-7 p1-b1-seed-8",
+    "matches_audit_jsonl": true
+  }
+}

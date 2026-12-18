@@ -26,6 +26,9 @@ from torch import nn
 
 from sglang.kernels.ops.communication.engram_gather_peer import engram_gather_peer
 from sglang.kernels.ops.embeddings.engram_gate import fused_engram_gate
+_OMINIX_GATE = os.getenv("OMINIX_PACKED_GATE") == "1"
+if _OMINIX_GATE:
+    from ominix_cuda import pack_weights, residual_gate
 from sglang.kernels.ops.embeddings.engram_gather import (
     engram_gather,
     engram_rows_to_token_major,
@@ -1777,6 +1780,15 @@ class Engram(nn.Module):
             return x
         kv, _ = self.wkv(emb.flatten(-2))
         image_ids = input_ids if self.image_token_id is not None else None
+        # Explicit opt-in only for static checkpoints. Packed weights are per-layer,
+        # never reused across loads or engine processes.
+        if _OMINIX_GATE and _cuda_kernels(x) and x.is_contiguous() and kv.is_contiguous():
+            if not hasattr(self, "_packed_gate"):
+                self._packed_gate = pack_weights(self.q_weight, self.k_weight)
+                self._gate_hits = 0
+                print("OMINIX_PACKED_GATE active", self.layer_hash_index, tuple(x.shape), flush=True)
+            self._gate_hits += 1
+            return residual_gate(x, kv, self._packed_gate, self.eps, self.clamp_value, image_ids, self.image_token_id)
         return engram_gate(
             x,
             kv,

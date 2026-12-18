@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16 卡部署 DeepSeek V4.1 Flash · Agent 开发指南</title>
+<style>
+:root{--ink:#19332f;--muted:#50635e;--teal:#116653;--line:#ccd8cf;--paper:#fbfcf8;--soft:#eaf2ec;color-scheme:light}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:1rem}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.75 "Source Sans 3","PingFang SC","Microsoft YaHei",system-ui,sans-serif}main,header>div,nav,footer{max-width:1050px;margin:auto;padding-inline:clamp(16px,5vw,52px)}header{background:#143d36;color:#f5fbf2;padding:34px 0 38px}header small{letter-spacing:.06em;color:#c1dfcd}h1{font-size:clamp(31px,5vw,54px);line-height:1.18;letter-spacing:-.04em;max-width:18em;margin:14px 0}header p{max-width:49em;color:#dbeadf;margin:0}
+nav{display:flex;flex-wrap:wrap;gap:4px 18px;padding-block:12px;border-bottom:1px solid var(--line)}a{color:var(--teal);text-underline-offset:3px}a:focus-visible,summary:focus-visible{outline:3px solid #5891a6}section{margin:42px 0}h2{font-size:clamp(23px,3.2vw,32px);line-height:1.35;margin:0 0 12px}h3{font-size:19px;margin:18px 0 4px}p{margin:8px 0}small,.ref,caption{color:var(--muted)}.ref{font-size:14px}header small{color:#c1dfcd}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.card,details{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px 16px}.card h3{margin-top:0}details{margin:10px 0}summary{font-weight:700;cursor:pointer}.note{background:var(--soft);border-left:4px solid var(--teal);padding:11px 15px}.route{padding:16px;border:1px solid var(--line);border-radius:8px;background:#fff;text-align:center}.route p{margin:5px 0}.route .grid{margin-top:8px}.worker{padding:9px;border-radius:5px;background:var(--soft)}pre{background:#183731;color:#f1f6ec;padding:14px 16px;border-radius:7px;overflow:auto;font:13px/1.7 ui-monospace,monospace}code{font-family:"IBM Plex Mono",ui-monospace,monospace;overflow-wrap:anywhere}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;background:#fff;font-size:15px}caption{text-align:left;padding:2px 0 6px}th,td{padding:9px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}thead th{background:#e5eee6}th[scope=row]{min-width:7em}ol,ul{padding-left:1.5em}li{margin:5px 0}footer{padding-block:20px;border-top:1px solid var(--line)}@media(max-width:650px){.grid{grid-template-columns:1fr}table{min-width:510px}.scroll{max-width:100%}section{margin:30px 0}nav{font-size:14px}}@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}@media print{body{font-size:10pt}header,pre{background:white;color:#172c26}header p,header small{color:#314f43}nav,footer{display:none}section{margin:14px 0}.scroll,pre{overflow:visible}pre{white-space:pre-wrap;border:1px solid #ccd8cf}h2,h3,summary{break-after:avoid}tr,.card,.route{break-inside:avoid}table{min-width:0}.ref{font-size:9pt}}
+</style></head><body>
+<header><div><small>GAAC · 推理部署开发指南　/　2026-12-08</small><h1>用 16 张 RTX PRO 6000 驱动 DeepSeek V4.1 Flash Agent</h1><p>从一个 Agent 的多轮工具调用出发，规划 16 卡上的模型执行、缓存和调度。先保证回答正确，再按冷热请求耗时、持续并发与每任务成本选择配置。</p></div></header>
+<nav aria-label="目录"><a href="edgepod-execution.html">现场实施手册与命令</a><a href="#edgepod-roadmap">硬件优化路线</a><a href="#sm120-gates">SM120 算子排期</a><a href="#edgepod-equipment">GAAC 设备</a><a href="sglang-engine-optimization.html">SGLang 二次开发调研</a><a href="#engine-only">模型引擎调优</a><a href="#long-context">拓展上下文</a><a href="#long-context-runbook">逐轮优化顺序</a><a href="#enterprise">企业高并发设计</a><a href="#kv-design">Agent 的 KV 能力与验收</a><a href="#layout">16 卡怎么分</a><a href="#bringup">部署步骤</a><a href="#agent">Agent 怎么接</a><a href="#tune">按瓶颈调优</a><a href="#measure">性能验收</a><a href="#engine-research-outline">多引擎研究提纲</a><a href="#octoloop">OctoLoop 实践</a></nav>
+<main><section id="edgepod-roadmap"><h2>按 EdgePod 实际拓扑重排优化路线</h2>
+<p>2026-12-09 规划。以两台各 8 张 96 GB、300 W Max-Q，节点内两组四卡 PCIe 交换域，节点间双 400G，独立 25G Agent 机为设计输入。采购容量、拓扑映射和实传带宽以现场为准。第一交付是可复现的双机 16 卡服务：每节点一套完整实例，各自做 Prefill 和 Decode，由 agent-01 统一接入。P/D 与三层 KV 在首个基础设施窗口做功能验收，再按负载选择是否默认启用。</p>
+<div class="scroll"><table><caption>上机顺序与每阶段交付；时间按本地 48–72 小时基建窗口估算</caption><thead><tr><th>阶段</th><th>实际行动</th><th>交付与切换条件</th></tr></thead><tbody>
+<tr><th scope="row">上机前</th><td>准备固定 1017 权重、SM120 软件镜像与依赖、完整重算的数值样例、冷/热/混合请求轨迹、健康与清理脚本。先实测一组稳定的 SGLang 配置，vLLM 排作独立在线对照；DeepInfer 移植留在离线分支。</td><td>归档版本、精度、采样参数与负载哈希。先定义长请求 TTFT、短请求逐 token P99、质量门和按时有效吞吐。若组织方有冻结指标，采用冻结口径。</td></tr>
+<tr><th scope="row">0–4 h<br>硬件验收</th><td>分别在两机枚举 GPU、功耗、CPU/NUMA、GPU/NIC 亲和和挂载卷。测同 PEX 四卡、跨 PEX 八卡、跨机十六卡的小消息延迟与有效集合通信带宽；测 400G 单轨和双轨实际 GPU 缓冲区传输、25G 网关、数据盘顺序及分散只读延迟。</td><td>保存每机拓扑和 P50/P99、NCCL 传输日志与 NIC 计数器；若走 TCP、单轨或远端 NUMA，先标注实际数据路径。双 GPU 节点原始数据盘按详单约 122.88 TB，实际 KV 预算取各挂载点可用容量。</td></tr>
+<tr><th scope="row">4–24 h<br>双完整副本</th><td>gpu-01 与 gpu-02 启相同 8 卡基线，TP8+EP8 作为待测起点；TP/EP 共用这八张卡。先分别跑相同输入校验两机对称性，再从 agent-01 的统一入口压两机。先按负载路由，再试前缀亲和并允许热点溢出。</td><td>获得各节点单独以及双机在线曲线。按同一时限记录双机有效吞吐与两单机吞吐之和的比值；效率偏低时排查路由、25G、客户端 CPU、缓存失衡与节点降频。冻结可恢复的一体化双副本配置。</td></tr>
+<tr><th scope="row">24–34 h<br>精确前缀与分层 KV</th><td>以显存驻留和完整重算作对照。在每个 GPU 节点分别测试同一段真实 KV 的主存回填、本地 NVMe 按需与预取。每台 1 TB 主存中先扣除 Engram、运行时和系统余量。用真实缺页字节、不同读块与队列深度测；列明页缓存冷热和 I/O 路径。</td><td>验证驱逐、恢复、长文取证与取消释放；保留冷/热 TTFT、恢复耗时和写回对其他请求的影响。当暴露恢复时间加排队低于重算，且有效吞吐改善，才为相应流量开启。缓存丢失可由消息历史重算。</td></tr>
+<tr><th scope="row">34–48 h<br>跨机 P/D 与封存</th><td>gpu-01 做 P、gpu-02 做 D，用相同 16 卡对照双完整副本。固定 KV 格式、分片、精度、到达轨迹和两端前缀状态；测有效载荷、同步、两端队列。检查长命中、尾页、超时与通道失败后回退，保存切回双副本所需时间。</td><td>先证明确实经 400G 传输且答案正确，再看长输入密集、长输出密集和混合流量各自的时限内成功率。按实测负载选默认布局；基线和回退配置都封存。72 小时窗口优先用于复验与修复。</td></tr>
+<tr><th scope="row">封存后隔离研发<br>CUDA / 并行 / 长上下文</th><td>从全 rank 时间线选一个主瓶颈。MoE 晚到先分专家失衡与跨 PEX 等待；热前缀短增量先查图回退与 CPU 下发；Decode 慢再测 DSpark；活跃 KV 池受限才测低比特。每次一项补丁。</td><td>单实例容量不足、串行延迟有硬目标或 trace 证明可能受益时，再试版本支持的跨机 TP/EP/PP 或上下文并行。逐档验 256 Ki / 512 Ki / 1 Mi 总 token 的质量与并发，实测重复跨机同步代价。通过后再并入交付分支。</td></tr>
+</tbody></table></div>
+<p class="note"><b>最先跑的四条负载。</b>① 32K 冷输入 + 256 输出；② 128K 已驻留历史 + 128 新输入；③ 1K 输入 + 2K 输出；④ 长短请求混合的固定到达轨迹。前两项分别测冷算与复用，第三项测 Decode，第四项决定部署选择。输出和停止条件各组固定。每轮记录实际命中、GPU·秒、功耗、峰值显存、质量和时限内成功请求/秒。A/B 至少三组独立配对，尾部样本不足再加测；完成本轮后只清理本轮启动的进程和临时缓存。</p>
+<p>agent-01 负责路由、负载回放、工具及证据收集，记录这些进程各自 CPU 与 25G 用量。裸引擎压测与真实工具混跑分开，避免压测器或 PPT 渲染先饱和。OctoLoop 在计时窗口暂停占用相同资源的任务。<a href="#edgepod-equipment">硬件依据</a> · <a href="#octoloop">OctoLoop 复验</a> · <a href="../../../device-info/GAAC_参赛队10-14天执行路线图.md">本地赛前路线图</a> · <a href="inference-engine-comparison.html">引擎与源码选题</a></p></section>
+<section id="sm120-gates"><h2>SM120 算子排期：先验兼容，随后按关键路径提速</h2>
+<p>编译适配从上机前开始，运行和数值验收在第一天完成。第一天就为热点采样，可在隔离工作树并行开发；深度优化补丁通过同资源服务 A/B 后再进入交付配置。启动失败、结果错误、关键形状无法运行属于立即处理项，可以先用正确后端恢复基线。</p>
+<div class="scroll"><table><thead><tr><th>时间 / 卡组</th><th>验证哪些路径</th><th>应当在这一轮交付什么</th></tr></thead><tbody>
+<tr><th scope="row">上机前</th><td>冻结 1017、驱动/工具链要求、PyTorch、FlashInfer 和引擎版本。核查编译产物覆盖 SM120 或存在经验证可 JIT 的兼容 PTX；为实际 TP/EP 的头数、top-k、专家维度准备样例与参考输出。</td><td>离线可安装的镜像/构建件、后端清单、可重复的测试输入和正确性回退。现场再验驱动、JIT 和实际调度。</td></tr>
+<tr><th scope="row">0–4 h<br>两机分别验证</th><td>在两台主机各测一张卡可独立运行的局部算子：压缩 KV 的写入/读取、候选索引/top-k、稀疏 attention、FP8 dense GEMM、原生 FP4 专家 grouped GEMM。覆盖 Prefill、Decode、尾块。单卡用真实分片形状的小算例。</td><td>记录实际 kernel、精度、是否回退、首次编译和稳态执行。对拍索引/掩码和输出，检查有限值。缺内核、错误分派、数值异常或不支持的形状当场修；模型集成留给下一轮。</td></tr>
+<tr><th scope="row">4–16 h<br>4 卡通信、8 卡实例</th><td>测同 PEX 四卡与跨 PEX 八卡集合通信。两台机器各跑完整模型，先验证 eager，再逐项加入 CUDA Graph、DSpark、CPU Engram 和生产用缓存路径。按目标精度/后端对齐参考，每个测试只切一个变量。</td><td>短长输入、分叉热前缀、不同 batch、空专家/尾页以及跨 rank 输出通过。标明哪些原生路径已启用、哪些为可用的慢速回退。</td></tr>
+<tr><th scope="row">16–24 h<br>两机共 16 卡</th><td>预热后用 Nsight Systems 抓各 rank 的冷 Prefill、热增量、长 Decode 与长短混跑，区分 CPU 下发、GPU 计算、集合通信和显存/PCIe 搬运。用无 profiler 的独立运行给出服务时延。</td><td>按“出现频率 × 暴露在关键路径上的耗时”选一项。GPU 等更晚到达的专家、CPU 或跨机 KV 时，优先修相应等待原因。</td></tr>
+<tr><th scope="row">24–48 h / 72 h<br>基建验收与候选补丁</th><td>主线完成主存/NVMe 恢复、跨机 P/D 交接和回退。关键页布局或精度错误立即修。隔离工作树可先做小形状重现；需要独占 GPU 的剖析与研发在独立时间窗执行。</td><td>健康基线可封存回滚。条件允许可提前纳入已完整验证的补丁；没有验证完的继续保留在研发分支。</td></tr>
+</tbody></table></div>
+<h3>基线后只挑一个 CUDA 热点</h3><ul>
+<li><b>冷长文首 token 慢：</b>分开量 1017 的压缩、候选打分、top-k、稀疏表构造和 attention。中间缓冲反复写读占主导时，先试复用工作区或融合一个相邻阶段。</li>
+<li><b>热前缀后追加很少 token 仍慢：</b>查状态恢复、页表构造、实际图桶和 CUDA 发射空隙。先验证批量元数据或补一个高频图桶，量新增图显存与稀有形状的回退。</li>
+<li><b>长输出或小 batch 慢：</b>分解单步 attention、MoE、DSpark 草拟/验证/采样提交；选真实暴露的一段。检验每个实际提交 token 的耗时和高并发下的吞吐。</li>
+<li><b>专家或传输拖尾：</b>先看每 rank 的专家 token 数、到达 collective 的时间与通信持续时间。计算主导才调 grouped GEMM 的形状/分块；传输主导先改拓扑映射、NUMA 或重叠。Engram 和 KV 分别记流量；RDMA/SSD 等待与 CUDA kernel 分列。</li></ul>
+<p class="note">补丁合入条件：参考数值、跨页/长文证据与采样测试通过；在独立工作树跑微基准后，再用同一 16 卡、同精度、同到达轨迹和同缓存状态交替复测。报告主指标、短请求 P99 和每卡峰值显存；性能改善要超过重复运行的波动。不从单卡微秒数外推整机收益。</p>
+<p class="ref"><a href="../../sglang/docs/src/snippets/configs/deepseek-ai/deepseek-v4_1.jsx">SGLang 指定版本 RTX 配方</a> · <a href="../../vllm/vllm/models/deepseek_v41/nvidia/flashinfer_sparse.py">vLLM SM120 形状分派</a> · <a href="sglang-engine-optimization.html#patch">源码热点与最小实验</a> · <a href="inference-engine-comparison.html#deepinfer">DeepInfer 移植边界</a></p></section>
+<section id="engine-research-outline"><h2>研究提纲：多推理引擎的优化方向</h2>
+<p>2026-12-09 整理。要回答的问题是：在相同的 16 张 RTX PRO 6000 上部署 DeepSeek V4.1 Flash 1017，哪些优化能在保持输出质量和响应时限的同时提高吞吐？目前的依据为固定版本源码、上游支持说明和项目历史记录，目标机上的性能排名仍待实测。</p>
+<div class="scroll"><table><thead><tr><th scope="col">研究方向</th><th scope="col">第一个实验</th><th scope="col">判定依据</th></tr></thead><tbody>
+<tr><th scope="row">vLLM 与 SGLang 在线对照</th><td>回放长冷输入和“128K 热前缀 + 128 个新增 token”，核对 vLLM 的 SM120 稀疏内核，以及 SGLang 的缓存恢复和图回退。</td><td>相同到达率、质量与时限下比较成功请求/秒，同时记录首 token 延迟、逐 token 尾延迟和真实命中量。<a href="inference-engine-comparison.html#vllm">vLLM 源码入口</a> · <a href="sglang-engine-optimization.html#patch">SGLang 源码入口</a></td></tr>
+<tr><th scope="row">DeepInfer 离线优化</th><td>先对 SM120 移植做数值对照，再分别验证 DSpark、局部窗口有界重放和专家负载均衡。</td><td>固定 batch、长度与采样，分开测 Prefill 和 Decode。具备流式服务、取消回收与跨请求缓存后，再进入在线对照。<a href="inference-engine-comparison.html#deepinfer">移植与验收条件</a></td></tr>
+<tr><th scope="row">其他引擎与组件</th><td>TensorRT-LLM 先验证 1017 候选索引层的 SM120 兼容性；llama.cpp 先对照 GGUF 精度、质量与显存。LMDeploy 从模型加载验证开始。</td><td>通过正确性检查后再测并发。另行评估 Dynamo 路由的收益并保持底层引擎配置固定。<a href="inference-engine-comparison.html#others">支持边界与资料</a></td></tr>
+</tbody></table></div>
+<p>每个候选改动先与本引擎调优过的无补丁版本配对测试，再与其他引擎比较；离线执行时间、在线交付时延和不同精度的量化成绩分别记录。<a href="inference-engine-comparison.html#bench">统一实验协议</a> · <a href="inference-engine-comparison.html">完整调研报告</a></p></section><section id="edgepod-equipment"><h2>GAAC EdgePod 设备与互联</h2>
+<p>2026-12-09 按 GAAC 黄金镜像清单和集群手册整理。场地规划为两台各 8 卡的 GPU 服务器，加一台无 GPU 的 Agent 服务器。下表为部署规格；本次资料核查未取得目标三机的签字验收报告或实时盘点。</p>
+<div class="scroll"><table><thead><tr><th>节点</th><th>算力与内存</th><th>本地存储与分工</th></tr></thead><tbody>
+<tr><th scope="row">gpu-01、gpu-02<br>同泰怡 TG658V3，4U，各一台</th><td>每台 8 × RTX PRO 6000 Blackwell Max-Q，SM120，每卡 96 GB GDDR7、300 W；每台 1 TB DDR5、双 CPU，所阅清单未明确 GPU 机 CPU 型号。两颗 PEX89144 PCIe 5.0 交换芯片，每颗下挂 4 卡。</td><td>每台 1.92 TB M.2 系统盘，8 × 7.68 TB U.2 NVMe 数据盘，原始容量 61.44 TB。规划只读权重目录和用于 KV 临时缓存的 RAID0。</td></tr>
+<tr><th scope="row">agent-01<br>同泰怡 TU628V3，2U，一台</th><td>2 × Xeon Platinum 8558，共 96 核 / 192 线程；512 GB DDR5。</td><td>1.92 TB M.2 系统盘，2 × 7.68 TB NVMe 组成 RAID1，可用约 7.68 TB。运行 Harness、搜索与文档工具、PPT 渲染及实验协调。</td></tr>
+</tbody></table></div>
+<p><b>容量怎么算。</b>两台 GPU 节点合计 1,536 GB 标称显存、2 TB 主存、122.88 TB 原始数据盘。每卡独立分配显存；主存和数据盘分别属于各自主机。数据盘分给权重、容器和文件系统后，KV 可用量以挂载点为准。</p>
+<p><b>数据走哪条链路。</b>单机卡间走 PCIe；两台 GPU 主机规划两根 400 Gb/s CX-7 / OSFP 直连，用于跨机通信与 GPUDirect RDMA。单链路线速折合约 50 GB/s，双链路同时利用时单向约 100 GB/s，协议和拓扑会降低实际有效带宽。Agent 机各用一条 25 Gb/s 连接两台 GPU 主机，承载 API、工具与控制流量。SN2700 100G 为手册列出的可选交换方案。机柜标准为至少 10 kW 供电，建议预留 12–15 kW；16 张卡的标称功耗上限合计 4.8 kW。</p>
+<p><b>待现场确认。</b>早期赛务展示写“4 × 64 TB NVMe、400GbE”，黄金镜像详单写两台 GPU 机各 8 × 7.68 TB、双 400G 直连。采购表 v4.5 原件和到货盘点未在本次资料中核实，容量规划暂用节点详单。上机时检查 GPU 型号/功耗与 P2P 拓扑、单轨/双轨 RDMA、25G、磁盘型号/RAID/挂载容量及只读 I/O 基线。软件镜像和已冻结权重版本也要与交付清单核对。</p>
+<p class="ref">本地 GAAC 资料：<a href="../../../device-info/EdgePod_初始环境黄金镜像标准清单.md">黄金镜像标准清单</a> · <a href="../../../device-info/EdgePod_OctoLoop集群部署与实战手册.md">集群部署手册</a> · <a href="../../../GAAC_EdgePod_全套作战与运维手册.html">综合运维手册</a>。这些资料位于工程仓库的同级工作区。</p></section><section id="octoloop"><h2>用 OctoLoop 组织推理优化实验</h2>
+<p>OctoLoop（OLP）把实现与验收交给两个独立角色：外环把性能假设、允许改动和验收条件写进任务卡；内环在独立工作树实现、运行检查并回报 commit 与证据；外环复现实验，决定采纳或要求返工。Octoscode 的集群实现可用事件日志跟踪派卡与回执。GPU 计算由目标机上的引擎执行，设备独占、压测、质量评估和清理由现场工具落实。<a href="https://www.octosai.org/octoloop/">官方角色与协议</a> · <a href="https://github.com/octos-org/octoscode/pull/768">Octoscode 集群事件日志实现</a></p>
+<p>EdgePod 手册把 agent-01 规划为 Hub，g01、g02 各对应一个八卡节点。可在 g01 实现、g02 回测可独立运行的用例；完整 16 卡的基线与候选都要占用两节点，在同一拓扑交替运行。若现场为单机 16 卡，使用独立工作树和分时复验。正式计时窗口暂停同资源上的后台任务；若内外环也使用被测模型，暂停其请求或改用独立资源。</p>
+<div class="scroll"><table><caption>示例任务卡：SGLang 热前缀命中后的短增量 Prefill</caption><tbody>
+<tr><th scope="row">假设与基线</th><td>长前缀命中后，页表准备或图回退拖慢首 token。固定 1017、引擎提交、SM120 后端、并行布局、功耗、采样和压测器；A 为无补丁调优基线。</td></tr>
+<tr><th scope="row">内环执行</th><td>先录全 rank 时间线。用相同请求轨迹分别测 128K 已驻留前缀 + 128 新 token，以及无共享的冷组。只有时间线证实热点才改一段元数据处理或一个图桶，得到 B。测量从引擎取实际命中 token。</td></tr>
+<tr><th scope="row">外环验收</th><td>从干净工作树重建 B。同一 16 卡按 A/B、B/A 交替至少三组，重建约定的缓存状态。主指标为预先约定的 TTFT、逐 token 时限内成功请求/秒。长文检索、工具参数、完成率和短请求尾延迟均须过门。收益落在自然波动内，标待确认。</td></tr>
+<tr><th scope="row">交付与退出</th><td>回传 commit、镜像/配置、GPU 拓扑、负载哈希、逐请求数据、峰值显存及失败记录。停止本轮启动的进程，按运行前快照复查显存和端口；保留可复验的证据包。</td></tr></tbody></table></div>
+<p>后续分别派 vLLM 的 SM120 形状分派、DeepInfer 的离线验证、跨机 P/D 传输和 NVMe 恢复任务卡。把固定负载、独占资源、独立验收和清理做成可调用的脚本，再接现场版本支持的 OLP。此节为实践设计，未在 EdgePod 派卡或压测。<a href="../../scripts/sglang_opt/bench_suite.py">现有 SGLang 压测入口</a> · <a href="../release/REPRODUCIBILITY.md">脚本环境与复现边界</a> · <a href="inference-engine-comparison.html#bench">各引擎统一实验协议</a></p>
+</section><section id="engine-only"><h2>只测模型引擎：16 卡性能与 KV 管理</h2>
+<p>测量边界是推理服务收到 token 或提示词，到最后一个 token 返回。使用固定请求轨迹，不接工具和业务流程。分别优化冷请求的首 token 延迟、热请求的重复读入、续写时的逐 token 延迟，以及满足延迟要求的最大吞吐。16 卡可用总容量相同，分片、复制、图捕获和缓冲区开销会改变每个进程实际可用的 KV 容量。</p>
+<div class="scroll"><table><caption>实施顺序与引擎验收</caption><thead><tr><th>优先级与方法</th><th>如何落地</th><th>怎样判断有收益</th></tr></thead><tbody>
+<tr><th scope="row">基线 · 原生模型后端</th><td>确认 SM120 实际选中的注意力、压缩索引、MoE grouped GEMM 和原生 FP4 专家路径。分开记录 CPU Engram 权重、GPU 权重、各 KV 状态池、图和临时缓冲。先跑同权重参考，再对短输入、长输入、尾块和不同 batch 数值对拍。</td><td>排查通用算子回退、权重临时展开、CPU/GPU 拷贝及显存峰值。任何精度或 KV 格式改动都保留参照输出。</td></tr>
+<tr><th scope="row">基线 · 分页 KV 与精确前缀</th><td>启用兼容的页池和 radix 前缀索引。共享完整前缀页，分支追加到私有页或写时复制；维护引用、释放、驱逐与重算。键覆盖 token 前缀及影响状态的模型配置。V4.1 的局部窗口、压缩历史和索引分别按后端管理；核对跨层共享和跨卡分片。</td><td>测空载、不同序列长度及并发下每卡各池的分配页、占用页和可回收页。页池预分配时，单看 nvidia-smi 无法推算每 token 增量。比较热前缀、冷前缀、分叉、强制驱逐四条路径。</td></tr>
+<tr><th scope="row">基线 · 批处理与调度</th><td>连续批处理，限制每步 token 预算、运行序列数，给输出扩展留空间。调 prefill 分块大小，兼顾输入吞吐和已有 decode 的进度。多个实例时比较前缀亲和与负载均衡。</td><td>在固定到达率下分别比较排队、TTFT、ITL P99、抢占/重算及达标请求数。超出容量时检验拒绝或排队行为。</td></tr>
+<tr><th scope="row">定向 · 单步计算与卡间通信</th><td>GPU 时间线区分 CPU 发射、算子、专家分发及集合通信。发射主导时试 CUDA Graph 或融合；带宽主导时看 decode attention 的实际 KV 读量；专家不均时看每 rank 的 token 和到达同步点的时刻。对目标形状验证 SM120 内核。</td><td>固定 16 卡预算测试候选 TP/EP 与副本数。记录 GPU 拓扑、P2P、NUMA、组内和跨组的有效通信带宽。比较每步实际暴露的同步时延与端到端输出速度。</td></tr>
+<tr><th scope="row">条件 · DSpark 与低比特 KV</th><td>长输出时比较原生 DSpark 开关及受支持的草拟长度，统计每次验证提交的 token 和耗时。活跃 KV 容量或读带宽确实受限时，再单独试后端支持的缓存格式及其解码内核。</td><td>检查高低并发下 TPOT、可驻留序列数、精度与 P99。分别报告专家权重精度、索引器精度和历史 KV 精度。</td></tr>
+<tr><th scope="row">条件 · 恢复、P/D 与近似复用</th><td>对反复被驱逐的历史先试 GPU → 主存，再试 NVMe 与异步预取。长 prefill 干扰续写时，测 P/D 拆分、只传缺失状态并校验布局及写回。非前缀复用、额外压缩或淘汰仍有用的历史另立质量实验。</td><td>同一批请求比较直接重算与恢复的暴露时间、总字节、写回干扰和净吞吐。P/D 计入传输及两端排队，测多分片、跨页和尾块。近似方法对完整重算检查长文取证与输出偏差。</td></tr>
+</tbody></table></div>
+<h3>可复现的首轮压测</h3>
+<p>可从 1K / 16K / 64K 输入、128 / 1K 输出、并发 1 / 8 / 32 起步，按现场容量增减。引擎与图先预热；冷 KV 用不共享长前缀的输入，热 KV 用指定相同前缀加不同后缀，再混入长短请求。固定输出长度可比内核吞吐，另用正常停止条件测服务表现。固定并发用于画性能曲线，另按固定到达率逐档加压以暴露排队。</p>
+<p>固定模型、采样、输入顺序和 16 卡资源，逐项消融。每组给出 input/output token/s、TTFT P95、逐 token 间隔 P99、每卡 KV 水位与驱逐量，以及<b>符合 TTFT 和逐 token 时限的成功请求数 / 测量秒数</b>。结合质量对照和重复测量选择配置。以上是测试设计，尚无本节所述 16 卡实测。</p>
+<p class="ref"><a href="https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/main/config.json">1017 模型配置</a> · <a href="../../sglang/docs/src/snippets/configs/deepseek-ai/deepseek-v4_1.jsx">固定版 SGLang 配方</a> · <a href="https://docs.sglang.io/docs/advanced_features/hicache_best_practices">HiCache 配置与预取</a></p>
+</section><section id="long-context"><h2>拓展上下文：从 256 Ki token 服务到 1 Mi token</h2>
+<p>先分清三个长度：模型配置覆盖的位置范围、引擎在指定并发下能承载的总序列长度、模型仍能准确找出并综合证据的有效长度。这里 1 Ki token = 1,024 token。1017 的文本配置使用 YaRN，原始位置长度 65,536、缩放因子 16、位置上限 1,048,576。固定版 SGLang 的 RTX 配方设置 262,144。已有权重范围内扩容，优先调服务上限、显存和计算路径，保留模型原生位置参数。</p>
+<div class="scroll"><table><caption>按需要突破的限制选择技术</caption><thead><tr><th>遇到的限制</th><th>技术与原理</th><th>要验证的代价</th></tr></thead><tbody>
+<tr><th scope="row">超出模型原有位置范围</th><td>位置插值把更长序列的位置映射到熟悉的尺度；YaRN 按频段调整 RoPE。结合有足够长距离依赖的继续训练，再做长短文本回归。1017 已带 YaRN；超过 1 Mi token 是新的模型实验。</td><td>服务接受输入只是第一步；测开头、中间、结尾的证据召回、跨段推理和短文本质量。</td></tr>
+<tr><th scope="row">已有窗口，单条输入放不下</th><td>先核算每 rank 的 KV、索引、工作区与图内存；使用模型原生的压缩历史和跨层共享。分页减少浪费，兼容的低比特 KV 降低每个位置的字节数。若引擎和 SM120 内核支持上下文并行，可把同一序列的 token 或 KV 分片到多卡。</td><td>量最紧张卡的显存峰值、传输与分片不均。普通副本各自承担完整请求；增加副本本身不会增加单请求窗口。降低 KV 精度后重新测长文质量。</td></tr>
+<tr><th scope="row">能装下，但读入太慢或阻塞续写</th><td>保留适配 V4.1 的稀疏索引与局部/压缩注意力；分块 prefill 控制每次调度的输入量和临时内存，支持时对一条超长输入做 prefill 上下文并行。精确前缀缓存只加速重复部分。</td><td>冷、热 TTFT 分开报；记录单长请求首 token 和同时运行的短请求 P99。分块后的后续块仍依赖已有历史。检查 CP 与 P/D、DSpark 的组合支持。</td></tr>
+<tr><th scope="row">多条长会话挤占显存</th><td>按 token 预算限制并发，区分活跃与暂时空闲的 KV。GPU 保留活跃工作集，反复被驱逐的旧会话可试主存或 SSD 卸载与预取。</td><td>比较恢复与重算的净耗时。单条活跃序列需要访问的状态和预留输出仍须由后端承载。</td></tr>
+<tr><th scope="row">材料总量超过原生窗口</th><td>外部检索把相关原文选入窗口；分层摘要或分块独立提取后再汇总，降低每轮 token 数。保留来源以便回读。</td><td>这类方法扩大系统可处理的材料总量。需另测漏检和跨段证据丢失。</td></tr></tbody></table></div>
+<p class="note"><b>16 卡验收。</b>预算包括编码后的实际输入和预留输出。按总长度 262,144 → 524,288 → 1,048,576 逐档推进；每档预留 8,192 输出时，整段编码输入上限分别是 253,952、516,096、1,040,384。先测并发 1，再逐步加至服务目标；冷 KV 与热 KV 分测。除每卡峰值、首 token 延迟、逐 token 间隔和成功率外，在前中后埋入不同证据，再加必须结合远隔两处证据的题。按质量门及延迟门同时通过的最长档位声明服务能力。此处给出实验方案，尚无对应 16 卡实测。</p>
+<p class="ref"><a href="https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/raw/main/config.json">1017 模型配置</a> · <a href="../../sglang/docs/cookbook/autoregressive/DeepSeek/DeepSeek-V4_1.mdx">固定版引擎配置与组合限制</a> · <a href="https://arxiv.org/abs/2309.00071">YaRN</a> · <a href="https://arxiv.org/abs/2404.06654">RULER 长上下文评测</a></p>
+</section><section id="long-context-runbook"><h2>长上下文逐轮优化：每一轮都有保留条件</h2>
+<p>全程使用同一套 16 卡资源、固定模型与软件版本，记录实际使用的卡组、每卡负载、拓扑、功耗设置和并行布局。先填好目标长度、并发或到达率、长请求 TTFT 时限、混跑短请求逐 token 时限、质量底线。基线可从现场已经能正确服务的布局开始。以当前已通过配置 A 对比只改变一个因素的候选 B。</p>
+<div class="scroll"><table><caption>R0–R3 建立服务能力边界；R4–R6 按证据选做。</caption><thead><tr><th>轮次</th><th>实施方法</th><th>通过条件或下一步</th></tr></thead><tbody>
+<tr><th scope="row">R0　冻结基线</th><td>先用短输入验证服务、各 rank 的后端和模型输出，再把服务上限设为 262,144，保持原生 YaRN。准备无共享冷输入、固定前缀加不同后缀、长短混合三组请求及有答案的多证据题。预热计算图与缓存冷热分别控制。</td><td>确认没有静默截断，记录实收输入、实际输出、命中 token、每卡各池水位和错误数。相同配置独立跑三轮估计自然波动。</td></tr>
+<tr><th scope="row">R1　单条长度爬坡</th><td>并发 1，测总长度 256 Ki、512 Ki、1 Mi token。容量试验分别给末尾留同样的 8 Ki 输出预算；另用固定较短输出测冷 TTFT。到每档同步做前/中/后和跨段证据题，并在可比长度用同权重完整 prefill 作对照。</td><td>逐档记录启动/图捕获、Prefill、Decode 各阶段每卡峰值。OOM 按发生阶段定位；取证失败先查截断、状态布局和位置配置。较短档也失败时先恢复这一档。</td></tr>
+<tr><th scope="row">R2　并发与混跑</th><td>在已通过的长度上把并发按 1、2、4、8 逐级提高，再按固定到达率回放短请求与长请求。长请求比例和输入分布固定，记录入队、首 token、逐 token 时间、抢占和重算。</td><td>找出最先违反质量或时延目标的负载。将“最大可完成长度”和“目标并发下满足时限的长度”分开报告。</td></tr>
+<tr><th scope="row">R3　调度与精确复用</th><td>以当前支持的 chunk 大小为中心单独测减半、原值、加倍，例如 4K/8K/16K。再分别调每批 token 预算、并发准入或输出余量。对重复前缀单独对照精确缓存开关，冷组不用相同长前缀热身。</td><td>混跑时保留短请求 P99 达标且有效吞吐更高的配置。热请求提速需有命中计数和 TTFT 佐证，首轮冷读与后续热读分别报。</td></tr>
+<tr><th scope="row">R4　容量或计算专项</th><td>若是图捕获 OOM，减小图捕获 batch 范围。若活跃 KV 池满，先量最紧张 rank 的各池，试空出显存或调整分片；再视支持试低比特 KV。如果冷 Prefill 慢，剖析原生 attention、索引、MoE 与通信，后端支持时 A/B Prefill 上下文并行。</td><td>每次只选一项。捕获、分片、量化或并行组合均做数值及不同证据位置的回归。若只在微基准上提升，返回完整服务复测后再决定。</td></tr>
+<tr><th scope="row">R5　恢复或隔离专项</th><td>大量闲置 KV 被驱逐又复用才测主存恢复；主存确实不够且存在可预测重用再测 NVMe。混跑经 R3 后仍互相阻塞才测 P/D 分离。长输出主导时单独比较原生 DSpark 开关。</td><td>恢复成本与直接重算对照；P/D 计入两端队列与传输；DSpark 计入草拟和验证成本。分别测冷、热和混合负载。</td></tr>
+<tr><th scope="row">R6　确认并发布长度档</th><td>用留出的文本、不同前缀、稳定负载和突发流量，交替运行 A/B，至少三次独立配对；重新暖机并还原规定的缓存状态。保留原始逐请求数据、配置差异与回退命令。</td><td>发布“总窗口 × 可持续到达率 × 延迟/质量门槛”。若提升落在基线噪声内，标为待确认。已经满足目标且无显著瓶颈时停止增加复杂度。</td></tr></tbody></table></div>
+<p class="note"><b>建议的取舍规则。</b>以时限内成功请求数/秒或固定负载下冷 TTFT 作为本轮唯一主指标，预先选定。可暂用“收益大于 5% 且超过基线重复波动”作为性能改动的筛选线，容量改动则以新增一个通过质量与时延门槛的长度档为收益。5% 只是工程起点。分位数样本不足时给样本数和范围，追加复测；出现截断、OOM、质量越界或短请求时限失守时回退。</p>
+<p class="ref"><a href="../../sglang/python/sglang/benchmark/serving.py">固定版压测客户端</a> · <a href="../../sglang/docs/cookbook/autoregressive/DeepSeek/DeepSeek-V4_1.mdx">固定版模型兼容条件</a></p>
+</section><section id="enterprise"><h2>一个企业 Agent，怎样同时服务多名用户？</h2>
+<p>按任务分队列，共用一套模型服务。入口为每个任务分配租户、截止时间和任务 ID；Harness 拆分有依赖的步骤；独立步骤在各自并发预算内执行。搜索、解析年报、计算、PPT 渲染使用独立工具工作池。只在需要模型判断或生成时进入 GPU 队列，工具返回后可凭完整消息恢复。服务接口统一，底层卡组布局按实测选择。</p>
+<div class="scroll"><table><caption>同一个 Agent 的三类负载与业务验收</caption><thead><tr><th>任务</th><th>怎样使用缓存和并发</th><th>必须同时通过的质量检查</th></tr></thead><tbody>
+<tr><th scope="row">财报分析</th><td>在授权范围内共享同版本财报的稳定前缀；按公司、期间或报表并行抽取。确定性工具复核单位与加总，同一报告的追问优先复用其缓存。</td><td>公司、期间、币种、单位、数字和引用原页匹配。修订版财报使用对应文档版本。</td></tr>
+<tr><th scope="row">深度搜索</th><td>网络等待与 GPU 调用分别排队。限制单任务查询扩展和文档分支数；保留查询证据，按实际相同 token 前缀复用。不同检索结果顺序下重新计算受影响的后缀。</td><td>引用可追溯、证据支持结论；记录超时、搜索等待和模型等待。</td></tr>
+<tr><th scope="row">PPT 制作</th><td>先确定整份大纲，再共享模板与品牌规范，受控并行生成独立页的数据；CPU 渲染、检查溢出，局部修改只重做受影响的页和必要的联动更新。</td><td>整份文件能打开、元素可编辑、数值一致、版面正常。计时到最终文件校验结束。</td></tr></tbody></table></div>
+<h3>定容量要分别数用户、任务、模型请求和 token</h3>
+<p>100 个在线用户可能只有少数在生成，也可能有多个报告同时展开几十个分支。先回放高峰到达时间，记录每项任务产生几次模型调用、输入/输出长度、可复用前缀、工具等待和分支突发度。举例：每分钟 30 个任务，每任务平均发起 6 次调用，平均到达率是每秒 3 次模型调用。若每次在引擎中平均驻留 4 秒，稳定状态下平均约 12 个在途请求（含排队）；这只是平均负载估算，峰值与 SLA 要用突发回放测量。</p>
+<p><b>资源隔离。</b>对租户设 token 与在途任务配额，对单任务设并行分支上限，交互追问和后台文件生成分队列，采用保留容量或带权公平调度。为后台任务设最低服务份额。工具等待期间释放 GPU 执行名额，按复用机会回收或保留历史页。取消、超时与重试沿调用链传播，记录重试归属和幂等键。</p>
+<p><b>缓存权限。</b>按租户或授权域隔离会话缓存。跨用户复用只向具备相同数据权限的请求开放；公共系统提示与真正共享的文档可置于显式公共域。前缀索引校验实际 token、模型和运行配置；业务层另校验文档版本、权限及撤权。会话 KV 可丢弃重建，文档、证据与工具结果在各自授权存储中独立保存。</p>
+<p><b>压测交付物。</b>分别测交互追问与后台三类任务，再按预期比例混跑，逐档提高开放式到达率并加入突发、重试与取消。将一个租户的大批量 PPT 与另一租户的短财报追问同时提交，检查短任务尾延迟和后台任务进度。记录每类任务的质量门槛、时限、达标率及最长可持续到达率。比较不同布局时固定相同 16 卡、相同负载和工具结果；最后用真实工具复验端到端交付时间。</p>
+</section><section id="kv-design"><h2>16 卡、一个 Agent：KV Cache 的第一版交付标准</h2>
+<p>先给 Agent 选一条真实任务，记录每轮输入、生成长度、工具等待和并行分支。将固定模型版本、16 卡拓扑、引擎配置与这条任务一起冻结。在同一布局上用完整 prefill 建立质量对照，再逐项开启复用。下面的要求适用于单实例、多副本或 P/D 分离。</p>
+<p class="note"><b>用一份年报走三轮。</b>第一轮读取 32,000 token 材料；第二轮回传查表工具的结果，假设重新编码后有 32,000 个完全相同的前缀 token、1,000 个新 token。命中时引擎可跳过大部分旧前缀的计算，新输入仍要利用历史状态参与注意力。第三轮并发检查“收入”和“现金流”，两支可共享相同历史、分别追加结果。若只改了第一个系统消息，从开头精确匹配通常会提前停止。32,000 是算例，实际按引擎页边界、状态支持及命中计数验收。</p>
+<div class="scroll"><table><caption>第一版能力、责任方与可执行的验收用例</caption><thead><tr><th>交付能力</th><th>开发工作</th><th>如何知道做对了</th></tr></thead><tbody>
+<tr><th scope="row">模型原生状态可恢复<br>引擎</th><td>固定 checkpoint、tokenizer、注意力实现和缓存格式。由模型感知的后端管理局部窗口、压缩历史、跨层共享及索引所需状态。记录哪些状态能复用，缺失的部分由引擎重建或重算。Engram 的静态表单独计入模型预算。</td><td>用完整 prefill 对照恢复后的下一步 logits（如可取，用预设数值容差）、工具参数、长文证据与最终答案。覆盖窗口、页边界前后，以及换版本后旧缓存失效。</td></tr>
+<tr><th scope="row">精确前缀与分支共享<br>Harness + 引擎</th><td>固定模板、工具定义顺序和历史编码，变化内容追加在尾部。用 token 前缀和运行配置确定可复用范围，按数据访问范围划分命名空间。多个分支只读共享已有完整页，追加时使用私有页或写时复制。</td><td>测重复前缀、开头改一字、共享前缀后分叉、取消其中一支。验证两条分支与各自完整重算一致，并记录实际共享物理页和命中 token。</td></tr>
+<tr><th scope="row">显存预算与页生命周期<br>引擎</th><td>按每张卡实测权重、图、工作区和通信峰值，余量才分给 KV。逐档增加输入与输出并测每卡增量，覆盖不同状态池、部分页和碎片。对活跃请求持有的页计引用；任务结束释放引用，留作缓存的空闲页可被驱逐。</td><td>长短会话混跑、持续生成、取消重试和驱逐后重新进入，检查各卡高水位、可回收页、分配失败及是否随时间泄漏。以最紧张的一张卡或状态池决定并发上限。</td></tr>
+<tr><th scope="row">按 token 调度与过载控制<br>引擎 + 路由</th><td>调度同时看未命中输入、活跃生成和剩余 KV。为续写留余量，使用连续批处理和分块 prefill。多个实例时比较“命中后的排队”与“空闲实例上的重算”；单实例时只需做组内调度。</td><td>在长输入到达时测已有会话逐 token 间隔 P99。递增到达率，找到在时限内完成的任务数停止增长的拐点，用它设置队列、超时与并发。</td></tr>
+<tr><th scope="row">业务状态持久化与追踪<br>Harness + 引擎</th><td>保存消息、工具调用 ID、结果与证据，缓存丢失后从逻辑历史恢复。用任务 ID 关联引擎请求。记录各轮输入、命中、重算 token、排队、KV 字节、工具与制品耗时。</td><td>中途清空缓存后继续，确认引用与数值正确、已完成的工具操作未重复执行。对照冷、热、恢复三条时间线，能解释一个任务为何变快或变慢。</td></tr></tbody></table></div>
+<h3>用瓶颈决定第二阶段投入</h3>
+<ul><li><b>重复前缀已被驱逐，且很快还会访问：</b>试主存二级缓存，再按等待时间和重用距离决定是否引入 NVMe。对同一段 KV 同时测显存驻留、完整重算、按需恢复和提前恢复。读取、传输、回填和同步暴露在关键路径上的时间，加上写回和预取对其他请求的干扰，都要计入。工具运行可提供预取窗口，工具返回时刻和所需页要能够预测。</li>
+<li><b>活跃会话本身装不下，或 Decode 的缓存读取已占主要耗时：</b>按后端支持试低比特 KV 和对应 attention 内核，量实际分配字节及反量化代价；若长文证据、业务数字或 P99 退化，回到原生格式。原生压缩历史、权重量化、索引器量化各有独立口径。</li>
+<li><b>不同进程组必须交接 KV：</b>按实测的 PCIe / RDMA 路径传递缺失页及必要状态。校验逻辑起点、页布局、分片与完成信号。覆盖零命中、长命中、尾部不足一页、重试。任何分片未就绪时阻止 Decode 消费，失败可重算。单实例按自身并行布局管理状态即可。</li>
+<li><b>大量相同文档换序，精确前缀复用价值有限：</b>先从真实回放统计占比，再单独实验非前缀复用和选择性重算。文档前文改变会影响内部表示，位置对齐只解决部分问题。把完整重算作为参考，单列精确命中与近似复用的质量、净节省时间。</li>
+<li><b>冷请求或长输出决定总耗时：</b>分别剖析 Prefill attention/MoE 和 Decode 访存、集合通信、投机验证。热前缀主要改善重复读入；工具或渲染占关键路径时，优先并行无依赖调用、减少往返。</li></ul>
+<p><b>验收顺序。</b>同一套 16 卡、同一批任务与到达时间，依次跑完整重算、GPU 精确复用、共享分叉、显存压力与驱逐恢复，再单独加一个候选优化。报告冷/热 TTFT、逐 token 间隔 P99、整任务 P95、每卡峰值、每小时按时交付且质量达标的任务数，以及每次合格任务的 GPU·秒。对共享前缀按实际复用 token 加权；分支并发的任务按墙钟计时。候选配置若只提高命中率却让合格任务交付更慢，就保留前一版本。</p>
+<p class="ref"><a href="https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/main/config.json">DeepSeek 1017 官方模型配置</a> · <a href="https://docs.sglang.io/docs/advanced_features/hicache_best_practices">SGLang 分层缓存指南</a> · <a href="../sglang-pd-prefix-cache-alignment/index.html">页、槽与长前缀错位示例</a></p>
+</section><section id="layout"><h2>16 卡布局示例：两个推理副本共用一个入口</h2>
+<div class="route" aria-label="部署拓扑"><b>Agent Harness</b>　组装消息、调工具、保存任务状态<p>↓ 模型请求与流式返回 ↑</p><b>sgl-router</b>　按负载和前缀位置选择副本<div class="grid"><div class="worker"><b>副本 A · 8 张卡</b><br>SGLang，TP8 + EP8，独立 KV 池</div><div class="worker"><b>副本 B · 8 张卡</b><br>相同模型、相同参数，独立 KV 池</div></div></div>
+<p><b>单个 Agent 也有两种负载。</b>如果它顺序执行“读材料 → 调工具 → 写结论”，一次只有一个模型请求，第二个副本通常不会缩短这一轮。若要同时核对八家公司的材料，Harness 可以发出八个独立请求，两个副本都能工作，再把证据交给一次最终汇总。前者优先看单任务耗时，后者还要看同时有多少任务能按时完成。</p>
+<h3 id="replicas">“副本”指什么？跟着一份财务报告看三种布局</h3>
+<p><b>一个模型副本是一套能独立接收模型请求、读完输入并生成答案的推理实例。</b>一个副本可以横跨多张 GPU。这里把卡 0–7 记作 A 组，卡 8–15 记作 B 组。双副本使用同一版本的模型权重，每组协同完成一整次推理；每张卡只需承担引擎分配给它的计算和模型分片。两组各自维护请求队列和 KV 池。Harness 仍可以只有一套。</p>
+<p>假设 Agent 要“比较甲、乙两家公司的年报并解释收入差异”。它先发出两个可独立执行的模型请求 R甲、R乙，分别提取数字和依据；工具核验后，再发出依赖两份结果的汇总请求 R总。这里 P 表示读入提示词、建立 KV 的 Prefill，D 表示利用已有 KV 逐步生成后续 token 的 Decode。</p>
+<div class="scroll"><table><caption>追踪同一个 R甲，再看 R乙 能否同时运行。卡号只用于示意。</caption><thead><tr><th>卡怎样组织</th><th>R甲 和它的 KV 去哪里</th><th>此时 R乙 怎么办</th></tr></thead><tbody>
+<tr><th scope="row">两个完整副本<br>按请求分工</th><td><b>R甲 → A[P → D]</b>。A 完成整次请求，历史 KV 可以留在 A 的缓存池，直到被驱逐。甲公司有后续追问时，路由回 A 有机会命中。</td><td><b>R乙 → B[P → D]</b>，与甲独立推进。B 有同一模型权重，但在此布局下不会自动拥有甲的 KV。R总 可由任一副本处理，依赖的业务结果由 Harness 放进消息。</td></tr>
+<tr><th scope="row">8P + 8D<br>按推理阶段分工</th><td><b>R甲 → A[P] → 交接 KV → B[D]</b>。两个角色通常都需要访问执行全模型前向所需的权重。A 算出的提示词状态必须以兼容布局交给 B，B 再生成后续 token。</td><td>当 B 续写甲的结果时，A 可以开始读乙的年报。两阶段靠不同请求重叠。若只有 R总 在运行，它的 Decode 仍要等自己的 Prefill 和必要交接，双方负载差别大时还会积压。</td></tr>
+<tr><th scope="row">一个 16 卡实例<br>按模型计算分工</th><td><b>R甲 → 一个跨 16 卡的实例[P → D]</b>。例如引擎支持的张量并行把层内运算分给多个设备，再交换部分结果。KV 由同一实例按布局管理，具体分片或复制方式由引擎决定。</td><td>同一实例也可把甲、乙放进同一批次一起算。单次生成能从更多卡获得多少加速，取决于分摊的计算量和新增的同步成本。MoE 路由还会使各卡工作量不同。</td></tr>
+</tbody></table></div>
+<p class="note"><b>三种方案都分配了 16 张卡。</b>区分它们的办法是追踪一条请求：在八卡组内完成、在两个八卡组之间交接，还是进入同一个十六卡并行组。分配了卡数也不等于每一步都能让全部卡忙起来。工程上，副本数、P/D 是否分离、每个角色的并行规模是三个可组合的选择。</p>
+<div class="scroll"><table><caption>三种布局用同一批任务对照</caption><thead><tr><th>布局</th><th>适用信号</th><th>开发时要验证什么</th></tr></thead><tbody>
+<tr><th scope="row">2 × 8 卡副本<br>首选起点</th><td>有多会话或可并行的子任务。每个副本独立做 Prefill（读入）和 Decode（续写）。</td><td>同一会话尽可能回到有前缀的副本。热点副本排队过长时转发。比较副本利用率、排队、命中 token 和按时完成量。</td></tr>
+<tr><th scope="row">8P + 8D<br>基建验通，按负载启用</th><td>长输入经常打断正在生成的短任务，混合负载的逐 token 尾延迟升高。</td><td>一组专门读入，另一组专门生成。计入两端排队、KV 发送、落页和等待时间。长输入或长输出占比变化时，要检查另一端是否闲置。</td></tr>
+<tr><th scope="row">单个 16 卡实例<br>条件对照</th><td>单任务串行时延最重要，或 8 卡副本在目标上下文和并发下无法容纳工作集。</td><td>先确认固定版本支持拟用的分片方式、头数和专家数可划分，再测通信。TP 在层内合并各卡计算，EP 按专家分发并回收 token；PP 按层分段传激活，单请求可能出现流水线空闲。扩大通信域的代价随实际拓扑而变。</td></tr>
+</tbody></table></div>
+<p class="note"><b>本项目目标拓扑。</b>按 EdgePod 的双机各八卡规划，在每台机器内运行一个完整副本。按节点和 PEX 记录 NUMA、GPU/NIC 亲和。400 Gb/s 单链路线速折合约 50 GB/s；P/D 实验用实际 KV 有效载荷和交接耗时计算有效带宽。</p>
+<p class="ref">硬件型号和功耗档影响测量结果。<a href="https://developer.nvidia.com/cuda-gpus">NVIDIA 计算能力表</a> · <a href="https://www.nvidia.com/en-us/data-center/rtx-pro-6000-blackwell-server-edition/">Server Edition 规格</a></p>
+</section><section id="bringup"><h2>从空机到第一个可用的推理服务</h2>
+<h3>1. 冻结硬件、权重和软件</h3>
+<p>在每个 GPU 节点记录下面的输出，以及模型目录和剩余主存。用 CUDA P2P 带宽／延迟测试检查同交换机、跨交换机的卡对，用 nccl-tests 比较组内 8 卡与候选 16 卡的 all-reduce，另测专家分发所需的 all-to-all。若跨主机拆 P/D，再测 GPU 到 GPU 的 RDMA 单向带宽、小包延迟和实际传输后端。</p>
+<pre><code>nvidia-smi -L
+nvidia-smi topo -m
+nvidia-smi --query-gpu=index,name,pci.bus_id,memory.total,power.limit,driver_version --format=csv
+numactl --hardware
+free -h
+lsblk -o NAME,MODEL,SIZE,TRAN,MOUNTPOINT
+git -C sglang rev-parse HEAD</code></pre>
+<p>采用 <b>deepseek-ai/DeepSeek-V4.1-Flash-1017</b>，本仓固定模型版本 <code>08c8657</code>、SGLang <code>33a03ba</code>。模型索引列出的权重张量共约 510.3 GB（十进制）。GPU 预算按<b>每张卡</b>核算权重分片、KV 池、CUDA Graph、通信和临时工作区；CPU 另计 Engram 查表权重、锁页缓存及装载峰值。在同一主机启两个服务时，按两个进程组分别预算 Engram 内存，实测常驻集和 NUMA 流量。每个副本需读取完整权重分片文件。</p>
+<p>1017 的文本配置有 384 个路由专家，每个 token 选 6 个，另有共享专家。注意力含 128-token 局部窗口、压缩 KV 和跨层共享；局部窗口长度不能拿来当整个模型的历史上限。先用原生 FP4 专家、引擎适配的索引器和注意力实现。模型位置上限为 1,048,576，首版服务按已复现的 262,144 配置。上线前对真实输入、输出和图像 token 一起计数。</p>
+<p class="ref"><a href="https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017">DeepSeek 模型卡</a> · <a href="../../DeepSeek-V4.1-Flash-1017-reference/config.json">固定版本配置</a> · <a href="../../DeepSeek-V4.1-Flash-1017-reference/model.safetensors.index.json">权重索引</a></p>
+<h3>2. 复现一组 8 卡，先跑通工具往返</h3>
+<p>选择 SGLang 的理由是仓库保有<b>同模型、同架构 GPU 的启动参数、功能检查和质量基线</b>。历史 8 卡报告中，工具调用及结果回传通过，GSM8K 为 96.82%。在 1K 输入 / 1K 输出的合成负载上，并发 32 → 128 时总输出从 2,624.6 → 4,221.0 token/s，同时首 token 延迟中位数从 163.3 → 836.6 ms。这个取舍正是要用业务负载再测的部分。vLLM 可以作为同权重、同输入和同接口的独立对照。</p>
+<p>以下命令从项目根目录执行。先获取固定子模块和实际权重，在 Linux GPU 节点按仓库依赖准备 <code>sglang/.venv</code>，设置 <code>DEEPSEEK_MODEL_PATH</code> 指向已下载的完整模型目录。下面的卡号示例需换成拓扑确认的同组空闲卡。启动命令在前台运行，验证在另一个终端进行。</p>
+<pre><code># 终端 A：8 卡基线，监听本机 31000
+export DEEPSEEK_MODEL_PATH=/mnt/models/DeepSeek-V4.1-Flash-1017
+CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 bash scripts/sglang_repro/start_sglang_official_rtx6000.sh
+
+# 终端 B：确认实际后端与解析器，再跑功能探针（当前 Python 需有 requests）
+curl -fsS http://127.0.0.1:31000/server_info
+curl -fsS http://127.0.0.1:31000/v1/models
+python3 scripts/sglang_repro/smoke_official.py --base http://127.0.0.1:31000 --output "$(mktemp -d)"</code></pre>
+<p>核对 <code>dsv4</code> attention、<code>flashinfer_mxfp4</code> MoE、<code>flashinfer_cutlass</code> FP8 GEMM、TP8/EP8、CPU Engram（per_node）、精确 radix 前缀缓存和 DSpark block 5。历史配置是分块 prefill 8192、运行请求上限 128、decode 图捕获上限 128、静态内存比例 0.70。TP8 和 EP8 使用同一组八张卡。保存实际解析值及引擎日志，遇到启动失败、后端回退或新形状 OOM 时先复现基线。</p>
+<p class="ref"><a href="../../scripts/sglang_repro/start_sglang_official_rtx6000.sh">完整启动参数</a> · <a href="../release/REPRODUCIBILITY.md">环境与复现说明</a> · <a href="../sglang_official_agentx/README_SGLang官方RTX6000复现报告_20261123.md">历史八卡报告</a> · <a href="https://github.com/sgl-project/sglang/blob/33a03ba42ee4c6036d75c22e71b9bb8600c79355/docs/src/snippets/configs/deepseek-ai/deepseek-v4_1.jsx">固定版上游配方</a></p>
+<h3>3. 加入第二组 8 卡与路由，验证缓存亲和</h3>
+<p>每个副本使用独立进程组和健康检查。双机部署可用相同服务端口，把引擎监听地址改成路由器可达的内网地址。单机双实例分别绑定两个不重叠的 GPU 集合，HTTP 可取 31000 / 32000，各自预留 NCCL、KV 事件及负载广播端口。仓库基线脚本固定了回环地址和端口，扩成双副本时从其启动参数派生两份服务配置。</p>
+<p>先把 A、B 都注册到路由，只按负载分配，检验两端都在处理请求。再为每个引擎加 <code>--kv-events-config</code> 设置独立可达的 ZMQ 端点，及 <code>--load-publish-endpoint auto</code>。在路由器列出两个 worker URL，同步模型 ID、tokenizer 文件和 thinking 默认值，开启 <code>--policy cache_aware --affinity-mode prefer</code>。在 <code>/server_info</code> 检查发布信息，从路由端验证订阅和负载变化。相同会话连发两轮，再混入新会话，观察热请求命中和热点溢出。</p>
+<p class="ref"><a href="../../sglang/sgl-router/EXAMPLES.md">双引擎注册、事件端口与 DeepSeek 渲染示例</a> · <a href="../../scripts/sglang_repro/start_sgl_router.sh">历史单引擎路由脚本（含旧路径）</a></p>
+</section>
+<section id="agent"><h2>用一个两轮任务打通 Agent 与推理引擎</h2>
+<p>首版 Harness 可以是一个带并发上限的 Python 异步工作流。让它调用路由器的 <code>/v1/chat/completions</code>，选择固定服务名。模型提出工具调用，Harness 执行工具并回传结果，引擎负责分词后的模型计算、批处理与 KV 管理。给同一任务的所有模型请求、工具请求和最终制品分配同一个任务 ID，记录各步骤开始与结束时间。</p>
+<ol><li><b>第一轮：</b>财务 Agent 收到两份年报，需要比较同口径的营业收入。把固定系统说明和有序的工具定义放前面，文档保留来源、页码和单位。让模型返回带结构化参数的取数调用。</li>
+<li><b>工具阶段：</b>校验参数后，同时执行互相独立的两次取数。数值换算和比例计算交给确定性代码。重复调用按业务键去重，限定并发、超时和重试次数。保留原始证据以便复核。</li>
+<li><b>第二轮：</b>保留第一轮消息及 assistant 的工具调用，在尾部追加带对应 <code>tool_call_id</code> 的结果。使用相同的消息编码、工具顺序和模型版本。引擎可复用从开头连续相同的 token，目标副本只需计算未命中的部分。检查答案的单位、期间、引用页和数值。</li></ol>
+<div class="grid"><div class="card"><h3>单任务要快</h3><p>画出这次任务的依赖图，先缩短最长那条链。若工具串行占 8 秒、模型只占 2 秒，把模型加速一倍也只从 10 秒降到 9 秒。把可并行的工具重叠执行，或少一次往返，可能更有效。数字为教学示例。</p></div><div class="card"><h3>多任务要稳</h3><p>用异步队列限制每个任务的分支数和全局在途请求。流式返回可提早显示进度；耗时仍要计到报告生成、文件校验完成。客户端取消时，向下游传播取消，释放失去用途的生成请求。</p></div></div>
+<p>相同底座可服务三类 Agent。<b>PPT 排版</b>先固定大纲和模板，并行生成独立页的结构数据，CPU 渲染后检查溢出与可编辑性。<b>深度调查</b>并发检索相互独立的问题，缓存稳定文档前缀，最终合并前核对引用。<b>财务预测</b>并行按公司或报表抽取，保留原始数字、日期、单位与证据，模型负责解释。调思考预算、输出长度或文档摘要前对照各自的质量门槛。</p>
+</section>
+<section id="tune"><h2>看时间花在哪里，再决定优化哪一层</h2>
+<p>先把一次请求分成排队、未命中输入的 Prefill、逐步 Decode；流程中另有网络、工具与制品时间。并行分支按关键路径计时。下面各项均以“只改变一个因素，回放同一批任务”为比较方法。</p>
+<div class="scroll"><table><caption>开发决策表 · 从直接可测的瓶颈开始</caption><thead><tr><th>观测到的现象</th><th>应该实现或调整什么</th><th>收益和代价怎样验证</th></tr></thead><tbody>
+<tr><th scope="row">热会话 TTFT 仍高</th><td>对比两轮实际编码的 token ID，找第一个变化的位置。固定工具 schema 顺序、模板版本，把时间戳等易变内容放在后部。按共享前缀和队列长度路由。</td><td>分开测完全冷、同副本热、另一副本冷。记录命中 token / 输入 token、未命中 prefill 时间和排队。已有命中但队列很长时，转发可能更快。</td></tr>
+<tr><th scope="row">长输入拖慢短请求</th><td>开启连续批处理，让完成的请求及时退出、空位接收下一条。保持其余配置不动，先扫 prefill 块 4096 / 8192 / 16384，再扫在途上限 32 / 64 / 128。按可用显存限制并发。</td><td>记录冷热 TTFT、逐 token 间隔 P99、排队、驱逐和任务完成时间。块小可减少 Decode 等待，但会增加调度次数。控住请求和 token 两种预算。</td></tr>
+<tr><th scope="row">单请求续写慢</th><td>比较 DSpark 关闭与原生 block 5；若候选验证成本高，再试较短块。保持采样、停止条件与思考模式一致。按真实 batch 大小调整 CUDA Graph 捕获范围。</td><td>记录每步接受 token 数、验证耗时、TPOT、图命中和显存峰值。模板化输出的高接受率须用调查报告的自由文本和并发高峰复核。</td></tr>
+<tr><th scope="row">某些卡等得久</th><td>对齐所有 rank 的 Nsight Systems 时间线，区分 CPU 发射间隙、专家负载偏斜、集合通信、GPU 计算。先试 GPU/CPU 亲和、组内 P2P 和已支持的 EP 分组，再测 PCIe IPC 协同通信。</td><td>记录每 rank 专家 token 数、到达集合通信的时间差、传输字节和暴露在关键路径上的通信时间。慢 rank 晚到会表现为其他卡在 NCCL 中等待。仓库 A05 可复测，B01f 有损通信需独立质量回归，R004 仍为实验项。</td></tr>
+<tr><th scope="row">确认 CUDA 热点</th><td>从真实请求抽取 prefill / decode 的形状、batch、序列长度与专家分布，用 Nsight Compute 查访存、占用率和算力。若小 batch 多次调度，优先图捕获或融合；若 SM120 的稀疏 attention、索引或专家 grouped GEMM 回退，再替换对应内核。</td><td>用同输入对参考输出做数值对拍，覆盖尾块、空专家、不同 batch 和 graph/eager。微基准获益后复测整机。若热点仅占任务耗时 10%，即使它提速一倍，任务总耗时也只下降约 5%。</td></tr>
+<tr><th scope="row">热 KV 被驱逐</th><td>先调每副本 KV 池与并发。仍有大量可重用历史时，试 GPU → 锁页主存的 HiCache；主存也放不下且再次访问可预测，才测 NVMe 写回、异步预取和限流。Engram 为模型权重，KV 是请求状态，分别记账。</td><td>对同一批前缀比较 GPU 常驻、完整重算、内存恢复、SSD 按需和预取。记录命中字节、写入、读取与实际暴露等待。恢复加排队小于所省重算才有时延收益；另算可多服务多少会话。3090 的最优预取窗口须在目标存储路径重测。</td></tr>
+<tr><th scope="row">混合负载仍互相阻塞</th><td>用相同 16 卡改测 8P+8D。对齐两端 attention 后端、KV 布局和 DSpark 设置，核对实际 RDMA 或 TCP 路径。拆分后的调度按未命中输入量估算 P 的工作。</td><td>粗估裸搬运时间＝实传字节 / 实测带宽，再测排队和同步。比较一体化双副本与拆分的任务 P95、逐 token P99 和按时完成量；两端不同命中长度、跨槽、最后不足一页时做长前缀检索回归。</td></tr>
+</tbody></table></div>
+<p class="note"><b>两项需要单独立实验。</b>低比特 KV 要验证实际分配的显存、反量化开销和长文质量；权重 FP4 或索引器 FP4 本身不能证明整套 KV 已经低比特化。文档换序后的非前缀复用属于近似算法。128-token 局部窗口也不能保证重放 128 个 token 后整段精确。用完整 prefill 作对照，在证据位置、工具调用或数值正确性退化时回到精确前缀方案。</p>
+<p class="ref"><a href="../kv_cache_3090/overview.html">3090 的缓存、分层存储与预取实验</a> · <a href="../sglang-pd-prefix-cache-alignment/index.html">P/D 长前缀错位图解</a> · <a href="../sglang_opt_rtx6000/README.md">SM120 历史优化与负结果</a> · <a href="../../sglang/docs/cookbook/autoregressive/DeepSeek/DeepSeek-V4_1.mdx">上游 P/D 与 HiCache 限制</a></p>
+</section>
+<section id="measure"><h2>如何判定这台 16 卡机器的最佳配置</h2>
+<p><b>先定任务质量和时限。</b>为选定的 Agent 冻结一套有正确答案或评审标准的任务，按输入长度、输出长度、工具轮数与分支数分层。事先填入质量门槛、单任务耗时目标和负载高峰的时限。交互式单任务在过质量门后比较 P50/P95 完成时间；有流量目标时，在相同资源和质量门下比较每小时按时交付的任务数。</p>
+<div class="scroll"><table><caption>建议的首轮实验顺序（并发档位为开发起点）</caption><thead><tr><th>对照</th><th>怎么跑</th><th>决定什么</th></tr></thead><tbody>
+<tr><th scope="row">A · 8 卡</th><td>工具往返、长文检索、真实任务各跑一条；然后回放单会话、并发 4 / 16，分冷启动后的冷 KV 与热 KV。启动、权重装载与图预热单列计时。</td><td>得到质量与时延基线，核实全流程用的确是目标引擎。</td></tr>
+<tr><th scope="row">B · 16 卡双副本</th><td>同一份到达时间表对比单副本、双副本负载路由、双副本缓存亲和。各自逐步提高到达率至排队或 SLA 拐点。单任务、并行分支和多任务三组分报。</td><td>明确增加八张卡换来多少合格任务，以及同一任务是否真的缩短。</td></tr>
+<tr><th scope="row">C · 定向改动</th><td>在 B 的固定流量下，按上表逐次测调度、DSpark、缓存、通信。只有观测命中条件时才测 P/D、TP16 或定向内核。每次仅相对上一已验收配置改一项。</td><td>保留改善目标指标且无质量、内存或尾延迟回退的配置。</td></tr>
+<tr><th scope="row">D · 全链路验收</th><td>使用留出的任务、真实工具、混合长短输入与长会话，覆盖缓存驱逐、重试、取消、一个副本下线后恢复。持续运行到覆盖目标峰值和多次驱逐周期。</td><td>确认性能可持续，保留最近通过的启动配置和路由配置以便回滚。</td></tr>
+</tbody></table></div>
+<h3>每次改动留下同一张成绩单</h3>
+<ul><li><b>任务端：</b>总任务数、成功数、质量达标且按时完成数、完整任务 P50/P95/P99、工具耗时、重试、产物验证和超时率。按时有效吞吐＝质量达标且在时限内完成的任务数 / 测量时长。每成功任务成本可用占用的总 GPU·小时 / 成功任务数比较。</li>
+<li><b>引擎端：</b>客户端流式 TTFT（发出请求至首个输出 token）、TPOT（首 token 后的平均每 token 时间）、逐 token 间隔、输入/输出 token/s、排队、缓存命中和重算、投机接受长度、每张卡的显存峰值、功耗与通信。总输出 token/s 和单流 token/s 分列。</li>
+<li><b>实验控制：</b>冻结模型与引擎提交、拓扑、功耗、采样、最大输出、工具版本和负载种子。性能回放用录制工具结果隔离外部抖动，全流程验收再接真实工具。每组建议至少三次独立重复，保存逐任务结果和各次汇总；尾部样本不足时报告样本量与范围。分别报告失败和超时，避免只统计成功请求的速度。</li></ul>
+<p class="note">第一版的交付条件：能用同一条命令复现八卡基线，两组卡能分别完成一次工具往返，同一任务能从入口追踪到最终文件，并且能回答“第十六张卡所在的第二个副本，让每小时多交付了多少份合格结果”。当前仓库有八卡历史记录和单卡缓存实验，目标机上的 16 卡增益、最佳并发与最优布局仍是待测项。</p>
+<p class="ref"><a href="../../README.md#metrics-repository">GAAC 任务与推理指标入口</a> · <a href="../release/numeric-evidence.json">历史试验数值依据</a></p></section>
+</main><footer><a href="#layout">返回部署架构</a>　·　<a href="../README.md">项目文档索引</a></footer></body></html>

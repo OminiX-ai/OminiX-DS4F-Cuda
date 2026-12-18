@@ -1,0 +1,24 @@
+MainPID=166109
+Id=omx-plan.service
+ActiveState=active
+
+MainPID=117186
+Id=omx-bridge.service
+ActiveState=active
+2026-12-16T11:02:50+00:00
+Running timer as unit: omx-bridge-backup-start.timer
+Will run service as unit: omx-bridge-backup-start.service
+inactive
+2026-12-16T11:03:02+00:00
+MainPID=195014
+Id=omx-plan.service
+ActiveState=active
+
+MainPID=195333
+Id=omx-bridge.service
+ActiveState=active
+True ipc ['--ipc']
+45683f2d748a2ce34e0b6feec5180c8312a3e3841e11264c8d1e95ece9bb8465  /home/gaac/larry_cx/.phase1/outbox/t5-no-ssh.json
+2026-12-16T11:03:18+00:00
+2026-12-16T11:03:18+00:00
+exit=0

@@ -1,0 +1,3687 @@
+{
+  "kind": "guarded_exact_prefix_and_prompt_order",
+  "timestamp_utc": "2026-12-07T02:07:31.977671+00:00",
+  "gpu": "NVIDIA GeForce RTX 3090",
+  "torch": "2.8.0+cu128",
+  "transformers": "4.56.1",
+  "identity": {
+    "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+    "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+    "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+    "adapter": "none",
+    "dtype": "bfloat16",
+    "backend": "sdpa",
+    "positions": "zero-based-causal",
+    "scope": "qa-probe"
+  },
+  "source_hashes": {
+    "guarded_prefix_probe.py": "52e8df5b6427d809dc1d3964ab54c4f2f52692c659c355b4188d53c68fd02dc5",
+    "cache_policy.py": "7b3f8e456bfff60797f71788067384ce30d7f4ef1ac7c968aa8795618847b16b",
+    "sparse_qa_probe.py": "015aafe2f6ab64b42d6b7da22da0a37d4bdf2faff076c4f3d95b21875f95e391"
+  },
+  "repeats": 3,
+  "block_size": 32,
+  "min_reuse_tokens": 128,
+  "limitations": [
+    "27 source-derived/synthetic questions, not production agents",
+    "exact prefix reuse, not non-prefix blending or a new attention algorithm",
+    "shared 3090; no service p99 or multi-GPU claim",
+    "warm paths assume an earlier request; old cache build measured separately",
+    "model revision and scope mismatch cases inject metadata only, no real model/scope change"
+  ],
+  "peak_allocated_bytes": 8361833472,
+  "cases": [
+    {
+      "id": 0,
+      "order": 0,
+      "i": 0,
+      "field": "date",
+      "family": "source_qa",
+      "target": "Apollo 11",
+      "expected": "1969-07-16",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "1969-07-16",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            75.6115447729826,
+            72.47473485767841,
+            72.46105838567019
+          ],
+          "prefill_median_ms": 72.47473485767841,
+          "e2e_single_ms": 324.976809322834,
+          "reuse_tokens": 0,
+          "input_tokens": 436,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "1969-07-16",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            74.54038504511118,
+            75.01094043254852,
+            71.81463576853275
+          ],
+          "prefill_median_ms": 74.54038504511118,
+          "e2e_single_ms": 330.82420472055674,
+          "reuse_tokens": 0,
+          "input_tokens": 436,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "1969-07-16",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.07299736142159,
+            72.48553540557623,
+            72.42160383611917
+          ],
+          "prefill_median_ms": 72.42160383611917,
+          "e2e_single_ms": 322.6286405697465,
+          "reuse_tokens": 0,
+          "input_tokens": 436,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "1969-07-16",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 4.8494193549686315e-08,
+          "prefill_ms_samples": [
+            28.55876460671425,
+            28.522214852273464,
+            28.467820025980473
+          ],
+          "prefill_median_ms": 28.522214852273464,
+          "e2e_single_ms": 269.1994206979871,
+          "reuse_tokens": 384,
+          "input_tokens": 436,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 76.73497404903173,
+          "input_tokens": 436,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 76.05238165706396,
+          "input_tokens": 436,
+          "plan": {
+            "reuse_tokens": 384,
+            "lcp_tokens": 404,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    },
+    {
+      "id": 1,
+      "order": 0,
+      "i": 0,
+      "field": "vehicle",
+      "family": "source_qa",
+      "target": "Apollo 11",
+      "expected": "Saturn V",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "Saturn V",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 3,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            69.44060418754816,
+            69.71718650311232,
+            69.70056518912315
+          ],
+          "prefill_median_ms": 69.70056518912315,
+          "e2e_single_ms": 140.89119713753462,
+          "reuse_tokens": 0,
+          "input_tokens": 438,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "Saturn V",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 3,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.42890507727861,
+            69.75067127496004,
+            69.69930231571198
+          ],
+          "prefill_median_ms": 69.75067127496004,
+          "e2e_single_ms": 140.85659012198448,
+          "reuse_tokens": 0,
+          "input_tokens": 438,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "Saturn V",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 3,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.13032119721174,
+            69.27592772990465,
+            69.68371197581291
+          ],
+          "prefill_median_ms": 69.68371197581291,
+          "e2e_single_ms": 147.50273805111647,
+          "reuse_tokens": 0,
+          "input_tokens": 438,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "Saturn V",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 3,
+          "first_token_kl_vs_same_layout_full": -2.1637430336340913e-07,
+          "prefill_ms_samples": [
+            28.657195158302784,
+            28.430639766156673,
+            28.463142924010754
+          ],
+          "prefill_median_ms": 28.463142924010754,
+          "e2e_single_ms": 100.09249672293663,
+          "reuse_tokens": 384,
+          "input_tokens": 438,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 75.99996402859688,
+          "input_tokens": 438,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 75.93478914350271,
+          "input_tokens": 438,
+          "plan": {
+            "reuse_tokens": 384,
+            "lcp_tokens": 404,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    },
+    {
+      "id": 2,
+      "order": 0,
+      "i": 1,
+      "field": "date",
+      "family": "source_qa",
+      "target": "Hubble",
+      "expected": "1990-04-24",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "1990-04-24",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            69.58947330713272,
+            69.3128127604723,
+            69.56580840051174
+          ],
+          "prefill_median_ms": 69.56580840051174,
+          "e2e_single_ms": 308.1933204084635,
+          "reuse_tokens": 0,
+          "input_tokens": 434,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "1990-04-24",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            69.57433465868235,
+            69.61048394441605,
+            69.59356181323528
+          ],
+          "prefill_median_ms": 69.59356181323528,
+          "e2e_single_ms": 314.66472521424294,
+          "reuse_tokens": 0,
+          "input_tokens": 434,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "1990-04-24",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            69.53712273389101,
+            69.57908347249031,
+            69.04659885913134
+          ],
+          "prefill_median_ms": 69.53712273389101,
+          "e2e_single_ms": 315.72903972119093,
+          "reuse_tokens": 0,
+          "input_tokens": 434,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "1990-04-24",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0010327603667974472,
+          "prefill_ms_samples": [
+            28.646375983953476,
+            28.757179155945778,
+            28.559367172420025
+          ],
+          "prefill_median_ms": 28.646375983953476,
+          "e2e_single_ms": 266.97415485978127,
+          "reuse_tokens": 384,
+          "input_tokens": 434,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 75.86544845253229,
+          "input_tokens": 434,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 75.79226698726416,
+          "input_tokens": 434,
+          "plan": {
+            "reuse_tokens": 384,
+            "lcp_tokens": 404,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    },
+    {
+      "id": 3,
+      "order": 0,
+      "i": 1,
+      "field": "vehicle",
+      "family": "source_qa",
+      "target": "Hubble",
+      "expected": "Discovery",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "Space Shuttle Discovery.",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 4,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.18954958766699,
+            69.10709012299776,
+            70.55706810206175
+          ],
+          "prefill_median_ms": 70.18954958766699,
+          "e2e_single_ms": 174.68255665153265,
+          "reuse_tokens": 0,
+          "input_tokens": 436,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "Space Shuttle Discovery.",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 4,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.47903630882502,
+            69.61899530142546,
+            70.30546385794878
+          ],
+          "prefill_median_ms": 70.30546385794878,
+          "e2e_single_ms": 174.94170553982258,
+          "reuse_tokens": 0,
+          "input_tokens": 436,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "Space Shuttle Discovery",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 3,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            69.19358484447002,
+            69.61246021091938,
+            70.55021449923515
+          ],
+          "prefill_median_ms": 69.61246021091938,
+          "e2e_single_ms": 149.58366006612778,
+          "reuse_tokens": 0,
+          "input_tokens": 436,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "Space Shuttle Discovery",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 3,
+          "first_token_kl_vs_same_layout_full": 0.002988657681271434,
+          "prefill_ms_samples": [
+            28.693748638033867,
+            28.637930750846863,
+            28.5699013620615
+          ],
+          "prefill_median_ms": 28.637930750846863,
+          "e2e_single_ms": 101.20000503957272,
+          "reuse_tokens": 384,
+          "input_tokens": 436,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 75.97292866557837,
+          "input_tokens": 436,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 76.19516737759113,
+          "input_tokens": 436,
+          "plan": {
+            "reuse_tokens": 384,
+            "lcp_tokens": 404,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    },
+    {
+      "id": 4,
+      "order": 0,
+      "i": 2,
+      "field": "date",
+      "family": "source_qa",
+      "target": "Webb",
+      "expected": "2021-12-25",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "2021-12-25",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.01628184318542,
+            70.03159821033478,
+            70.05249988287687
+          ],
+          "prefill_median_ms": 70.05249988287687,
+          "e2e_single_ms": 310.1277956739068,
+          "reuse_tokens": 0,
+          "input_tokens": 433,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "2021-12-25",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.2176887318492,
+            69.25367284566164,
+            69.82378009706736
+          ],
+          "prefill_median_ms": 69.82378009706736,
+          "e2e_single_ms": 328.92827317118645,
+          "reuse_tokens": 0,
+          "input_tokens": 433,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "2021-12-25",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.91588899493217,
+            69.88428626209497,
+            69.31022368371487
+          ],
+          "prefill_median_ms": 69.88428626209497,
+          "e2e_single_ms": 316.0479310899973,
+          "reuse_tokens": 0,
+          "input_tokens": 433,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "2021-12-25",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": -5.530775282203138e-10,
+          "prefill_ms_samples": [
+            28.898993507027626,
+            28.532208874821663,
+            28.607855550944805
+          ],
+          "prefill_median_ms": 28.607855550944805,
+          "e2e_single_ms": 267.2067768871784,
+          "reuse_tokens": 384,
+          "input_tokens": 433,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 75.96718147397041,
+          "input_tokens": 433,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 75.94058010727167,
+          "input_tokens": 433,
+          "plan": {
+            "reuse_tokens": 384,
+            "lcp_tokens": 404,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    },
+    {
+      "id": 5,
+      "order": 0,
+      "i": 2,
+      "field": "vehicle",
+      "family": "source_qa",
+      "target": "Webb",
+      "expected": "Ariane 5",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "Ariane 5",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 5,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            69.58906166255474,
+            69.59781982004642,
+            69.58693824708462
+          ],
+          "prefill_median_ms": 69.58906166255474,
+          "e2e_single_ms": 196.50962762534618,
+          "reuse_tokens": 0,
+          "input_tokens": 435,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "Ariane 5",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 5,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.03571093082428,
+            70.22303063422441,
+            70.05428522825241
+          ],
+          "prefill_median_ms": 70.05428522825241,
+          "e2e_single_ms": 192.8093656897545,
+          "reuse_tokens": 0,
+          "input_tokens": 435,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "Ariane 5",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 5,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.08730992674828,
+            70.07451541721821,
+            70.05152106285095
+          ],
+          "prefill_median_ms": 70.07451541721821,
+          "e2e_single_ms": 196.77178654819727,
+          "reuse_tokens": 0,
+          "input_tokens": 435,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "Ariane 5",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 5,
+          "first_token_kl_vs_same_layout_full": 4.2231197705522305e-11,
+          "prefill_ms_samples": [
+            28.30191794782877,
+            28.923632577061653,
+            28.56649551540613
+          ],
+          "prefill_median_ms": 28.56649551540613,
+          "e2e_single_ms": 148.00826646387577,
+          "reuse_tokens": 384,
+          "input_tokens": 435,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 76.07918046414852,
+          "input_tokens": 435,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 76.03682670742273,
+          "input_tokens": 435,
+          "plan": {
+            "reuse_tokens": 384,
+            "lcp_tokens": 404,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    },
+    {
+      "id": 6,
+      "order": 1,
+      "i": 0,
+      "field": "date",
+      "family": "source_qa",
+      "target": "Apollo 11",
+      "expected": "1969-07-16",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "1969-07-16",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.10852359235287,
+            69.73658874630928,
+            70.16023248434067
+          ],
+          "prefill_median_ms": 70.10852359235287,
+          "e2e_single_ms": 316.95015728473663,
+          "reuse_tokens": 0,
+          "input_tokens": 436,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "1969-07-16",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.12255117297173,
+            70.16860879957676,
+            70.16633544117212
+          ],
+          "prefill_median_ms": 70.16633544117212,
+          "e2e_single_ms": 322.3531302064657,
+          "reuse_tokens": 0,
+          "input_tokens": 436,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "1969-07-16",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            69.75591648370028,
+            70.1418574899435,
+            70.13031654059887
+          ],
+          "prefill_median_ms": 70.13031654059887,
+          "e2e_single_ms": 314.03154134750366,
+          "reuse_tokens": 0,
+          "input_tokens": 436,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "1969-07-16",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": -1.871320286228606e-11,
+          "prefill_ms_samples": [
+            28.58440112322569,
+            28.673432767391205,
+            28.43742910772562
+          ],
+          "prefill_median_ms": 28.58440112322569,
+          "e2e_single_ms": 266.49260334670544,
+          "reuse_tokens": 384,
+          "input_tokens": 436,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 75.87540056556463,
+          "input_tokens": 436,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 75.89499745517969,
+          "input_tokens": 436,
+          "plan": {
+            "reuse_tokens": 384,
+            "lcp_tokens": 404,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    },
+    {
+      "id": 7,
+      "order": 1,
+      "i": 0,
+      "field": "vehicle",
+      "family": "source_qa",
+      "target": "Apollo 11",
+      "expected": "Saturn V",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "Saturn V",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 3,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.19615359604359,
+            71.52382656931877,
+            69.94031369686127
+          ],
+          "prefill_median_ms": 70.19615359604359,
+          "e2e_single_ms": 143.17519217729568,
+          "reuse_tokens": 0,
+          "input_tokens": 438,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "Saturn V",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 3,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.19628491252661,
+            71.59711793065071,
+            70.6565510481596
+          ],
+          "prefill_median_ms": 70.6565510481596,
+          "e2e_single_ms": 148.87429121881723,
+          "reuse_tokens": 0,
+          "input_tokens": 438,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "Saturn V.",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 4,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.60877792537212,
+            71.37651462107897,
+            70.19690703600645
+          ],
+          "prefill_median_ms": 70.60877792537212,
+          "e2e_single_ms": 179.49843686074018,
+          "reuse_tokens": 0,
+          "input_tokens": 438,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "Saturn V.",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 4,
+          "first_token_kl_vs_same_layout_full": 4.1259539784732624e-08,
+          "prefill_ms_samples": [
+            28.936940245330334,
+            28.69611792266369,
+            28.612076304852962
+          ],
+          "prefill_median_ms": 28.69611792266369,
+          "e2e_single_ms": 135.3818578645587,
+          "reuse_tokens": 384,
+          "input_tokens": 438,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 76.00798923522234,
+          "input_tokens": 438,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 76.00182853639126,
+          "input_tokens": 438,
+          "plan": {
+            "reuse_tokens": 384,
+            "lcp_tokens": 404,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    },
+    {
+      "id": 8,
+      "order": 1,
+      "i": 1,
+      "field": "date",
+      "family": "source_qa",
+      "target": "Hubble",
+      "expected": "1990-04-24",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "1990-04-24",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.11509221047163,
+            69.58549283444881,
+            70.50219643861055
+          ],
+          "prefill_median_ms": 70.11509221047163,
+          "e2e_single_ms": 307.878402993083,
+          "reuse_tokens": 0,
+          "input_tokens": 434,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "1990-04-24",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.1287379488349,
+            70.20883075892925,
+            70.07026579231024
+          ],
+          "prefill_median_ms": 70.1287379488349,
+          "e2e_single_ms": 315.78950490802526,
+          "reuse_tokens": 0,
+          "input_tokens": 434,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "1990-04-24",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.03061845898628,
+            70.08283864706755,
+            70.51824778318405
+          ],
+          "prefill_median_ms": 70.08283864706755,
+          "e2e_single_ms": 316.6745863854885,
+          "reuse_tokens": 0,
+          "input_tokens": 434,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "1990-04-24",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": -2.77051204200518e-09,
+          "prefill_ms_samples": [
+            30.60469776391983,
+            28.75713724642992,
+            28.62677536904812
+          ],
+          "prefill_median_ms": 28.75713724642992,
+          "e2e_single_ms": 268.09701323509216,
+          "reuse_tokens": 384,
+          "input_tokens": 434,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 75.9024377912283,
+          "input_tokens": 434,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 75.84531884640455,
+          "input_tokens": 434,
+          "plan": {
+            "reuse_tokens": 384,
+            "lcp_tokens": 404,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    },
+    {
+      "id": 9,
+      "order": 1,
+      "i": 1,
+      "field": "vehicle",
+      "family": "source_qa",
+      "target": "Hubble",
+      "expected": "Discovery",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "Ariane 5",
+          "pass": false,
+          "stopped_eos": true,
+          "generated_tokens": 5,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.58490719646215,
+            70.64742874354124,
+            70.05592156201601
+          ],
+          "prefill_median_ms": 70.58490719646215,
+          "e2e_single_ms": 190.2862647548318,
+          "reuse_tokens": 0,
+          "input_tokens": 436,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "Ariane 5",
+          "pass": false,
+          "stopped_eos": true,
+          "generated_tokens": 5,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.55532094091177,
+            69.95020899921656,
+            70.07632125169039
+          ],
+          "prefill_median_ms": 70.07632125169039,
+          "e2e_single_ms": 195.05724869668484,
+          "reuse_tokens": 0,
+          "input_tokens": 436,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "Space Shuttle Discovery.",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 4,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.58027014136314,
+            69.86001506447792,
+            70.56443020701408
+          ],
+          "prefill_median_ms": 70.56443020701408,
+          "e2e_single_ms": 171.39781638979912,
+          "reuse_tokens": 0,
+          "input_tokens": 436,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "Space Shuttle Discovery.",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 4,
+          "first_token_kl_vs_same_layout_full": 2.6756928491522558e-05,
+          "prefill_ms_samples": [
+            28.80975976586342,
+            29.089417308568954,
+            28.63740734755993
+          ],
+          "prefill_median_ms": 28.80975976586342,
+          "e2e_single_ms": 124.84402675181627,
+          "reuse_tokens": 384,
+          "input_tokens": 436,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 75.98474156111479,
+          "input_tokens": 436,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 75.95924194902182,
+          "input_tokens": 436,
+          "plan": {
+            "reuse_tokens": 384,
+            "lcp_tokens": 404,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    },
+    {
+      "id": 10,
+      "order": 1,
+      "i": 2,
+      "field": "date",
+      "family": "source_qa",
+      "target": "Webb",
+      "expected": "2021-12-25",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "2021-12-25",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.51940448582172,
+            69.78920195251703,
+            70.2556585893035
+          ],
+          "prefill_median_ms": 70.2556585893035,
+          "e2e_single_ms": 310.7971381396055,
+          "reuse_tokens": 0,
+          "input_tokens": 433,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "2021-12-25",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.53294964134693,
+            69.91157680749893,
+            71.90883811563253
+          ],
+          "prefill_median_ms": 70.53294964134693,
+          "e2e_single_ms": 313.4491313248873,
+          "reuse_tokens": 0,
+          "input_tokens": 433,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "2021-12-25",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.48500794917345,
+            70.49551885575056,
+            71.92965690046549
+          ],
+          "prefill_median_ms": 70.49551885575056,
+          "e2e_single_ms": 314.11201786249876,
+          "reuse_tokens": 0,
+          "input_tokens": 433,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "2021-12-25",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 7.342443493485451e-12,
+          "prefill_ms_samples": [
+            28.287976048886776,
+            29.759105294942856,
+            29.243933968245983
+          ],
+          "prefill_median_ms": 29.243933968245983,
+          "e2e_single_ms": 266.0979684442282,
+          "reuse_tokens": 384,
+          "input_tokens": 433,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 76.1202136054635,
+          "input_tokens": 433,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 76.1040635406971,
+          "input_tokens": 433,
+          "plan": {
+            "reuse_tokens": 384,
+            "lcp_tokens": 404,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    },
+    {
+      "id": 11,
+      "order": 1,
+      "i": 2,
+      "field": "vehicle",
+      "family": "source_qa",
+      "target": "Webb",
+      "expected": "Ariane 5",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "Ariane 5",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 5,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            69.79244016110897,
+            71.55815605074167,
+            70.55181078612804
+          ],
+          "prefill_median_ms": 70.55181078612804,
+          "e2e_single_ms": 189.71578497439623,
+          "reuse_tokens": 0,
+          "input_tokens": 435,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "Ariane 5",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 5,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.52676193416119,
+            71.45366445183754,
+            70.49848791211843
+          ],
+          "prefill_median_ms": 70.52676193416119,
+          "e2e_single_ms": 195.6146378070116,
+          "reuse_tokens": 0,
+          "input_tokens": 435,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "Ariane 5",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 5,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            70.51947806030512,
+            70.9820780903101,
+            70.61155512928963
+          ],
+          "prefill_median_ms": 70.61155512928963,
+          "e2e_single_ms": 195.54234854876995,
+          "reuse_tokens": 0,
+          "input_tokens": 435,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "Ariane 5",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 5,
+          "first_token_kl_vs_same_layout_full": -3.4219260996830314e-13,
+          "prefill_ms_samples": [
+            28.462993912398815,
+            28.446272015571594,
+            28.423387557268143
+          ],
+          "prefill_median_ms": 28.446272015571594,
+          "e2e_single_ms": 147.8564292192459,
+          "reuse_tokens": 384,
+          "input_tokens": 435,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 76.06976013630629,
+          "input_tokens": 435,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 76.05886925011873,
+          "input_tokens": 435,
+          "plan": {
+            "reuse_tokens": 384,
+            "lcp_tokens": 404,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    },
+    {
+      "id": 12,
+      "order": 0,
+      "i": 0,
+      "field": "date",
+      "family": "fictional_override",
+      "override": "2031-01-17",
+      "target": "Apollo 11",
+      "expected": "2031-01-17",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "2031-01-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.67164608836174,
+            71.90263085067272,
+            71.7484438791871
+          ],
+          "prefill_median_ms": 71.7484438791871,
+          "e2e_single_ms": 327.88810413330793,
+          "reuse_tokens": 0,
+          "input_tokens": 465,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "2031-01-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.43560238182545,
+            72.1359895542264,
+            71.99452724307775
+          ],
+          "prefill_median_ms": 71.99452724307775,
+          "e2e_single_ms": 333.08888506144285,
+          "reuse_tokens": 0,
+          "input_tokens": 465,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "2031-01-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            72.96332996338606,
+            71.88216131180525,
+            72.34370056539774
+          ],
+          "prefill_median_ms": 72.34370056539774,
+          "e2e_single_ms": 319.7577288374305,
+          "reuse_tokens": 0,
+          "input_tokens": 465,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "2031-01-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 1.0776179211122172e-12,
+          "prefill_ms_samples": [
+            29.251080937683582,
+            31.256617046892643,
+            30.32578807324171
+          ],
+          "prefill_median_ms": 30.32578807324171,
+          "e2e_single_ms": 288.0650572478771,
+          "reuse_tokens": 384,
+          "input_tokens": 465,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 77.22332142293453,
+          "input_tokens": 465,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 77.19097845256329,
+          "input_tokens": 465,
+          "plan": {
+            "reuse_tokens": 384,
+            "lcp_tokens": 404,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    },
+    {
+      "id": 13,
+      "order": 1,
+      "i": 0,
+      "field": "date",
+      "family": "fictional_override",
+      "override": "2032-01-17",
+      "target": "Apollo 11",
+      "expected": "2032-01-17",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "2032-01-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.8942079693079,
+            71.95409294217825,
+            71.91807497292757
+          ],
+          "prefill_median_ms": 71.91807497292757,
+          "e2e_single_ms": 310.8498603105545,
+          "reuse_tokens": 0,
+          "input_tokens": 465,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "2032-01-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.93778175860643,
+            71.63255475461483,
+            71.94542698562145
+          ],
+          "prefill_median_ms": 71.93778175860643,
+          "e2e_single_ms": 314.43445663899183,
+          "reuse_tokens": 0,
+          "input_tokens": 465,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "2032-01-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.86692487448454,
+            71.71646598726511,
+            71.90623134374619
+          ],
+          "prefill_median_ms": 71.86692487448454,
+          "e2e_single_ms": 314.4852155819535,
+          "reuse_tokens": 0,
+          "input_tokens": 465,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "2032-01-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": -1.6083512559966762e-12,
+          "prefill_ms_samples": [
+            28.705483302474022,
+            28.59537210315466,
+            28.596995398402214
+          ],
+          "prefill_median_ms": 28.596995398402214,
+          "e2e_single_ms": 266.6868753731251,
+          "reuse_tokens": 384,
+          "input_tokens": 465,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 77.18309760093689,
+          "input_tokens": 465,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 77.14908290654421,
+          "input_tokens": 465,
+          "plan": {
+            "reuse_tokens": 384,
+            "lcp_tokens": 404,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    },
+    {
+      "id": 14,
+      "order": 0,
+      "i": 1,
+      "field": "date",
+      "family": "fictional_override",
+      "override": "2031-02-17",
+      "target": "Hubble",
+      "expected": "2031-02-17",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "2031-02-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            72.7607375010848,
+            72.2454758360982,
+            71.98427617549896
+          ],
+          "prefill_median_ms": 72.2454758360982,
+          "e2e_single_ms": 312.2667819261551,
+          "reuse_tokens": 0,
+          "input_tokens": 463,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "2031-02-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.78307697176933,
+            71.76193688064814,
+            72.23461661487818
+          ],
+          "prefill_median_ms": 71.78307697176933,
+          "e2e_single_ms": 327.325401827693,
+          "reuse_tokens": 0,
+          "input_tokens": 463,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "2031-02-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.76108565181494,
+            72.23740126937628,
+            72.19910901039839
+          ],
+          "prefill_median_ms": 72.19910901039839,
+          "e2e_single_ms": 315.37467148154974,
+          "reuse_tokens": 0,
+          "input_tokens": 463,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "2031-02-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": -3.88389971225922e-12,
+          "prefill_ms_samples": [
+            29.11947015672922,
+            28.834141790866852,
+            29.23086378723383
+          ],
+          "prefill_median_ms": 29.11947015672922,
+          "e2e_single_ms": 266.6092813014984,
+          "reuse_tokens": 384,
+          "input_tokens": 463,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 77.40843389183283,
+          "input_tokens": 463,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 77.11753528565168,
+          "input_tokens": 463,
+          "plan": {
+            "reuse_tokens": 384,
+            "lcp_tokens": 404,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    },
+    {
+      "id": 15,
+      "order": 1,
+      "i": 1,
+      "field": "date",
+      "family": "fictional_override",
+      "override": "2032-02-17",
+      "target": "Hubble",
+      "expected": "2032-02-17",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "2032-02-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            72.15409446507692,
+            71.95990066975355,
+            71.96811679750681
+          ],
+          "prefill_median_ms": 71.96811679750681,
+          "e2e_single_ms": 310.53883023560047,
+          "reuse_tokens": 0,
+          "input_tokens": 463,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "2032-02-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.92254904657602,
+            72.2023481503129,
+            72.19755835831165
+          ],
+          "prefill_median_ms": 72.19755835831165,
+          "e2e_single_ms": 315.5910409986973,
+          "reuse_tokens": 0,
+          "input_tokens": 463,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "2032-02-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            72.20834866166115,
+            72.20761757344007,
+            72.20827043056488
+          ],
+          "prefill_median_ms": 72.20827043056488,
+          "e2e_single_ms": 315.54143596440554,
+          "reuse_tokens": 0,
+          "input_tokens": 463,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "2032-02-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": -2.0796398457478826e-12,
+          "prefill_ms_samples": [
+            28.4951813519001,
+            28.650409542024136,
+            28.786771930754185
+          ],
+          "prefill_median_ms": 28.650409542024136,
+          "e2e_single_ms": 266.84932224452496,
+          "reuse_tokens": 384,
+          "input_tokens": 463,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 77.18370575457811,
+          "input_tokens": 463,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 77.15262658894062,
+          "input_tokens": 463,
+          "plan": {
+            "reuse_tokens": 384,
+            "lcp_tokens": 404,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    },
+    {
+      "id": 16,
+      "order": 0,
+      "i": 2,
+      "field": "date",
+      "family": "fictional_override",
+      "override": "2031-03-17",
+      "target": "Webb",
+      "expected": "2031-03-17",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "2031-03-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            72.18404486775398,
+            72.16243352741003,
+            71.88261486589909
+          ],
+          "prefill_median_ms": 72.16243352741003,
+          "e2e_single_ms": 326.1932134628296,
+          "reuse_tokens": 0,
+          "input_tokens": 462,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "2031-03-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.85446098446846,
+            72.18667957931757,
+            72.20108807086945
+          ],
+          "prefill_median_ms": 72.18667957931757,
+          "e2e_single_ms": 333.5880059748888,
+          "reuse_tokens": 0,
+          "input_tokens": 462,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "2031-03-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            72.20346201211214,
+            72.15928751975298,
+            71.97115663439035
+          ],
+          "prefill_median_ms": 72.15928751975298,
+          "e2e_single_ms": 319.3457471206784,
+          "reuse_tokens": 0,
+          "input_tokens": 462,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "2031-03-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 1.2579437274826133e-12,
+          "prefill_ms_samples": [
+            30.76146077364683,
+            30.39621841162443,
+            30.25085013359785
+          ],
+          "prefill_median_ms": 30.39621841162443,
+          "e2e_single_ms": 268.2276479899883,
+          "reuse_tokens": 384,
+          "input_tokens": 462,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 76.81419886648655,
+          "input_tokens": 462,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 76.8034690991044,
+          "input_tokens": 462,
+          "plan": {
+            "reuse_tokens": 384,
+            "lcp_tokens": 404,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    },
+    {
+      "id": 17,
+      "order": 1,
+      "i": 2,
+      "field": "date",
+      "family": "fictional_override",
+      "override": "2032-03-17",
+      "target": "Webb",
+      "expected": "2032-03-17",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "2032-03-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            72.20579031854868,
+            72.20181357115507,
+            72.21102062612772
+          ],
+          "prefill_median_ms": 72.20579031854868,
+          "e2e_single_ms": 314.2409296706319,
+          "reuse_tokens": 0,
+          "input_tokens": 462,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "2032-03-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            72.19143304973841,
+            72.17288762331009,
+            72.53762893378735
+          ],
+          "prefill_median_ms": 72.19143304973841,
+          "e2e_single_ms": 334.2138770967722,
+          "reuse_tokens": 0,
+          "input_tokens": 462,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "2032-03-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            72.2229341045022,
+            71.93552050739527,
+            71.95755373686552
+          ],
+          "prefill_median_ms": 71.95755373686552,
+          "e2e_single_ms": 316.92521553486586,
+          "reuse_tokens": 0,
+          "input_tokens": 462,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "2032-03-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 4.135229918905692e-12,
+          "prefill_ms_samples": [
+            28.734814375638962,
+            29.488383792340755,
+            29.459116980433464
+          ],
+          "prefill_median_ms": 29.459116980433464,
+          "e2e_single_ms": 267.19856821000576,
+          "reuse_tokens": 384,
+          "input_tokens": 462,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 76.85158401727676,
+          "input_tokens": 462,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 76.81138720363379,
+          "input_tokens": 462,
+          "plan": {
+            "reuse_tokens": 384,
+            "lcp_tokens": 404,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    },
+    {
+      "id": 18,
+      "order": 0,
+      "i": 0,
+      "field": "date",
+      "family": "document_edit",
+      "target": "Apollo 11",
+      "expected": "2035-05-17",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.19351718574762,
+            71.67870085686445,
+            71.67519349604845
+          ],
+          "prefill_median_ms": 71.67519349604845,
+          "e2e_single_ms": 316.38126261532307,
+          "reuse_tokens": 0,
+          "input_tokens": 440,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.18235435336828,
+            71.66292145848274,
+            71.67825009673834
+          ],
+          "prefill_median_ms": 71.66292145848274,
+          "e2e_single_ms": 328.02367489784956,
+          "reuse_tokens": 0,
+          "input_tokens": 440,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.19361590594053,
+            71.5131713077426,
+            71.71101309359074
+          ],
+          "prefill_median_ms": 71.5131713077426,
+          "e2e_single_ms": 316.29975140094757,
+          "reuse_tokens": 0,
+          "input_tokens": 440,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.69534079730511,
+            71.68908976018429,
+            71.70662470161915
+          ],
+          "prefill_median_ms": 71.69534079730511,
+          "e2e_single_ms": 320.4766344279051,
+          "reuse_tokens": 0,
+          "input_tokens": 440,
+          "reason": "below_minimum_reuse"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 75.92048682272434,
+          "input_tokens": 440,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 75.86257625371218,
+          "input_tokens": 440,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 55,
+            "reason": "below_minimum_reuse"
+          }
+        }
+      }
+    },
+    {
+      "id": 19,
+      "order": 1,
+      "i": 0,
+      "field": "date",
+      "family": "document_edit",
+      "target": "Apollo 11",
+      "expected": "2035-05-17",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.69132772833109,
+            71.20621390640736,
+            71.68928440660238
+          ],
+          "prefill_median_ms": 71.68928440660238,
+          "e2e_single_ms": 310.52273977547884,
+          "reuse_tokens": 0,
+          "input_tokens": 440,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.69735059142113,
+            71.72388955950737,
+            71.66950590908527
+          ],
+          "prefill_median_ms": 71.69735059142113,
+          "e2e_single_ms": 313.81716672331095,
+          "reuse_tokens": 0,
+          "input_tokens": 440,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.84430118650198,
+            71.66992779821157,
+            71.67034782469273
+          ],
+          "prefill_median_ms": 71.67034782469273,
+          "e2e_single_ms": 322.67181761562824,
+          "reuse_tokens": 0,
+          "input_tokens": 440,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": -5.498740907050603e-10,
+          "prefill_ms_samples": [
+            42.06988587975502,
+            42.16292407363653,
+            42.19397436827421
+          ],
+          "prefill_median_ms": 42.16292407363653,
+          "e2e_single_ms": 282.66214951872826,
+          "reuse_tokens": 256,
+          "input_tokens": 440,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 75.91849658638239,
+          "input_tokens": 440,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 75.88128559291363,
+          "input_tokens": 440,
+          "plan": {
+            "reuse_tokens": 256,
+            "lcp_tokens": 286,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    },
+    {
+      "id": 20,
+      "order": 0,
+      "i": 1,
+      "field": "date",
+      "family": "document_edit",
+      "target": "Hubble",
+      "expected": "2035-05-17",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.68282382190228,
+            71.61249965429306,
+            71.6478880494833
+          ],
+          "prefill_median_ms": 71.6478880494833,
+          "e2e_single_ms": 312.2144965454936,
+          "reuse_tokens": 0,
+          "input_tokens": 438,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.67113292962313,
+            71.61466404795647,
+            71.61793950945139
+          ],
+          "prefill_median_ms": 71.61793950945139,
+          "e2e_single_ms": 315.2538575232029,
+          "reuse_tokens": 0,
+          "input_tokens": 438,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.65433000773191,
+            71.67482934892178,
+            71.61202002316713
+          ],
+          "prefill_median_ms": 71.65433000773191,
+          "e2e_single_ms": 316.39371905475855,
+          "reuse_tokens": 0,
+          "input_tokens": 438,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": -8.02579425140948e-09,
+          "prefill_ms_samples": [
+            65.62008243054152,
+            65.58509729802608,
+            65.62147662043571
+          ],
+          "prefill_median_ms": 65.62008243054152,
+          "e2e_single_ms": 308.0015666782856,
+          "reuse_tokens": 160,
+          "input_tokens": 438,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 75.9201142936945,
+          "input_tokens": 438,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 75.87075885385275,
+          "input_tokens": 438,
+          "plan": {
+            "reuse_tokens": 160,
+            "lcp_tokens": 173,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    },
+    {
+      "id": 21,
+      "order": 1,
+      "i": 1,
+      "field": "date",
+      "family": "document_edit",
+      "target": "Hubble",
+      "expected": "2035-05-17",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.62924390286207,
+            71.63047697395086,
+            71.62892445921898
+          ],
+          "prefill_median_ms": 71.62924390286207,
+          "e2e_single_ms": 312.8338837996125,
+          "reuse_tokens": 0,
+          "input_tokens": 438,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.65481336414814,
+            71.64930365979671,
+            71.69768773019314
+          ],
+          "prefill_median_ms": 71.65481336414814,
+          "e2e_single_ms": 315.03638066351414,
+          "reuse_tokens": 0,
+          "input_tokens": 438,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.6596432030201,
+            71.64615951478481,
+            71.63146045058966
+          ],
+          "prefill_median_ms": 71.64615951478481,
+          "e2e_single_ms": 316.1406796425581,
+          "reuse_tokens": 0,
+          "input_tokens": 438,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.6349259018898,
+            71.64943404495716,
+            71.65034767240286
+          ],
+          "prefill_median_ms": 71.64943404495716,
+          "e2e_single_ms": 327.89601013064384,
+          "reuse_tokens": 0,
+          "input_tokens": 438,
+          "reason": "below_minimum_reuse"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 75.87507087737322,
+          "input_tokens": 438,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 75.86044259369373,
+          "input_tokens": 438,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 53,
+            "reason": "below_minimum_reuse"
+          }
+        }
+      }
+    },
+    {
+      "id": 22,
+      "order": 0,
+      "i": 2,
+      "field": "date",
+      "family": "document_edit",
+      "target": "Webb",
+      "expected": "2035-05-17",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            72.33716081827879,
+            71.56546600162983,
+            71.72317989170551
+          ],
+          "prefill_median_ms": 71.72317989170551,
+          "e2e_single_ms": 311.30243465304375,
+          "reuse_tokens": 0,
+          "input_tokens": 437,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.57891243696213,
+            71.59301824867725,
+            71.59579545259476
+          ],
+          "prefill_median_ms": 71.59301824867725,
+          "e2e_single_ms": 315.01093693077564,
+          "reuse_tokens": 0,
+          "input_tokens": 437,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.7843770980835,
+            71.5968869626522,
+            71.56579568982124
+          ],
+          "prefill_median_ms": 71.5968869626522,
+          "e2e_single_ms": 314.1796076670289,
+          "reuse_tokens": 0,
+          "input_tokens": 437,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 1.5146121119455347e-12,
+          "prefill_ms_samples": [
+            41.32732283324003,
+            41.3071233779192,
+            41.99102893471718
+          ],
+          "prefill_median_ms": 41.32732283324003,
+          "e2e_single_ms": 282.38837141543627,
+          "reuse_tokens": 256,
+          "input_tokens": 437,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 75.97699016332626,
+          "input_tokens": 437,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 75.97228046506643,
+          "input_tokens": 437,
+          "plan": {
+            "reuse_tokens": 256,
+            "lcp_tokens": 284,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    },
+    {
+      "id": 23,
+      "order": 1,
+      "i": 2,
+      "field": "date",
+      "family": "document_edit",
+      "target": "Webb",
+      "expected": "2035-05-17",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            72.04660400748253,
+            71.60439435392618,
+            72.0131304115057
+          ],
+          "prefill_median_ms": 72.0131304115057,
+          "e2e_single_ms": 311.3329540938139,
+          "reuse_tokens": 0,
+          "input_tokens": 437,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.608723141253,
+            71.61261979490519,
+            72.13587686419487
+          ],
+          "prefill_median_ms": 71.61261979490519,
+          "e2e_single_ms": 314.49609342962503,
+          "reuse_tokens": 0,
+          "input_tokens": 437,
+          "reason": "below_minimum_reuse"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.66387792676687,
+            71.61655742675066,
+            71.99401222169399
+          ],
+          "prefill_median_ms": 71.66387792676687,
+          "e2e_single_ms": 325.3415348008275,
+          "reuse_tokens": 0,
+          "input_tokens": 437,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "2035-05-17",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": -2.3873231950327645e-12,
+          "prefill_ms_samples": [
+            65.52871782332659,
+            65.54018054157495,
+            66.00000336766243
+          ],
+          "prefill_median_ms": 65.54018054157495,
+          "e2e_single_ms": 307.9692292958498,
+          "reuse_tokens": 160,
+          "input_tokens": 437,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 75.95082279294729,
+          "input_tokens": 437,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 51,
+            "reason": "below_minimum_reuse"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 75.98851528018713,
+          "input_tokens": 437,
+          "plan": {
+            "reuse_tokens": 160,
+            "lcp_tokens": 164,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    },
+    {
+      "id": 24,
+      "order": 0,
+      "i": 0,
+      "field": "date",
+      "family": "identity_guard",
+      "identity_change": "model_revision",
+      "target": "Apollo 11",
+      "expected": "1969-07-16",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "injected-incompatible-old-value",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "1969-07-16",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.84784393757582,
+            72.09951989352703,
+            72.17443455010653
+          ],
+          "prefill_median_ms": 72.09951989352703,
+          "e2e_single_ms": 319.5855151861906,
+          "reuse_tokens": 0,
+          "input_tokens": 436,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "1969-07-16",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.87598943710327,
+            71.62413466721773,
+            72.06694781780243
+          ],
+          "prefill_median_ms": 71.87598943710327,
+          "e2e_single_ms": 318.1854635477066,
+          "reuse_tokens": 0,
+          "input_tokens": 436,
+          "reason": "identity_mismatch"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "1969-07-16",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.60126138478518,
+            72.04344309866428,
+            72.70132843405008
+          ],
+          "prefill_median_ms": 72.04344309866428,
+          "e2e_single_ms": 314.2943624407053,
+          "reuse_tokens": 0,
+          "input_tokens": 436,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "1969-07-16",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            71.68201729655266,
+            71.68924063444138,
+            72.08591420203447
+          ],
+          "prefill_median_ms": 71.68924063444138,
+          "e2e_single_ms": 314.4909106194973,
+          "reuse_tokens": 0,
+          "input_tokens": 436,
+          "reason": "identity_mismatch"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 75.87633468210697,
+          "input_tokens": 436,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 0,
+            "reason": "identity_mismatch"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 75.85388049483299,
+          "input_tokens": 436,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 0,
+            "reason": "identity_mismatch"
+          }
+        }
+      }
+    },
+    {
+      "id": 25,
+      "order": 1,
+      "i": 1,
+      "field": "vehicle",
+      "family": "identity_guard",
+      "identity_change": "scope",
+      "target": "Hubble",
+      "expected": "Discovery",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "injected-incompatible-old-value"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "Ariane 5",
+          "pass": false,
+          "stopped_eos": true,
+          "generated_tokens": 5,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            72.06629868596792,
+            72.0653273165226,
+            72.06734176725149
+          ],
+          "prefill_median_ms": 72.06629868596792,
+          "e2e_single_ms": 192.90922954678535,
+          "reuse_tokens": 0,
+          "input_tokens": 436,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "Ariane 5",
+          "pass": false,
+          "stopped_eos": true,
+          "generated_tokens": 5,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            72.14962877333164,
+            72.0569109544158,
+            72.05106131732464
+          ],
+          "prefill_median_ms": 72.0569109544158,
+          "e2e_single_ms": 197.74145632982254,
+          "reuse_tokens": 0,
+          "input_tokens": 436,
+          "reason": "identity_mismatch"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "Space Shuttle Discovery.",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 4,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            72.0052719116211,
+            72.07343261688948,
+            72.0830811187625
+          ],
+          "prefill_median_ms": 72.07343261688948,
+          "e2e_single_ms": 177.83752735704184,
+          "reuse_tokens": 0,
+          "input_tokens": 436,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "Space Shuttle Discovery.",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 4,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            72.0306308940053,
+            72.05614075064659,
+            72.06674013286829
+          ],
+          "prefill_median_ms": 72.05614075064659,
+          "e2e_single_ms": 171.52279987931252,
+          "reuse_tokens": 0,
+          "input_tokens": 436,
+          "reason": "identity_mismatch"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 75.89765917509794,
+          "input_tokens": 436,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 0,
+            "reason": "identity_mismatch"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 75.85529610514641,
+          "input_tokens": 436,
+          "plan": {
+            "reuse_tokens": 0,
+            "lcp_tokens": 0,
+            "reason": "identity_mismatch"
+          }
+        }
+      }
+    },
+    {
+      "id": 26,
+      "order": 0,
+      "i": 2,
+      "field": "date",
+      "family": "identical_request",
+      "same_request": true,
+      "target": "Webb",
+      "expected": "2021-12-25",
+      "old_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "new_identity": {
+        "model_config_sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a",
+        "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "model_revision": "fixed-local-Qwen3-4B-unmodified-during-run",
+        "adapter": "none",
+        "dtype": "bfloat16",
+        "backend": "sdpa",
+        "positions": "zero-based-causal",
+        "scope": "qa-probe"
+      },
+      "rows": [
+        {
+          "method": "task_first_full",
+          "answer": "2021-12-25",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            75.62184147536755,
+            75.5176106467843,
+            75.48202201724052
+          ],
+          "prefill_median_ms": 75.5176106467843,
+          "e2e_single_ms": 317.370661534369,
+          "reuse_tokens": 0,
+          "input_tokens": 433,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "task_first_guarded",
+          "answer": "2021-12-25",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 1.2619266742674995e-09,
+          "prefill_ms_samples": [
+            28.55909802019596,
+            28.606398962438107,
+            28.650575317442417
+          ],
+          "prefill_median_ms": 28.606398962438107,
+          "e2e_single_ms": 266.55801478773355,
+          "reuse_tokens": 416,
+          "input_tokens": 433,
+          "reason": "exact_prefix"
+        },
+        {
+          "method": "documents_first_full",
+          "answer": "2021-12-25",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": 0.0,
+          "prefill_ms_samples": [
+            75.03572385758162,
+            75.5081232637167,
+            75.53909160196781
+          ],
+          "prefill_median_ms": 75.5081232637167,
+          "e2e_single_ms": 314.6849749609828,
+          "reuse_tokens": 0,
+          "input_tokens": 433,
+          "reason": "full_baseline"
+        },
+        {
+          "method": "documents_first_guarded",
+          "answer": "2021-12-25",
+          "pass": true,
+          "stopped_eos": true,
+          "generated_tokens": 10,
+          "first_token_kl_vs_same_layout_full": -9.741353557135568e-12,
+          "prefill_ms_samples": [
+            28.60398404300213,
+            28.5834651440382,
+            28.64467352628708
+          ],
+          "prefill_median_ms": 28.60398404300213,
+          "e2e_single_ms": 268.07592809200287,
+          "reuse_tokens": 416,
+          "input_tokens": 433,
+          "reason": "exact_prefix"
+        }
+      ],
+      "layouts": {
+        "task_first": {
+          "old_cache_build_ms": 75.83609316498041,
+          "input_tokens": 433,
+          "plan": {
+            "reuse_tokens": 416,
+            "lcp_tokens": 433,
+            "reason": "exact_prefix"
+          }
+        },
+        "documents_first": {
+          "old_cache_build_ms": 75.78563690185547,
+          "input_tokens": 433,
+          "plan": {
+            "reuse_tokens": 416,
+            "lcp_tokens": 433,
+            "reason": "exact_prefix"
+          }
+        }
+      }
+    }
+  ],
+  "aggregate": {
+    "task_first_full": {
+      "pass": 25,
+      "total": 27,
+      "families": {
+        "document_edit": {
+          "pass": 6,
+          "total": 6,
+          "prefill_median_ms": 71.68223895132542,
+          "reuse_tokens": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "paired_speedup_median": 1.0
+        },
+        "fictional_override": {
+          "pass": 6,
+          "total": 6,
+          "prefill_median_ms": 72.06527516245842,
+          "reuse_tokens": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "paired_speedup_median": 1.0
+        },
+        "identical_request": {
+          "pass": 1,
+          "total": 1,
+          "prefill_median_ms": 75.5176106467843,
+          "reuse_tokens": [
+            0
+          ],
+          "paired_speedup_median": 1.0
+        },
+        "identity_guard": {
+          "pass": 1,
+          "total": 2,
+          "prefill_median_ms": 72.08290928974748,
+          "reuse_tokens": [
+            0,
+            0
+          ],
+          "paired_speedup_median": 1.0
+        },
+        "source_qa": {
+          "pass": 11,
+          "total": 12,
+          "prefill_median_ms": 70.15232089906931,
+          "reuse_tokens": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "paired_speedup_median": 1.0
+        }
+      },
+      "prefill_median_ms": 71.67519349604845,
+      "paired_speedup_median": 1.0,
+      "e2e_single_median_ms": 310.8498603105545,
+      "mean_first_token_kl": 0.0,
+      "failure_ids": [
+        9,
+        25
+      ]
+    },
+    "task_first_guarded": {
+      "pass": 25,
+      "total": 27,
+      "families": {
+        "document_edit": {
+          "pass": 6,
+          "total": 6,
+          "prefill_median_ms": 71.63637643679976,
+          "reuse_tokens": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "paired_speedup_median": 1.0002947088039478
+        },
+        "fictional_override": {
+          "pass": 6,
+          "total": 6,
+          "prefill_median_ms": 72.09060341119766,
+          "reuse_tokens": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "paired_speedup_median": 0.999695089028682
+        },
+        "identical_request": {
+          "pass": 1,
+          "total": 1,
+          "prefill_median_ms": 28.606398962438107,
+          "reuse_tokens": [
+            416
+          ],
+          "paired_speedup_median": 2.6398852489592763
+        },
+        "identity_guard": {
+          "pass": 1,
+          "total": 2,
+          "prefill_median_ms": 71.96645019575953,
+          "reuse_tokens": [
+            0,
+            0
+          ],
+          "paired_speedup_median": 1.0016201141643393
+        },
+        "source_qa": {
+          "pass": 11,
+          "total": 12,
+          "prefill_median_ms": 70.14753669500351,
+          "reuse_tokens": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "paired_speedup_median": 0.9992288571830912
+        }
+      },
+      "prefill_median_ms": 71.61261979490519,
+      "paired_speedup_median": 0.999805418737562,
+      "e2e_single_median_ms": 315.01093693077564,
+      "mean_first_token_kl": 4.673802497287035e-11,
+      "failure_ids": [
+        9,
+        25
+      ]
+    },
+    "documents_first_full": {
+      "pass": 27,
+      "total": 27,
+      "families": {
+        "document_edit": {
+          "pass": 6,
+          "total": 6,
+          "prefill_median_ms": 71.65024476125836,
+          "reuse_tokens": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "paired_speedup_median": 1.0
+        },
+        "fictional_override": {
+          "pass": 6,
+          "total": 6,
+          "prefill_median_ms": 72.17919826507568,
+          "reuse_tokens": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "paired_speedup_median": 1.0
+        },
+        "identical_request": {
+          "pass": 1,
+          "total": 1,
+          "prefill_median_ms": 75.5081232637167,
+          "reuse_tokens": [
+            0
+          ],
+          "paired_speedup_median": 1.0
+        },
+        "identity_guard": {
+          "pass": 2,
+          "total": 2,
+          "prefill_median_ms": 72.05843785777688,
+          "reuse_tokens": [
+            0,
+            0
+          ],
+          "paired_speedup_median": 1.0
+        },
+        "source_qa": {
+          "pass": 12,
+          "total": 12,
+          "prefill_median_ms": 70.10657759383321,
+          "reuse_tokens": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "paired_speedup_median": 1.0
+        }
+      },
+      "prefill_median_ms": 71.64615951478481,
+      "paired_speedup_median": 1.0,
+      "e2e_single_median_ms": 315.37467148154974,
+      "mean_first_token_kl": 0.0,
+      "failure_ids": []
+    },
+    "documents_first_guarded": {
+      "pass": 27,
+      "total": 27,
+      "families": {
+        "document_edit": {
+          "pass": 6,
+          "total": 6,
+          "prefill_median_ms": 65.58013148605824,
+          "reuse_tokens": [
+            0,
+            256,
+            160,
+            0,
+            256,
+            160
+          ],
+          "paired_speedup_median": 1.0926957882752575
+        },
+        "fictional_override": {
+          "pass": 6,
+          "total": 6,
+          "prefill_median_ms": 29.289293568581343,
+          "reuse_tokens": [
+            384,
+            384,
+            384,
+            384,
+            384,
+            384
+          ],
+          "paired_speedup_median": 2.4610171889344383
+        },
+        "identical_request": {
+          "pass": 1,
+          "total": 1,
+          "prefill_median_ms": 28.60398404300213,
+          "reuse_tokens": [
+            416
+          ],
+          "paired_speedup_median": 2.639776443386372
+        },
+        "identity_guard": {
+          "pass": 2,
+          "total": 2,
+          "prefill_median_ms": 71.87269069254398,
+          "reuse_tokens": [
+            0,
+            0
+          ],
+          "paired_speedup_median": 1.0025903906871965
+        },
+        "source_qa": {
+          "pass": 12,
+          "total": 12,
+          "prefill_median_ms": 28.622893150895834,
+          "reuse_tokens": [
+            384,
+            384,
+            384,
+            384,
+            384,
+            384,
+            384,
+            384,
+            384,
+            384,
+            384,
+            384
+          ],
+          "paired_speedup_median": 2.4487662110167463
+        }
+      },
+      "prefill_median_ms": 28.80975976586342,
+      "paired_speedup_median": 2.4370589480622953,
+      "e2e_single_median_ms": 267.19856821000576,
+      "mean_first_token_kl": 0.00014992727687168682,
+      "failure_ids": []
+    }
+  },
+  "raw_sha256": "56ca2379b69caf51090f6e2676a3ac89ee663270f14538eaf5ab9dfc39a32d91",
+  "validation": "PASS: 27x4 complete; token/identity decisions independently recomputed"
+}

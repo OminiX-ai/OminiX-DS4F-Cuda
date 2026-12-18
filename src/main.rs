@@ -1,6 +1,7 @@
 mod backend;
 mod runtime;
 mod sglang;
+mod tools;
 mod transport;
 use clap::Parser;
 use runtime::{Runtime, Settings};
@@ -59,7 +60,7 @@ async fn main() -> anyhow::Result<()> {
     let remote = args.sglang_url.is_some();
     let model_id = args.model_id.unwrap_or_else(|| {
         if remote {
-            "deepseek-ai/DeepSeek-V4.1-Flash-1017".into()
+            "deepseek-ai/DeepSeek-V4.1-Flash-1214".into()
         } else {
             "Qwen3-0.6B".into()
         }

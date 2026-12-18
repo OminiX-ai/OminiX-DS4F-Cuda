@@ -1,0 +1,69 @@
+p1-b0-2
+/home/gaac/larry_cx/OminiX-ds4f-SGLang-base/upstream/main/python/sglang/__init__.py 2.15.0+cu132 8
+[2026-12-16 11:26:27 TP0 EP0 PID231818] Load weight begin. avail mem=93.61 GB
+[2026-12-16 11:30:54 TP0 EP0 PID231818] Load weight end. elapsed=266.69 s, type=DeepseekV4ForCausalLM, quant=fp8, avail mem=56.41 GB, mem usage=37.21 GB.
+[2026-12-16 11:30:57 TP0 EP0 PID231818] Load weight begin. avail mem=56.41 GB
+[2026-12-16 11:31:13 TP0 EP0 PID231818] Load weight end. elapsed=16.23 s, type=DeepseekV4ForCausalLMDSpark, quant=fp8, avail mem=55.25 GB, mem usage=1.15 GB.
+[2026-12-16 11:31:16 TP0 EP0 PID231818] Memory pool end. avail mem=28.67 GB
+[2026-12-16 11:31:16 TP0 EP0 PID231818] Memory pool end. avail mem=28.03 GB
+[2026-12-16 11:31:39 TP0 EP0 PID231818] Capture target prefill CUDA graph begin. backend=breakable, num_tokens=[4, 8, 12, 16, 20, 24, 28, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240, 256, 288, 320, 352, 384, 416, 448, 480, 512, 576, 640, 704, 768, 832, 896, 960, 1024, 1280, 1536, 1792, 2048, 2304, 2560, 2816, 3072, 3328, 3584, 3840, 4096, 4608, 5120, 5632, 6144, 6656, 7168, 7680, 8192], avail mem=26.00 GB
+[2026-12-16 11:33:11 TP0 EP0 PID231818] Capture target prefill CUDA graph end. elapsed=92.23 s, mem usage=6.22 GB, avail mem=19.77 GB.
+[2026-12-16 11:33:11 TP0 EP0 PID231818] Capture target verify CUDA graph begin. backend=full, num_tokens_per_req=6, avail mem=19.77 GB
+[2026-12-16 11:33:12 TP0 EP0 PID231818] multimem all-gather disabled (no multicast for world_size=8)
+[2026-12-16 11:36:25 TP0 EP0 PID231818] Capture target verify CUDA graph end. bs=[1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 40, 44, 48, 52, 56, 60, 64, 72, 80, 88, 96, 104, 112, 120, 128], elapsed=193.39 s, mem usage=2.69 GB, avail mem=17.08 GB.
+[2026-12-16 11:36:25 TP0 EP0 PID231818] Capture draft verify CUDA graph begin. backend=full, num_tokens_per_req=5, avail mem=17.08 GB
+[2026-12-16 11:36:58 TP0 EP0 PID231818] Capture draft verify CUDA graph end. bs=[1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 40, 44, 48, 52, 56, 60, 64, 72, 80, 88, 96, 104, 112, 120, 128], elapsed=33.68 s, mem usage=0.21 GB, avail mem=16.87 GB.
+[2026-12-16 11:38:25] INFO:     Application startup complete.
+p1-b0-3
+/home/gaac/larry_cx/OminiX-ds4f-SGLang-base/upstream/main/python/sglang/__init__.py 2.15.0+cu132 8
+[2026-12-16 11:43:55 TP0 EP0 PID261183] Load weight begin. avail mem=89.37 GB
+p1-b0-4
+/home/gaac/larry_cx/OminiX-ds4f-SGLang-base/upstream/main/python/sglang/__init__.py 2.15.0+cu132 8
+[2026-12-16 15:19:21 TP0 EP0 PID502733] Load weight begin. avail mem=93.61 GB
+[2026-12-16 15:23:42 TP0 EP0 PID502733] Load weight end. elapsed=260.70 s, type=DeepseekV4ForCausalLM, quant=fp8, avail mem=56.41 GB, mem usage=37.21 GB.
+[2026-12-16 15:23:44 TP0 EP0 PID502733] Load weight begin. avail mem=56.41 GB
+[2026-12-16 15:24:01 TP0 EP0 PID502733] Load weight end. elapsed=16.65 s, type=DeepseekV4ForCausalLMDSpark, quant=fp8, avail mem=55.25 GB, mem usage=1.15 GB.
+[2026-12-16 15:24:03 TP0 EP0 PID502733] Memory pool end. avail mem=28.67 GB
+[2026-12-16 15:24:03 TP0 EP0 PID502733] Memory pool end. avail mem=28.03 GB
+[2026-12-16 15:24:17 TP0 EP0 PID502733] Capture target prefill CUDA graph begin. backend=breakable, num_tokens=[6, 12, 17, 37, 40, 52, 92, 96, 133, 142, 174, 193, 256, 338, 340, 389, 398, 430, 449, 512, 768, 1024, 1280, 1536, 1792, 2048, 2304, 2560, 2816, 3072, 3328, 3584, 3840, 4096, 4352, 4608, 4864, 5120, 5376, 5632, 5888, 6144, 6400, 6656, 6912, 7168, 7424, 7680, 7936, 8192], avail mem=26.66 GB
+[2026-12-16 15:25:03 TP0 EP0 PID502733] Capture target prefill CUDA graph end. elapsed=45.47 s, mem usage=6.34 GB, avail mem=20.32 GB.
+[2026-12-16 15:25:03 TP0 EP0 PID502733] Capture target verify CUDA graph begin. backend=full, num_tokens_per_req=6, avail mem=20.32 GB
+[2026-12-16 15:25:03 TP0 EP0 PID502733] multimem all-gather disabled (no multicast for world_size=8)
+[2026-12-16 15:26:01 TP0 EP0 PID502733] Capture target verify CUDA graph end. bs=[1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 40, 44, 48, 52, 56, 60, 64, 72, 80, 88, 96, 104, 112, 120, 128], elapsed=58.62 s, mem usage=2.69 GB, avail mem=17.63 GB.
+[2026-12-16 15:26:02 TP0 EP0 PID502733] Capture draft verify CUDA graph begin. backend=full, num_tokens_per_req=5, avail mem=17.63 GB
+[2026-12-16 15:26:06 TP0 EP0 PID502733] Capture draft verify CUDA graph end. bs=[1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 40, 44, 48, 52, 56, 60, 64, 72, 80, 88, 96, 104, 112, 120, 128], elapsed=4.42 s, mem usage=0.56 GB, avail mem=17.07 GB.
+[2026-12-16 15:26:10] INFO:     Application startup complete.
+p1-b1-5
+/home/gaac/larry_cx/OminiX-ds4f-Cuda/sglang-opt/python/sglang/__init__.py 2.14.1+cu130 8
+[2026-12-16 15:31:30 TP0 EP0 PID523772] Load weight begin. avail mem=93.61 GB
+[2026-12-16 15:35:45 TP0 EP0 PID523772] Load weight end. elapsed=254.57 s, type=DeepseekV4ForCausalLM, quant=fp8, avail mem=56.41 GB, mem usage=37.21 GB.
+[2026-12-16 15:35:48 TP0 EP0 PID523772] Load weight begin. avail mem=56.41 GB
+[2026-12-16 15:36:04 TP0 EP0 PID523772] Load weight end. elapsed=16.53 s, type=DeepseekV4ForCausalLMDSpark, quant=fp8, avail mem=55.25 GB, mem usage=1.15 GB.
+[2026-12-16 15:36:07 TP0 EP0 PID523772] Memory pool end. avail mem=28.67 GB
+[2026-12-16 15:36:07 TP0 EP0 PID523772] Memory pool end. avail mem=28.06 GB
+[2026-12-16 15:36:19 TP0 EP0 PID523772] Capture target prefill CUDA graph begin. backend=breakable, num_tokens=[6, 12, 17, 37, 40, 52, 92, 96, 133, 142, 174, 193, 256, 338, 340, 389, 398, 430, 449, 512, 768, 1024, 1280, 1536, 1792, 2048, 2304, 2560, 2816, 3072, 3328, 3584, 3840, 4096, 4352, 4608, 4864, 5120, 5376, 5632, 5888, 6144, 6400, 6656, 6912, 7168, 7424, 7680, 7936, 8192], avail mem=26.72 GB
+[2026-12-16 15:36:57 TP0 EP0 PID523772] Capture target prefill CUDA graph end. elapsed=38.45 s, mem usage=5.93 GB, avail mem=20.79 GB.
+[2026-12-16 15:36:57 TP0 EP0 PID523772] Capture target verify CUDA graph begin. backend=full, num_tokens_per_req=6, avail mem=20.79 GB
+Capturing batches (bs=128 avail_mem=20.79 GB):   0%|          | 0/35 [00:00<?, ?it/s][2026-12-16 15:36:57 TP0 EP0 PID523772] multimem all-gather disabled (no multicast for world_size=8)
+[2026-12-16 15:37:37 TP0 EP0 PID523772] Capture target verify CUDA graph end. bs=[1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 40, 44, 48, 52, 56, 60, 64, 72, 80, 88, 96, 104, 112, 120, 128], elapsed=40.03 s, mem usage=2.62 GB, avail mem=18.17 GB.
+[2026-12-16 15:37:37 TP0 EP0 PID523772] Capture draft verify CUDA graph begin. backend=full, num_tokens_per_req=5, avail mem=18.17 GB
+[2026-12-16 15:37:41 TP0 EP0 PID523772] Capture draft verify CUDA graph end. bs=[1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 40, 44, 48, 52, 56, 60, 64, 72, 80, 88, 96, 104, 112, 120, 128], elapsed=3.93 s, mem usage=0.59 GB, avail mem=17.58 GB.
+[2026-12-16 15:37:43] INFO:     Application startup complete.
+p1-t1-1
+/home/gaac/larry_cx/OminiX-ds4f-Cuda/sglang-opt/python/sglang/__init__.py 2.14.1+cu130 8
+[2026-12-16 11:16:15 TP0 EP0 PID213402] Load weight begin. avail mem=93.61 GB
+[2026-12-16 11:20:34 TP0 EP0 PID213402] Load weight end. elapsed=258.91 s, type=DeepseekV4ForCausalLM, quant=fp8, avail mem=56.41 GB, mem usage=37.21 GB.
+[2026-12-16 11:20:36 TP0 EP0 PID213402] Load weight begin. avail mem=56.41 GB
+[2026-12-16 11:20:53 TP0 EP0 PID213402] Load weight end. elapsed=16.59 s, type=DeepseekV4ForCausalLMDSpark, quant=fp8, avail mem=55.25 GB, mem usage=1.15 GB.
+[2026-12-16 11:20:55 TP0 EP0 PID213402] Memory pool end. avail mem=28.67 GB
+[2026-12-16 11:20:55 TP0 EP0 PID213402] Memory pool end. avail mem=28.06 GB
+[2026-12-16 11:21:17 TP0 EP0 PID213402] Capture target prefill CUDA graph begin. backend=breakable, num_tokens=[4, 8, 12, 16, 20, 24, 28, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240, 256, 288, 320, 352, 384, 416, 448, 480, 512, 576, 640, 704, 768, 832, 896, 960, 1024, 1280, 1536, 1792, 2048, 2304, 2560, 2816, 3072, 3328, 3584, 3840, 4096, 4608, 5120, 5632, 6144, 6656, 7168, 7680, 8192], avail mem=26.07 GB
+[2026-12-16 11:22:04 TP0 EP0 PID213402] Capture target prefill CUDA graph end. elapsed=46.75 s, mem usage=5.81 GB, avail mem=20.27 GB.
+[2026-12-16 11:22:04 TP0 EP0 PID213402] Capture target verify CUDA graph begin. backend=full, num_tokens_per_req=6, avail mem=20.27 GB
+[2026-12-16 11:22:04 TP0 EP0 PID213402] multimem all-gather disabled (no multicast for world_size=8)
+[2026-12-16 11:23:58 TP0 EP0 PID213402] Capture target verify CUDA graph end. bs=[1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 40, 44, 48, 52, 56, 60, 64, 72, 80, 88, 96, 104, 112, 120, 128], elapsed=114.79 s, mem usage=2.62 GB, avail mem=17.65 GB.
+[2026-12-16 11:23:59 TP0 EP0 PID213402] Capture draft verify CUDA graph begin. backend=full, num_tokens_per_req=5, avail mem=17.65 GB
+[2026-12-16 11:24:06 TP0 EP0 PID213402] Capture draft verify CUDA graph end. bs=[1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 40, 44, 48, 52, 56, 60, 64, 72, 80, 88, 96, 104, 112, 120, 128], elapsed=7.39 s, mem usage=0.26 GB, avail mem=17.38 GB.
+[2026-12-16 11:24:08] INFO:     Application startup complete.
+p1-t1-seed-6
+/home/gaac/larry_cx/OminiX-ds4f-Cuda/sglang-opt/python/sglang/__init__.py 2.14.1+cu130 8

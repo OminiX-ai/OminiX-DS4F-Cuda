@@ -206,15 +206,29 @@ pub fn normalize_items(value: &Value) -> Result<Vec<Value>> {
     let items = value
         .as_array()
         .context("input must be a string or message array")?;
-    items.iter().map(|item| {
-        if item["type"] == "function_call_output" {
-            return Ok(json!({"role":"tool","content":item["output"].as_str().unwrap_or(""),"tool_call_id":item["call_id"]}));
-        }
-        let role = item["role"].as_str().context("message role missing")?;
-        if !["system","user","assistant","tool"].contains(&role) { bail!("unsupported message role"); }
-        let content = item["content"].as_str().context("only plain text message content is implemented")?;
-        Ok(json!({"role":role,"content":content}))
-    }).collect()
+    items
+        .iter()
+        .map(|item| {
+            if item["type"] == "function_call_output" {
+                let id = item["call_id"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .context("tool output missing call_id")?;
+                let output = item["output"]
+                    .as_str()
+                    .context("tool output must be text")?;
+                return Ok(json!({"role":"tool","content":output,"tool_call_id":id}));
+            }
+            let role = item["role"].as_str().context("message role missing")?;
+            if !["system", "user", "assistant", "tool"].contains(&role) {
+                bail!("unsupported message role");
+            }
+            let content = item["content"]
+                .as_str()
+                .context("only plain text message content is implemented")?;
+            Ok(json!({"role":role,"content":content}))
+        })
+        .collect()
 }
 
 #[cfg(test)]

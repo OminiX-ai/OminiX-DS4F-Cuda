@@ -1,0 +1,18 @@
+2026-12-16T15:40:44+00:00
+/home/gaac/larry_cx/.phase1/baseenv/lib/python3.12/site-packages/flashinfer/data/csrc/nv_internal/tensorrt_llm/common/reduceKernelUtils.cuh:27:10: fatal error: curand_kernel.h: No such file or directory
+exit=1
+ + nvidia-curand==10.4.0.35
+All installed packages are compatible
+/usr/bin/ld: cannot find -lnvrtc: No such file or directory
+exit=1
+exit=0
+Ready /home/gaac/larry_cx/.phase1/cache/base/flashinfer/.cache/flashinfer/0.7.7/120f/cached_ops/fused_moe_120/fused_moe_120.so
+Ready /home/gaac/larry_cx/.phase1/cache/base/flashinfer/.cache/flashinfer/0.7.7/120f/cached_ops/fp4_quantization_120f/fp4_quantization_120f.so
+Ready /home/gaac/larry_cx/.phase1/cache/base/flashinfer/.cache/flashinfer/0.7.7/120f/cached_ops/mxfp8_quantization_sm100/mxfp8_quantization_sm100.so
+Ready /home/gaac/larry_cx/.phase1/cache/base/flashinfer/.cache/flashinfer/0.7.7/120f/cached_ops/sparse_mla_sm120/sparse_mla_sm120.so
+Ready /home/gaac/larry_cx/.phase1/cache/base/flashinfer/.cache/flashinfer/0.7.7/120f/cached_ops/mxfp8_gemm_cutlass_sm120/mxfp8_gemm_cutlass_sm120.so
+exit=0
+opt: 96 objects
+ed509472a82894a4de0c2657dc7d0e6c2a4e5087e8e0854d273b2dd69edc821c  /home/gaac/larry_cx/.phase1/cache/opt/flashinfer/.cache/flashinfer/0.7.4/120f/cached_ops/fused_moe_120/fused_moe_120.so
+base: 96 objects
+dd90570876069481679d8eda87580673211f258586173dde43d7937296648b3c  /home/gaac/larry_cx/.phase1/cache/base/flashinfer/.cache/flashinfer/0.7.7/120f/cached_ops/fused_moe_120/fused_moe_120.so

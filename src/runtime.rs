@@ -108,6 +108,7 @@ fn shared(v: &Value) -> Vec<String> {
 
 #[derive(Clone)]
 struct Context {
+    tools: Vec<Value>,
     parent: Option<String>,
     owner: String,
     shared: Vec<String>,
@@ -620,7 +621,7 @@ impl Runtime {
                 return Err(RpcError::new(-32602, "model_not_loaded"));
             }
         }
-        if p["tools"].as_array().is_some_and(|a| !a.is_empty()) {
+        if !self.is_remote() && p["tools"].as_array().is_some_and(|a| !a.is_empty()) {
             return Err(RpcError::new(
                 -32602,
                 "structured tools are not implemented in v0.1",
@@ -700,6 +701,7 @@ impl Runtime {
                     owner: principal.id.clone(),
                     shared: shared(p),
                     messages,
+                    tools: vec![],
                     snapshot: None,
                     token_count,
                     reserved_kv_tokens: if warm { token_count } else { 0 },
@@ -838,9 +840,10 @@ impl Runtime {
         if p.pointer("/generation/temperature")
             .and_then(Value::as_f64)
             .is_some_and(|v| v != 0.0)
-            || p.pointer("/generation/tools")
-                .and_then(Value::as_array)
-                .is_some_and(|v| !v.is_empty())
+            || !self.is_remote()
+                && p.pointer("/generation/tools")
+                    .and_then(Value::as_array)
+                    .is_some_and(|v| !v.is_empty())
         {
             return Err(RpcError::new(
                 -32602,
@@ -850,6 +853,7 @@ impl Runtime {
         let group = p["group_id"].as_str().map(str::to_owned);
         let mut parent = p["ctx_id"].as_str().map(str::to_owned);
         let mut messages = vec![];
+        let mut inherited = Vec::new();
         {
             let st = self.store.lock().unwrap();
             if let Some(ref gid) = group {
@@ -868,7 +872,9 @@ impl Runtime {
                 }
             }
             if let Some(ref cid) = parent {
-                messages = checked_context(&st, cid, principal)?.messages;
+                let ctx = checked_context(&st, cid, principal)?;
+                messages = ctx.messages;
+                inherited = ctx.tools;
             }
         }
         if let Some(s) = p["instructions"].as_str() {
@@ -881,6 +887,19 @@ impl Runtime {
                 .or_else(|| p.get("input"))
                 .unwrap_or(&Value::Null),
         )?);
+        let mut params = p.clone();
+        if self.is_remote() {
+            let tools = match p.pointer("/generation/tools").filter(|t| !t.is_null()) {
+                Some(t) => crate::tools::declarations(t)
+                    .map_err(|e| RpcError::new(-32602, e.to_string()))?,
+                None => inherited,
+            };
+            if !tools.is_empty() {
+                params["generation"]["tools"] = json!(tools);
+            } else if !p["generation"]["tool_choice"].is_null() {
+                return Err(RpcError::new(-32602, "tool_choice needs tools"));
+            }
+        }
         let prompt = match self.executor.as_ref() {
             Executor::Candle {
                 tokenizer,
@@ -984,7 +1003,7 @@ impl Runtime {
                 seq: 0,
                 received: now,
                 last_served: now,
-                params: p.clone(),
+                params,
                 prompt: prompt.clone(),
                 messages,
                 parent,
@@ -1618,6 +1637,7 @@ fn finish(
                     owner,
                     shared,
                     messages,
+                    tools: vec![],
                     snapshot: if retain_kv {
                         Some(snapshot.clone())
                     } else {

@@ -1,0 +1,74 @@
+[
+  {
+    "id": "branch-0",
+    "kind": "branch",
+    "alpha": "A5543",
+    "beta": "B2947"
+  },
+  {
+    "id": "single-0",
+    "kind": "single",
+    "alpha": "A2441",
+    "beta": "B7576"
+  },
+  {
+    "id": "parallel-0",
+    "kind": "parallel",
+    "alpha": "A8047",
+    "beta": "B7298"
+  },
+  {
+    "id": "timeout-0",
+    "kind": "timeout",
+    "alpha": "A9212",
+    "beta": "B8959"
+  },
+  {
+    "id": "replay-0",
+    "kind": "replay",
+    "alpha": "A6859",
+    "beta": "B9263"
+  },
+  {
+    "id": "cancel-0",
+    "kind": "cancel",
+    "alpha": "A1711",
+    "beta": "B9071"
+  },
+  {
+    "id": "branch-1",
+    "kind": "branch",
+    "alpha": "A8430",
+    "beta": "B7761"
+  },
+  {
+    "id": "single-1",
+    "kind": "single",
+    "alpha": "A3125",
+    "beta": "B9149"
+  },
+  {
+    "id": "parallel-1",
+    "kind": "parallel",
+    "alpha": "A8580",
+    "beta": "B2429"
+  },
+  {
+    "id": "timeout-1",
+    "kind": "timeout",
+    "alpha": "A4245",
+    "beta": "B4076"
+  },
+  {
+    "id": "replay-1",
+    "kind": "replay",
+    "alpha": "A4847",
+    "beta": "B8134"
+  },
+  {
+    "id": "cancel-1",
+    "kind": "cancel",
+    "alpha": "A2838",
+    "beta": "B1635"
+  }
+]
