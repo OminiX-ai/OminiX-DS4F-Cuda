@@ -12,7 +12,7 @@ The NVIDIA CUDA counterpart to [OminiX-ds4f-ascend](https://github.com/OminiX-ai
 - **ADRs:**
   - [ADR-0001: SM120 Dual-Socket PCIe Safety & P0 Correctness Fixes](docs/adr/ADR-0001-sm120-hardware-safety-and-p0-fixes.md)
   - [ADR-0002: Card-Agnostic SM120 Kernels, Engram CUDA VMM & OASP Physical KV Pinning](docs/adr/ADR-0002-card-agnostic-sm120-kernels-engram-vmm-and-oasp-kv-pin.md)
-- **Execution contract & promotion gates:** [SPEC.md](SPEC.md) · [CUDA-PLAN.md](CUDA-PLAN.md) · [Sibling Operator Repo](../OminiX-Cuda/README.md)
+- **Execution contract & promotion gates:** [SPEC.md](SPEC.md) · [CUDA-PLAN.md](CUDA-PLAN.md) · [Sibling Operator Repo (OminiX-Cuda-ops)](https://github.com/OminiX-ai/OminiX-Cuda-ops)
 
 ---
 
