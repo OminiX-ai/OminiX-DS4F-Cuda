@@ -310,8 +310,12 @@ impl Runtime {
             } else {
                 None
             };
+            let warm_thinking = matches!(
+                p["reasoning_effort"].as_str(),
+                Some("low" | "medium" | "high")
+            );
             let warm_resp = client
-                .warm_kv(&cid, &rid, &principal.id, &self.epoch, &messages, &tools, false, pin_ttl)
+                .warm_kv(&cid, &rid, &principal.id, &self.epoch, &messages, &tools, warm_thinking, pin_ttl)
                 .await
                 .map_err(|e| RpcError::new(-32603, format!("SGLang eager warm: {e}")))?;
             warm_fast_path = warm_resp["warm_fast_path"].as_bool().unwrap_or(false);
@@ -381,7 +385,7 @@ impl Runtime {
                     max,
                     &generation,
                     prio,
-                    |piece| {
+                    |kind, piece| {
                         let mut st = rt.store.lock().unwrap();
                         let task = &st.tasks[&tid];
                         if *task.cancel.borrow() {
@@ -391,7 +395,7 @@ impl Runtime {
                         emit(
                             &mut st,
                             &tid,
-                            json!({"type":"task.delta","kind":"text","delta":piece}),
+                            json!({"type":"task.delta","kind":kind,"delta":piece}),
                             capacity,
                         );
                     },

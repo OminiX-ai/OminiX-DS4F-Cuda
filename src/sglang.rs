@@ -251,7 +251,7 @@ impl Sglang {
         max: usize,
         generation: &Value,
         priority: Option<u8>,
-        mut delta: impl FnMut(&str),
+        mut delta: impl FnMut(&str, &str),
     ) -> Result<Completion> {
         // One opaque namespace per gateway epoch, principal and model. Never use
         // a caller-provided request ID or namespace to route cancellation or KV.
@@ -335,11 +335,16 @@ impl Sglang {
                             d["reasoning_content"].as_str().unwrap_or("").is_empty(),
                             "unexpected reasoning on chat backend"
                         );
+                    } else if let Some(rpiece) =
+                        d["reasoning_content"].as_str().filter(|s| !s.is_empty())
+                    {
+                        ensure!(reason.is_none(), "reasoning after finish");
+                        delta("reasoning", rpiece);
                     }
                     if let Some(piece) = d["content"].as_str().filter(|s| !s.is_empty()) {
                         ensure!(reason.is_none(), "content after finish");
                         text.push_str(piece);
-                        delta(piece);
+                        delta("text", piece);
                     }
                     if let Some(value) = item["finish_reason"].as_str() {
                         if !matches!(value, "length" | "stop" | "tool_calls") {

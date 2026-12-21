@@ -439,7 +439,7 @@ async def run_background_kv_churn(
                     ],
                     "max_tokens": 8,
                     "temperature": 0.0,
-                    "chat_template_kwargs": {"enable_thinking": False},
+                    "chat_template_kwargs": {"enable_thinking": (os.environ.get("OASP_BENCH_REASONING_EFFORT", "none") != "none")},
                     "stream": True,
                     "stream_options": {"include_usage": True},
                 },
@@ -536,7 +536,7 @@ async def run_kv_pressure_arm(
                             "instructions": "You are a senior systems engineer reviewing code. Reply in one short sentence.",
                             "delta": [{"role": "user", "content": f"In one short sentence, name the first handler in this snapshot:\n{agent_docs[a]}"}],
                             "cache": {"read": True, "write": True, "pin_ttl_ms": 180_000},
-                            "generation": {"max_output_tokens": max_tokens, "temperature": 0.0, "reasoning_effort": "none"},
+                            "generation": {"max_output_tokens": max_tokens, "temperature": 0.0, "reasoning_effort": os.environ.get("OASP_BENCH_REASONING_EFFORT", "none")},
                         }
                     else:
                         tool_obs = (
@@ -548,7 +548,7 @@ async def run_kv_pressure_arm(
                             "ctx_id": ctx_ids[a],
                             "delta": [{"role": "user", "content": tool_obs}],
                             "cache": {"read": True, "write": True, "pin_ttl_ms": 180_000},
-                            "generation": {"max_output_tokens": max_tokens, "temperature": 0.0, "reasoning_effort": "none"},
+                            "generation": {"max_output_tokens": max_tokens, "temperature": 0.0, "reasoning_effort": os.environ.get("OASP_BENCH_REASONING_EFFORT", "none")},
                         }
                     res = await sessions[a].submit_and_stream(params)
                     assert res["output_ctx_id"], f"Missing output_ctx_id on turn {turn} agent {a}"
@@ -615,7 +615,7 @@ async def run_kv_pressure_arm(
                         "messages": histories[a],
                         "max_tokens": max_tokens,
                         "temperature": 0.0,
-                        "chat_template_kwargs": {"enable_thinking": False},
+                        "chat_template_kwargs": {"enable_thinking": (os.environ.get("OASP_BENCH_REASONING_EFFORT", "none") != "none")},
                         "stream": True,
                         "stream_options": {"include_usage": True},
                     },
@@ -700,7 +700,7 @@ async def run_eager_fanout_ab(
                 ],
                 "max_tokens": max_tokens,
                 "temperature": 0.0,
-                "chat_template_kwargs": {"enable_thinking": False},
+                "chat_template_kwargs": {"enable_thinking": (os.environ.get("OASP_BENCH_REASONING_EFFORT", "none") != "none")},
                 "stream": True,
                 "stream_options": {"include_usage": True},
             },
@@ -753,7 +753,7 @@ async def run_eager_fanout_ab(
                     "ctx_id": root_ctx_id,
                     "delta": [{"role": "user", "content": questions[i]}],
                     "cache": {"read": True, "write": True},
-                    "generation": {"max_output_tokens": max_tokens, "temperature": 0.0, "reasoning_effort": "none"},
+                    "generation": {"max_output_tokens": max_tokens, "temperature": 0.0, "reasoning_effort": os.environ.get("OASP_BENCH_REASONING_EFFORT", "none")},
                 })
                 res["branch"] = i
                 return res
@@ -832,7 +832,7 @@ async def run_suite(args: argparse.Namespace) -> dict[str, Any]:
             "messages": [{"role": "user", "content": "Say OK."}],
             "max_tokens": 4,
             "temperature": 0.0,
-            "chat_template_kwargs": {"enable_thinking": False},
+            "chat_template_kwargs": {"enable_thinking": (os.environ.get("OASP_BENCH_REASONING_EFFORT", "none") != "none")},
             "stream": True,
             "stream_options": {"include_usage": True},
         },
@@ -900,6 +900,8 @@ def main() -> None:
     ap.add_argument("--chunk", type=int, default=8192)
     ap.add_argument("--max-total-tokens", type=int, default=131072)
     ap.add_argument("--sm120-opt-profile", action="store_true")
+    ap.add_argument("--phase1-graphs", action="store_true")
+    ap.add_argument("--reasoning-effort", choices=("none", "low", "medium", "high"), default="none")
     ap.add_argument("--agents", type=int, default=2)
     ap.add_argument("--agent-tokens", type=int, default=22000)
     ap.add_argument("--turns", type=int, default=4)
@@ -952,6 +954,8 @@ def main() -> None:
         ]
         if args.sm120_opt_profile:
             sglang_cmd.append("--sm120-opt-profile")
+        if args.phase1_graphs:
+            sglang_cmd.append("--phase1-graphs")
 
         print(f"[start] SGLang: {' '.join(sglang_cmd)}", flush=True)
         sglang_proc = subprocess.Popen(
@@ -989,7 +993,9 @@ def main() -> None:
         )
         print(f"[ready] Rust OASP Gateway UP | gateway kv_stats={json.dumps(gw_stats)}", flush=True)
 
+        os.environ["OASP_BENCH_REASONING_EFFORT"] = args.reasoning_effort
         results = asyncio.run(run_suite(args))
+        results["reasoning_effort"] = args.reasoning_effort
 
         sa = results["scenario_a_kv_pressure"]
         sb = results["scenario_b_eager_fanout"]

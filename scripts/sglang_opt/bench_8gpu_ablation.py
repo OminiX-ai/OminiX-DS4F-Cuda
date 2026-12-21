@@ -25,6 +25,7 @@ GREEDY_PROMPTS = [
     "Solve step by step: If a server processes 48 requests/sec with an average of 256 output tokens per request across 8 GPUs, what is the aggregate and per-GPU output token throughput?",
     "List 4 architectural differences between Multi-Head Attention (MHA) and Multi-Head Latent Attention (MLA) in DeepSeek models.",
     "Explain why setting NCCL_P2P_LEVEL=NODE instead of SYS prevents cross-socket PCIe P2P hangs on dual-NUMA servers in 4 concise sentences.",
+    "Compute the exact value of (17 * 23) + (144 / 12) - 5^2 and show each arithmetic step clearly.",
 ]
 
 SHARED_SYSTEM_PREFIX = (
@@ -284,6 +285,7 @@ def main() -> None:
     ap.add_argument("--sm120-opt-profile", action="store_true")
     ap.add_argument("--no-woa-mxfp8", action="store_true")
     ap.add_argument("--verify-oasp-p2", action="store_true")
+    ap.add_argument("--skip-bs4-long", action="store_true")
     ap.add_argument("--p2p-read", action="store_true")
     ap.add_argument("--ipc", action="store_true")
     ap.add_argument("--attention-dp", type=int, default=1)
@@ -415,12 +417,15 @@ def main() -> None:
             bs16 = _run_batch(base_url, bs16_reqs, max_tokens=128, label="bs16_shared_prefix")
 
             # 6. bs=4 long cold prefill (2048 each = 8192 total prefill, 32 out)
-            long_body = " ".join(f"token_block_{k:04d}_analysis" for k in range(320))
-            bs4_long_reqs = [
-                _align_exact(base_url, [{"role": "user", "content": f"[LONG_{i}] {long_body} Summarize in one sentence."}], target_live=2048)
-                for i in range(4)
-            ]
-            bs4_long = _run_batch(base_url, bs4_long_reqs, max_tokens=32, label="bs4_long_8192in")
+            if args.skip_bs4_long:
+                bs4_long = {"skipped": True, "reason": "upstream B0 breakable_prefill_graph slice bug at 8192"}
+            else:
+                long_body = " ".join(f"token_block_{k:04d}_analysis" for k in range(320))
+                bs4_long_reqs = [
+                    _align_exact(base_url, [{"role": "user", "content": f"[LONG_{i}] {long_body} Summarize in one sentence."}], target_live=2048)
+                    for i in range(4)
+                ]
+                bs4_long = _run_batch(base_url, bs4_long_reqs, max_tokens=32, label="bs4_long_8192in")
 
             oasp_p2 = run_oasp_p2_live_probe(base_url) if args.verify_oasp_p2 else None
             report = {
