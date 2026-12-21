@@ -291,26 +291,28 @@ impl Runtime {
         }
         let mut cached_tokens: u64 = 0;
         let mut pinned_until: u64 = 0;
+        let mut warm_fast_path = false;
         let mut tier = "cold";
         if wants_eager {
             let rid = format!("warm_{cid}");
+            let pin_ttl = if wants_pin {
+                Some(p["pin"]["ttl_ms"].as_u64().unwrap_or(60_000).clamp(1, 600_000))
+            } else {
+                None
+            };
             let warm_resp = client
-                .warm_kv(&rid, &principal.id, &self.epoch, &messages, &tools, false)
+                .warm_kv(&cid, &rid, &principal.id, &self.epoch, &messages, &tools, false, pin_ttl)
                 .await
                 .map_err(|e| RpcError::new(-32603, format!("SGLang eager warm: {e}")))?;
-            cached_tokens = warm_resp
-                .pointer("/usage/prompt_tokens")
-                .and_then(Value::as_u64)
+            warm_fast_path = warm_resp["warm_fast_path"].as_bool().unwrap_or(false);
+            cached_tokens = warm_resp["cached_tokens"]
+                .as_u64()
+                .or_else(|| warm_resp["prompt_tokens"].as_u64())
                 .unwrap_or(count as u64);
             tier = "l1";
-            if wants_pin {
-                let ttl_ms = p["pin"]["ttl_ms"].as_u64().unwrap_or(60_000).clamp(1, 600_000);
-                let pin_resp = client
-                    .pin_kv(&cid, &principal.id, &self.epoch, &messages, &tools, ttl_ms, false)
-                    .await
-                    .map_err(|e| RpcError::new(-32603, format!("SGLang fork pin: {e}")))?;
-                if pin_resp["ok"].as_bool() == Some(true) {
-                    pinned_until = pin_resp["pinned_until_ms"]
+            if let Some(ttl_ms) = pin_ttl {
+                if warm_resp["pinned"].as_bool() == Some(true) {
+                    pinned_until = warm_resp["pinned_until_ms"]
                         .as_u64()
                         .unwrap_or_else(|| now_ms() + ttl_ms);
                 }
@@ -333,7 +335,7 @@ impl Runtime {
         );
         Ok(
             json!({"ctx_id":cid,"parent_ctx_id":parent,"model":self.settings.model_id,
-            "token_count":count,"cached_tokens":cached_tokens,"reused_tokens":0,"tier":tier,"pinned_until_ms":pinned_until,"replica_id":"sglang","deduplicated":false}),
+            "token_count":count,"cached_tokens":cached_tokens,"reused_tokens":0,"tier":tier,"pinned_until_ms":pinned_until,"warm_fast_path":warm_fast_path,"replica_id":"sglang","deduplicated":false}),
         )
     }
 
@@ -404,6 +406,7 @@ impl Runtime {
         pin_ttl: Option<u64>,
     ) {
         let mut pin_job: Option<(String, String, Vec<Value>, Vec<Value>, u64, bool, Option<String>)> = None;
+        let mut unpin_parent_only: Option<(String, String)> = None;
         let (group, mut event, total) = {
             let mut st = self.store.lock().unwrap();
             let Some(t) = st.tasks.get(tid) else { return };
@@ -456,7 +459,21 @@ impl Runtime {
                         let parent_pinned = t.parent.as_ref().and_then(|pid| {
                             st.contexts.get(pid).filter(|c| c.pinned_until > 0).map(|_| pid.clone())
                         });
-                        if let Some(ttl_ms) = pin_ttl.filter(|_| client.supports_kv_pin) {
+                        let tool_wait_ttl = t
+                            .params
+                            .pointer("/cache/pin_on_tool_calls_ttl_ms")
+                            .and_then(Value::as_u64)
+                            .filter(|&v| v > 0);
+                        let is_tool_calls =
+                            completion.reason == "tool_calls" || !completion.calls.is_empty();
+                        let effective_pin_ttl = pin_ttl.or_else(|| {
+                            if is_tool_calls {
+                                tool_wait_ttl
+                            } else {
+                                None
+                            }
+                        });
+                        if let Some(ttl_ms) = effective_pin_ttl.filter(|_| client.supports_kv_pin) {
                             pin_job = Some((
                                 cid.clone(),
                                 t.owner.clone(),
@@ -466,6 +483,10 @@ impl Runtime {
                                 enable_thinking,
                                 parent_pinned,
                             ));
+                        } else if tool_wait_ttl.is_some() && client.supports_kv_pin {
+                            if let Some(pid) = parent_pinned {
+                                unpin_parent_only = Some((pid, t.owner.clone()));
+                            }
                         }
                         let c = Context {
                             tools,
@@ -532,6 +553,17 @@ impl Runtime {
                     pctx.pinned_until = 0;
                 }
             }
+        } else if let Some((pid, owner)) = unpin_parent_only {
+            let _ = client.unpin_kv(&pid, &owner, &self.epoch).await;
+            let mut st = self.store.lock().unwrap();
+            if let Some(pctx) = st.contexts.get_mut(&pid) {
+                pctx.pinned_until = 0;
+            }
+            event["cache_retention"] = json!({
+                "handle_retained": event["output_ctx_id"].is_string(),
+                "pinned": false,
+                "reason": "released_on_stop"
+            });
         }
 
         let mut st = self.store.lock().unwrap();

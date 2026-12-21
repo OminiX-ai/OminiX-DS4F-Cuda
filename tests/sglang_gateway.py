@@ -54,6 +54,20 @@ class Engine(BaseHTTPRequestHandler):
             self.server.pins[cid] = dict(body, pinned_until_ms=until)
             self.reply({"ok": True, "ctx_id": cid, "pinned_tokens": 7, "pinned_until_ms": until})
             return
+        if self.path == "/internal/kv/warm":
+            assert getattr(self.server, "pin_enabled", False)
+            cid = body["ctx_id"]
+            msg_key = json.dumps(body.get("messages", []), sort_keys=True)
+            warmed = getattr(self.server, "warmed", set())
+            fast = msg_key in warmed
+            warmed.add(msg_key)
+            self.server.warmed = warmed
+            ttl_ms = body.get("pin_ttl_ms")
+            until = int(time.time() * 1000) + int(ttl_ms) if ttl_ms else None
+            if ttl_ms:
+                self.server.pins[cid] = dict(body, pinned_until_ms=until)
+            self.reply({"ok": True, "ctx_id": cid, "warm_fast_path": fast, "prompt_tokens": 7, "cached_tokens": 7, "pinned": bool(ttl_ms), "pinned_tokens": 7 if ttl_ms else 0, "pinned_until_ms": until})
+            return
         if self.path == "/internal/kv/unpin":
             assert getattr(self.server, "pin_enabled", False)
             cid = body["ctx_id"]
@@ -474,13 +488,33 @@ class Gateway(unittest.TestCase):
             a.call("ctx.drop", ctx_id=ctx1, cascade=True)
             self.assertEqual(len(engine.pins), 0)
 
-            # ctx.fork(warm="eager", pin={"tier": "l1"}) warms and pins when backend supports pin
+            # ctx.fork(warm="eager", pin={"tier": "l1"}) warms via /internal/kv/warm & fast-paths on repeat
             warm_ctx = a.call("ctx.fork", items="shared-repo", warm="eager", pin={"tier": "l1", "ttl_ms": 30000})
             self.assertEqual(warm_ctx["tier"], "l1")
+            self.assertFalse(warm_ctx["warm_fast_path"])
             self.assertGreater(warm_ctx["pinned_until_ms"], 0)
             self.assertIn(warm_ctx["ctx_id"], engine.pins)
             a.call("ctx.drop", ctx_id=warm_ctx["ctx_id"], cascade=True)
+            warm_ctx2 = a.call("ctx.fork", items="shared-repo", warm="eager", pin={"tier": "l1", "ttl_ms": 30000})
+            self.assertTrue(warm_ctx2["warm_fast_path"])
+            a.call("ctx.drop", ctx_id=warm_ctx2["ctx_id"], cascade=True)
             self.assertEqual(len(engine.pins), 0)
+
+            # pin_on_tool_calls_ttl_ms pins ONLY on tool_calls and auto-releases on final stop!
+            tools = [{"type": "function", "name": "lookup", "parameters": {"type": "object", "properties": {}}}]
+            c_root = a.call("ctx.fork", items="root", tools=tools)["ctx_id"]
+            t_tc = a.call("task.submit", ctx_id=c_root, delta="use tool",
+                          cache={"read": True, "write": True, "pin_on_tool_calls_ttl_ms": 30000})["task_id"]
+            out_tc = a.finish(t_tc)
+            tc_ctx = out_tc["output_ctx_id"]
+            self.assertIn(tc_ctx, engine.pins)
+            self.assertTrue(out_tc["cache_retention"]["pinned"])
+            t_stop = a.call("task.submit", ctx_id=tc_ctx,
+                            delta=[{"type": "function_call_output", "call_id": "f1", "output": "42"}],
+                            cache={"read": True, "write": True, "pin_on_tool_calls_ttl_ms": 30000})["task_id"]
+            out_stop = a.finish(t_stop)
+            self.assertEqual(len(engine.pins), 0)
+            self.assertFalse(out_stop["cache_retention"]["pinned"])
 
 
 if __name__ == "__main__":

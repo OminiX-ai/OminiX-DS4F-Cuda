@@ -107,30 +107,34 @@ impl Sglang {
 
     pub async fn warm_kv(
         &self,
+        ctx_id: &str,
         rid: &str,
         principal: &str,
         epoch: &str,
         messages: &[Value],
         tools: &[Value],
         enable_thinking: bool,
+        pin_ttl_ms: Option<u64>,
     ) -> Result<Value> {
         let salt = self.cache_salt(epoch, principal)?;
         let mut body = json!({
+            "ctx_id": ctx_id,
+            "principal": principal,
             "model": self.model,
             "rid": rid,
             "cache_salt": salt,
             "messages": messages,
-            "max_tokens": 1,
-            "temperature": 0.0,
             "chat_template_kwargs": {"enable_thinking": enable_thinking},
-            "stream": false,
         });
         if !tools.is_empty() {
             body["tools"] = json!(tools);
         }
+        if let Some(ttl) = pin_ttl_ms {
+            body["pin_ttl_ms"] = json!(ttl);
+        }
         let resp: Value = self
             .http
-            .post(self.origin.join("v1/chat/completions")?)
+            .post(self.origin.join("internal/kv/warm")?)
             .json(&body)
             .timeout(Duration::from_secs(120))
             .send()

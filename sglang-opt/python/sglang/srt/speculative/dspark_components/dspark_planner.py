@@ -25,7 +25,6 @@ from sglang.srt.managers.schedule_batch import ScheduleBatch
 from sglang.srt.mem_cache.kv.alloc.iteration_ids import IterationIds
 from sglang.srt.runtime_context import get_disagg, get_parallel, get_schedule, get_spec
 from sglang.srt.speculative.dflash_info_v2 import DFlashDraftInputV2
-from sglang.srt.speculative.dflash_utils import apply_dflash_verify_logits_adjustments
 from sglang.srt.speculative.dspark_components.dspark_sps import (
     SpsAdditiveCostTable,
     SpsCostTable,
@@ -165,9 +164,9 @@ class DSparkVerifyPlanner:
                 and is_uninitialized_sps_table(sps_table)
             )
             relay_lag_steps = (
-                0
-                if get_schedule().disable_overlap_schedule
-                else CONFIDENCE_RELAY_RING_LAG
+                CONFIDENCE_RELAY_RING_LAG
+                if get_schedule().launches_before_result
+                else 0
             )
             self._budget_planner = HostConfidenceBudgetPlanner(
                 sps_table=sps_table,
@@ -182,7 +181,7 @@ class DSparkVerifyPlanner:
                 and get_parallel().attn_tp_size == 1
                 and get_parallel().attn_cp_size == 1
                 and require_mlp_tp_gather()
-                and not get_schedule().disable_overlap_schedule
+                and get_schedule().launches_before_result
                 and get_disagg().disaggregation_mode == "null"
                 and get_parallel().pp_size == 1
                 and not envs.SGLANG_SCHEDULER_SKIP_ALL_GATHER.get()
@@ -397,7 +396,7 @@ class DSparkVerifyPlanner:
         the draft input by prepare_verify_budget; otherwise compute it now."""
         if not self.schedules_verify_budget or confidence is None:
             return None
-        if not get_schedule().disable_overlap_schedule:
+        if get_schedule().launches_before_result:
             return draft_input.verify_token_budget
         if not self.plans_verify_budget(num_reqs=int(req_pool_indices.shape[0])):
             draft_input.verify_token_budget = None
@@ -918,21 +917,6 @@ def alloc_verify_window(
     )
 
 
-def apply_logits_adjustments_strided(
-    *,
-    next_token_logits: torch.Tensor,
-    sampling_info,
-    verify_num_draft_tokens: int,
-) -> None:
-    if sampling_info is None:
-        return
-    apply_dflash_verify_logits_adjustments(
-        next_token_logits=next_token_logits,
-        sampling_info=sampling_info,
-        draft_token_num=verify_num_draft_tokens,
-    )
-
-
 class DSparkScheduleConfig(msgspec.Struct):
     gamma: int
     min_verify_len: int = 1
@@ -1077,11 +1061,6 @@ class HostConfidenceBudgetPlanner:
             forced_budget = max(0, int(float(forced_frac) * full_budget))
             self.last_decision = VerifyBudgetDecision(budget=forced_budget)
             return forced_budget
-        min_bs = envs.SGLANG_DSPARK_COMPACT_MIN_BS.get()
-        if min_bs and survival.shape[0] < min_bs:
-            full_budget = int(survival[:, : self.cfg.resolved_max_verify_len()].numel())
-            self.last_decision = VerifyBudgetDecision(budget=full_budget)
-            return full_budget
         decision = compute_verify_token_budget(
             history_survival_probs=survival,
             sps_table=self.sps_table,

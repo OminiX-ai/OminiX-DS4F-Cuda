@@ -204,12 +204,85 @@ def _kill_pg(proc: subprocess.Popen | None) -> None:
             pass
 
 
+
+def run_oasp_p2_live_probe(sglang_url: str) -> dict:
+    import asyncio, tempfile
+    sys.path.insert(0, str(ROOT / "scripts/sglang_opt"))
+    from bench_oasp_vs_openai_8gpu import SimpleWS, OaspSession, make_unique_codebase_doc, fetch_kv_stats, wait_http_json, kill_proc_group
+
+    tmp = tempfile.TemporaryDirectory(prefix="oasp_p2_probe_")
+    auth_p = Path(tmp.name) / "auth.json"
+    uds_p = Path(tmp.name) / "oasp.sock"
+    auth_p.write_text(json.dumps([{"token": "p2tok", "principal": "p2agent", "max_priority": 200, "max_pinned_tokens": 262144}]))
+    gw_bin = str(ROOT / "target/release/ominix-ds4f-cuda")
+    gw = subprocess.Popen(
+        [gw_bin, "--sglang-url", sglang_url, "--auth-config", str(auth_p), "--listen", "127.0.0.1:18195", "--uds", str(uds_p)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True,
+    )
+    try:
+        wait_http_json("http://127.0.0.1:18195/readyz", timeout_s=20, proc=gw, name="OASP Gateway")
+        async def _probe():
+            ws = await SimpleWS.connect("ws://127.0.0.1:18195/v1/oasp/ws", auth_token="p2tok")
+            s = OaspSession(ws)
+            await s.hello()
+            doc = make_unique_codebase_doc(f"p2warm_{int(time.time())}", 16000)
+            items = [
+                {"role": "system", "content": "You are a code auditor."},
+                {"role": "user", "content": f"Shared context:\n{doc}"},
+            ]
+            # 1. Cold warm_only (max_new_tokens=0) + pin
+            t0 = time.perf_counter()
+            r1, _ = await s.rpc("ctx.fork", {"items": items, "warm": "eager", "pin": {"tier": "l1", "ttl_ms": 60000}})
+            cold_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            st1 = fetch_kv_stats(sglang_url)
+            await s.rpc("ctx.drop", {"ctx_id": r1["ctx_id"], "cascade": True})
+            st_drop1 = fetch_kv_stats(sglang_url)
+
+            # 2. Repeat warm on ALREADY-CACHED prefix -> fast-path (<10ms, zero prefill/decode!)
+            t1 = time.perf_counter()
+            r2, _ = await s.rpc("ctx.fork", {"items": items, "warm": "eager", "pin": {"tier": "l1", "ttl_ms": 60000}})
+            fast_ms = round((time.perf_counter() - t1) * 1000.0, 2)
+            st2 = fetch_kv_stats(sglang_url)
+
+            # 3. pin_on_tool_calls_ttl_ms on a turn finishing with stop -> auto-releases parent pin!
+            t_stop = await s.submit_and_stream({
+                "model": MODEL_ID,
+                "ctx_id": r2["ctx_id"],
+                "delta": [{"role": "user", "content": "Reply with one word: DONE."}],
+                "cache": {"read": True, "write": True, "pin_on_tool_calls_ttl_ms": 60000},
+                "generation": {"max_output_tokens": 8, "temperature": 0.0, "reasoning_effort": "none"},
+            })
+            st_after_stop = fetch_kv_stats(sglang_url)
+            await s.rpc("ctx.drop", {"ctx_id": r2["ctx_id"], "cascade": True})
+            st_final = fetch_kv_stats(sglang_url)
+            await ws.close()
+            return {
+                "cold_warm_ms": cold_ms,
+                "cold_warm_fast_path": r1.get("warm_fast_path"),
+                "cold_pinned_tokens": st1.get("pinned_tokens"),
+                "post_drop1_pins": st_drop1.get("active_pins"),
+                "repeat_warm_ms": fast_ms,
+                "repeat_warm_fast_path": r2.get("warm_fast_path"),
+                "repeat_pinned_tokens": st2.get("pinned_tokens"),
+                "fast_path_speedup_x": round(cold_ms / max(0.01, fast_ms), 1),
+                "stop_turn_cache_hit_pct": t_stop.get("cache_hit_pct"),
+                "after_stop_active_pins": st_after_stop.get("active_pins"),
+                "final_active_pins": st_final.get("active_pins"),
+            }
+        res = asyncio.run(_probe())
+        print(f"  [OASP #1/#2 live probe] {json.dumps(res)}", flush=True)
+        return res
+    finally:
+        kill_proc_group(gw, "OASP Gateway", timeout=10)
+        tmp.cleanup()
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", required=True)
     ap.add_argument("--engine", choices=("base", "opt"), required=True)
     ap.add_argument("--sm120-opt-profile", action="store_true")
     ap.add_argument("--no-woa-mxfp8", action="store_true")
+    ap.add_argument("--verify-oasp-p2", action="store_true")
     ap.add_argument("--p2p-read", action="store_true")
     ap.add_argument("--extra-env", action="append", default=[], help="KEY=VAL passed to SGLang")
     ap.add_argument("--engram-replication", choices=("per_node", "per_numa_vmm"), default=None)
@@ -342,6 +415,7 @@ def main() -> None:
             ]
             bs4_long = _run_batch(base_url, bs4_long_reqs, max_tokens=32, label="bs4_long_8192in")
 
+            oasp_p2 = run_oasp_p2_live_probe(base_url) if args.verify_oasp_p2 else None
             report = {
                 "name": args.name,
                 "engine": args.engine,
@@ -355,6 +429,7 @@ def main() -> None:
                 "bs8": bs8,
                 "bs16": bs16,
                 "bs4_long": bs4_long,
+                "oasp_p2": oasp_p2,
             }
             out_p = Path(args.out)
             out_p.parent.mkdir(parents=True, exist_ok=True)

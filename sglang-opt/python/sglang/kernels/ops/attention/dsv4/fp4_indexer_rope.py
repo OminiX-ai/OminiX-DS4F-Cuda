@@ -82,6 +82,11 @@ def index_k_norm_rope_pack_store(
        of the divide by 6, so the packer can recover an exponent the fake-quant
        gave away and collapsing them is not equivalent.
     """
+    n = input.shape[0]
+    if positions.shape[0] > n:
+        positions = positions[:n]
+    if loc.shape[0] > n:
+        loc = loc[:n]
     head_dim = input.shape[-1]
     _jit_index_k_module(
         head_dim, freqs_cis.shape[-1], cache.shape[1] // INDEX_K_SLOT_BYTES, ratio
@@ -111,6 +116,10 @@ def index_q_rope_pack_weights(
              packed little-endian) and ``[num_tokens, heads]`` fp32.
     """
     num_tokens, heads, head_dim = input.shape
+    if positions.shape[0] > num_tokens:
+        positions = positions[:num_tokens]
+    if head_weights.shape[0] > num_tokens:
+        head_weights = head_weights[:num_tokens]
     rows = num_tokens * heads
     payload = input.new_empty((rows, head_dim // 2), dtype=torch.int8)
     scale = input.new_empty((rows,), dtype=torch.int32)

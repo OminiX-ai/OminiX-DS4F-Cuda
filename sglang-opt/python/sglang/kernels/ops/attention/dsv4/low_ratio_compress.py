@@ -88,6 +88,10 @@ def c1_decode_norm_rope_store(
     :return: ``out``, the pre-RoPE post-norm latent.
     """
     num_tokens, head_dim = kv_input.shape
+    if positions.shape[0] > num_tokens:
+        positions = positions[:num_tokens]
+    if out_loc.shape[0] > num_tokens:
+        out_loc = out_loc[:num_tokens]
     if out is None:
         out = kv_input.new_empty((num_tokens, head_dim))
 
@@ -170,6 +174,12 @@ def c2_decode_norm_rope_store(
                    stores the e2m1 codes themselves, rounding once.
     """
     num_tokens, fused_dim = kv_input.shape
+    if positions.shape[0] > num_tokens:
+        positions = positions[:num_tokens]
+    if req.shape[0] > num_tokens:
+        req = req[:num_tokens]
+    if raw_out_loc.shape[0] > num_tokens:
+        raw_out_loc = raw_out_loc[:num_tokens]
     head_dim = fused_dim // 2
     if out is None:
         out = kv_input.new_empty((num_tokens, head_dim), dtype=torch.bfloat16)

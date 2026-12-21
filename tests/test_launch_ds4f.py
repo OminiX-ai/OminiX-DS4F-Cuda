@@ -130,7 +130,7 @@ print(json.dumps([os.getcwd(), os.environ['PYTHONPATH'].split(':')[0], sys.argv[
         argv_tp, sm120_tp = res_tp[2], res_tp[9]
         engram_tp = json.loads(argv_tp[argv_tp.index("--engram-config") + 1])
         self.assertEqual(engram_tp["replication"], "per_numa_vmm")
-        self.assertEqual(sm120_tp["SGLANG_OPT_SM120_WOA_TRITON_MXFP8"], "1")
+        self.assertIsNone(sm120_tp["SGLANG_OPT_SM120_WOA_TRITON_MXFP8"])
         self.assertEqual(sm120_tp["SGLANG_OPT_SM120_MHC_BF16X3"], "1")
         self.assertEqual(sm120_tp["SGLANG_ENABLE_OASP_KV_PIN"], "1")
         self.assertIsNone(sm120_tp["SGLANG_OPT_SM120_TARGET_LM_HEAD_MXFP8"])

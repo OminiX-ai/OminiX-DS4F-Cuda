@@ -183,7 +183,7 @@ def main():
     if args.sm120_opt_profile:
         env["SGLANG_ENABLE_MAXQ_SERVER_CONFIG_FALLBACK"] = "1"
         env["SGLANG_OPT_SM120_MHC_BF16X3"] = "1"
-        env["SGLANG_OPT_SM120_MHC_BF16X3_MIN_TOKENS"] = "1"
+        env["SGLANG_OPT_SM120_MHC_BF16X3_MIN_TOKENS"] = "32"
         if args.attention_dp > 1 and not args.no_woa_mxfp8:
             env["SGLANG_OPT_SM120_WOA_TRITON_MXFP8"] = "1"
         env["SGLANG_ENABLE_OASP_KV_PIN"] = "1"
