@@ -38,6 +38,8 @@ def main():
                         help="ablation toggle: keep BF16 bmm for wo_a inside --sm120-opt-profile")
     parser.add_argument("--sm120-opt-profile", action="store_true",
                         help="opt-in verified SM120 optimization bundle (opt engine only; keeps baseline untouched)")
+    parser.add_argument("--priority-scheduling", action="store_true",
+                        help="enable SGLang native priority scheduling queue")
     parser.add_argument("--oasp-kv-pin", action="store_true",
                         help="enable SGLang physical RadixCache KV pin endpoints for OASP (opt engine only)")
     parser.add_argument("--max-total-tokens", type=int,
@@ -117,6 +119,9 @@ def main():
         flags["--attn-dp-size"]=str(args.attention_dp)
     if args.dp_lm_head:
         flags["--enable-dp-lm-head"]=None
+    if args.priority_scheduling:
+        flags["--enable-priority-scheduling"]=None
+        flags["--default-priority-value"]="140"
     if args.max_prefill_tokens is not None and args.max_prefill_tokens<rank_chunk:
         parser.error("max-prefill-tokens below per-rank chunk")
     if args.interleave is not None:

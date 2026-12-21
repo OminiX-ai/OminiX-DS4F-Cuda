@@ -1806,6 +1806,14 @@ def _pick_oasp_reply(replies: list[dict]) -> dict:
     return replies[0] if replies else {}
 
 
+_OASP_METRICS = {
+    "pin_requests_total": 0,
+    "unpin_requests_total": 0,
+    "warm_requests_total": 0,
+    "warm_fast_path_total": 0,
+}
+
+
 def _oasp_kv_pin_enabled() -> bool:
     return bool(envs.SGLANG_ENABLE_OASP_KV_PIN.get())
 
@@ -1918,11 +1926,46 @@ async def internal_kv_pin_stats():
     return ORJSONResponse(_aggregate_oasp_kv_stats(replies))
 
 
+@app.get("/v1/oasp/metrics")
+async def internal_oasp_metrics():
+    if not _oasp_kv_pin_enabled():
+        return Response(status_code=HTTPStatus.NOT_FOUND)
+    from sglang.srt.managers.io_struct import OaspKvPinReqInput
+
+    tm = getattr(_global_state, "tokenizer_manager", None)
+    stats = _aggregate_oasp_kv_stats([])
+    if tm is not None and hasattr(tm, "oasp_kv_pin"):
+        replies = await tm.oasp_kv_pin(OaspKvPinReqInput(action="stats", now_ms=int(time.time() * 1000)))
+        stats = _aggregate_oasp_kv_stats(replies)
+    lines = [
+        "# TYPE ominix_pinned_kv_tokens gauge",
+        f"ominix_pinned_kv_tokens {int(stats.get('pinned_tokens', 0) or 0)}",
+        "# TYPE ominix_pinned_contexts gauge",
+        f"ominix_pinned_contexts {int(stats.get('active_pins', 0) or 0)}",
+        "# TYPE ominix_protected_kv_tokens gauge",
+        f"ominix_protected_kv_tokens {int(stats.get('protected_tokens', 0) or 0)}",
+        "# TYPE ominix_evictable_kv_tokens gauge",
+        f"ominix_evictable_kv_tokens {int(stats.get('evictable_tokens', 0) or 0)}",
+        "# TYPE ominix_total_kv_tokens gauge",
+        f"ominix_total_kv_tokens {int(stats.get('total_kv_tokens', 0) or 0)}",
+        "# TYPE ominix_oasp_warm_requests_total counter",
+        f"ominix_oasp_warm_requests_total {_OASP_METRICS['warm_requests_total']}",
+        "# TYPE ominix_oasp_warm_fast_path_total counter",
+        f"ominix_oasp_warm_fast_path_total {_OASP_METRICS['warm_fast_path_total']}",
+        "# TYPE ominix_oasp_pin_requests_total counter",
+        f"ominix_oasp_pin_requests_total {_OASP_METRICS['pin_requests_total']}",
+        "# TYPE ominix_oasp_unpin_requests_total counter",
+        f"ominix_oasp_unpin_requests_total {_OASP_METRICS['unpin_requests_total']}",
+    ]
+    return Response(content="\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
+
+
 @app.post("/internal/kv/pin")
 @app.post("/v1/oasp/pin")
 async def internal_kv_pin(request: Request):
     if not _oasp_kv_pin_enabled():
         return Response(status_code=HTTPStatus.NOT_FOUND)
+    _OASP_METRICS["pin_requests_total"] += 1
     from sglang.srt.managers.io_struct import OaspKvPinReqInput
 
     body = await request.json()
@@ -1965,6 +2008,7 @@ async def internal_kv_warm(request: Request):
     """OASP zero-decode prefill-only prefix warmup with <1ms already-cached fast-path."""
     if not _oasp_kv_pin_enabled():
         return Response(status_code=HTTPStatus.NOT_FOUND)
+    _OASP_METRICS["warm_requests_total"] += 1
     from sglang.srt.managers.io_struct import GenerateReqInput, OaspKvPinReqInput
 
     body = await request.json()
@@ -2005,6 +2049,7 @@ async def internal_kv_warm(request: Request):
         )
         r0 = _pick_oasp_reply(fast_replies)
         if r0.get("ok") and int(r0.get("pinned_tokens", 0) or 0) >= max(1, len(token_ids) - 128):
+            _OASP_METRICS["warm_fast_path_total"] += 1
             return ORJSONResponse(
                 {
                     "ok": True,
@@ -2096,6 +2141,7 @@ async def internal_kv_warm(request: Request):
 async def internal_kv_unpin(request: Request):
     if not _oasp_kv_pin_enabled():
         return Response(status_code=HTTPStatus.NOT_FOUND)
+    _OASP_METRICS["unpin_requests_total"] += 1
     from sglang.srt.managers.io_struct import OaspKvPinReqInput
 
     body = await request.json()

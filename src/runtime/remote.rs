@@ -1,14 +1,24 @@
 use super::*;
 
-pub(super) fn validate_task(p: &Value, messages: &[Value]) -> Result<(), RpcError> {
+pub(super) fn validate_task(
+    p: &Value,
+    messages: &[Value],
+    supports_priority: bool,
+) -> Result<(), RpcError> {
     if messages.is_empty() {
         return Err(RpcError::new(-32602, "empty input"));
     }
     if p.pointer("/cache/read") == Some(&json!(false))
         || p.pointer("/cache/write") == Some(&json!(false))
-        || p["schedule"]
-            .as_object()
-            .is_some_and(|s| s.keys().any(|k| k != "task_id"))
+        || p["schedule"].as_object().is_some_and(|s| {
+            s.keys().any(|k| {
+                if supports_priority {
+                    !matches!(k.as_str(), "task_id" | "priority" | "class")
+                } else {
+                    k != "task_id"
+                }
+            })
+        })
         || !p["tools"].is_null()
         || !p["tool_choice"].is_null()
         || p["generation"].as_object().is_some_and(|g| {
@@ -343,7 +353,7 @@ impl Runtime {
         let rt = self.clone();
         tokio::spawn(async move {
             let capacity = rt.settings.replay_capacity;
-            let (mut cancelled, messages, owner, generation) = {
+            let (mut cancelled, messages, owner, generation, prio) = {
                 let mut st = rt.store.lock().unwrap();
                 emit(&mut st, &tid, json!({"type":"task.queued"}), capacity);
                 let t = &st.tasks[&tid];
@@ -352,6 +362,11 @@ impl Runtime {
                     t.messages.clone(),
                     t.owner.clone(),
                     t.params["generation"].clone(),
+                    if client.supports_kv_pin {
+                        Some(t.priority.load(Ordering::Relaxed))
+                    } else {
+                        None
+                    },
                 )
             };
             let mut first = None;
@@ -365,6 +380,7 @@ impl Runtime {
                     &messages,
                     max,
                     &generation,
+                    prio,
                     |piece| {
                         let mut st = rt.store.lock().unwrap();
                         let task = &st.tasks[&tid];

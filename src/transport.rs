@@ -77,6 +77,7 @@ pub fn router(app: App) -> Router {
     Router::new()
         .route("/health", get(|| async { Json(json!({"status":"ok"})) }))
         .route("/readyz", get(|| async { Json(json!({"ready":true})) }))
+        .route("/metrics", get(metrics))
         .route("/v1/models", get(models))
         .route("/v1/oasp/ws", get(ws_upgrade))
         .route("/v1/oasp/state", get(state))
@@ -92,6 +93,17 @@ async fn models(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value
     Ok(Json(
         json!({"object":"list","data":[{"id":app.runtime.settings.model_id,"object":"model","loaded":true,"owned_by":"local","backend":app.runtime.backend_name(),"max_model_len":app.runtime.settings.context_limit}]}),
     ))
+}
+async fn metrics(State(app): State<App>) -> Response {
+    let body = app.runtime.prometheus_metrics().await;
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(
+            axum::http::header::CONTENT_TYPE,
+            "text/plain; version=0.0.4; charset=utf-8",
+        )
+        .body(axum::body::Body::from(body))
+        .unwrap()
 }
 async fn state(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, StatusCode> {
     app.principal(&headers)?;

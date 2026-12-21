@@ -92,6 +92,18 @@ impl Sglang {
         )
     }
 
+    pub async fn oasp_metrics_text(&self) -> Result<String> {
+        Ok(self
+            .http
+            .get(self.origin.join("v1/oasp/metrics")?)
+            .timeout(Duration::from_secs(3))
+            .send()
+            .await?
+            .error_for_status()?
+            .text()
+            .await?)
+    }
+
     pub async fn kv_pin_stats(&self) -> Result<Value> {
         let resp: Value = self
             .http
@@ -238,6 +250,7 @@ impl Sglang {
         messages: &[Value],
         max: usize,
         generation: &Value,
+        priority: Option<u8>,
         mut delta: impl FnMut(&str),
     ) -> Result<Completion> {
         // One opaque namespace per gateway epoch, principal and model. Never use
@@ -250,6 +263,9 @@ impl Sglang {
                 "messages":messages,"max_tokens":max,"temperature":0.0,
                 "chat_template_kwargs":{"enable_thinking":enable_thinking},
                 "stream":true,"stream_options":{"include_usage":true}});
+        if let Some(prio) = priority {
+            body["priority"] = json!(prio);
+        }
         if !tools.is_empty() {
             body["tools"] = json!(tools);
             if !generation["tool_choice"].is_null() {

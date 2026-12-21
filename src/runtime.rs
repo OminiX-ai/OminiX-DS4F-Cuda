@@ -845,6 +845,40 @@ impl Runtime {
         }
         out_res
     }
+    pub async fn prometheus_metrics(&self) -> String {
+        let (active, contexts, pinned_ctx, pinned_tok, reused, cancels) = {
+            let st = self.store.lock().unwrap();
+            let now = now_ms();
+            let active = st.tasks.values().filter(|t| !terminal(&t.state)).count();
+            let contexts = st.contexts.len();
+            let mut pinned_ctx = 0usize;
+            let mut pinned_tok = 0usize;
+            for c in st.contexts.values() {
+                if c.pinned_until > now {
+                    pinned_ctx += 1;
+                    pinned_tok += c.token_count;
+                }
+            }
+            (active, contexts, pinned_ctx, pinned_tok, st.reused_tokens, st.cancellations)
+        };
+        let mut out = format!(
+            "# HELP oasp_gateway_active_tasks Active inflight OASP tasks\n# TYPE oasp_gateway_active_tasks gauge\noasp_gateway_active_tasks {active}\n# HELP oasp_gateway_stored_contexts Stored OASP contexts\n# TYPE oasp_gateway_stored_contexts gauge\noasp_gateway_stored_contexts {contexts}\n# HELP oasp_gateway_pinned_contexts Currently pinned OASP contexts\n# TYPE oasp_gateway_pinned_contexts gauge\noasp_gateway_pinned_contexts {pinned_ctx}\n# HELP oasp_gateway_pinned_tokens Currently pinned OASP context tokens\n# TYPE oasp_gateway_pinned_tokens gauge\noasp_gateway_pinned_tokens {pinned_tok}\n# HELP oasp_gateway_reused_tokens_total Total cached prompt tokens reused\n# TYPE oasp_gateway_reused_tokens_total counter\noasp_gateway_reused_tokens_total {reused}\n# HELP oasp_gateway_cancellations_total Total task cancellations\n# TYPE oasp_gateway_cancellations_total counter\noasp_gateway_cancellations_total {cancels}\n"
+        );
+        if let Executor::Sglang(client) = self.executor.as_ref() {
+            if client.supports_kv_pin {
+                if let Ok(backend) = client.oasp_metrics_text().await {
+                    if !backend.is_empty() {
+                        out.push_str(&backend);
+                        if !out.ends_with('\n') {
+                            out.push('\n');
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
     pub async fn kv_pin_stats(&self) -> Option<Value> {
         if let Executor::Sglang(client) = self.executor.as_ref() {
             if client.supports_kv_pin {
@@ -962,7 +996,7 @@ impl Runtime {
                 ..
             } => render_messages(tokenizer, template, &messages, true)?,
             Executor::Sglang(_) => {
-                remote::validate_task(p, &messages)?;
+                remote::validate_task(p, &messages, self.supports_remote_pin())?;
                 // The SGLang chat renderer owns tokenization and context admission.
                 Vec::new()
             }
@@ -1086,7 +1120,7 @@ impl Runtime {
                 return Ok(
                     json!({"task_id":tid,"replica_id":"sglang","state":"queued","deduplicated":false,
                     "effective_schedule":{"class":priority_class(priority),"priority":priority,"preemptible":false,"clamped":requested>priority},
-                    "priority_forwarded":false}),
+                    "priority_forwarded":client.supports_kv_pin}),
                 );
             }
         }

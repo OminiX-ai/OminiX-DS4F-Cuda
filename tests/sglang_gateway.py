@@ -41,6 +41,19 @@ class Engine(BaseHTTPRequestHandler):
             else:
                 self.send_error(404)
             return
+        if self.path == "/v1/oasp/metrics":
+            if getattr(self.server, "pin_enabled", False):
+                text = (
+                    f"sglang_oasp_active_pins {len(self.server.pins)}\n"
+                    "sglang_oasp_warm_requests_total 2\n"
+                ).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; version=0.0.4")
+                self.end_headers()
+                self.wfile.write(text)
+            else:
+                self.send_error(404)
+            return
         assert self.path == "/v1/models"
         self.reply({"data": [{"id": MODEL, "max_model_len": 4096}]})
 
@@ -77,7 +90,7 @@ class Engine(BaseHTTPRequestHandler):
         cls = {"/abort_request": AbortRequest, "/tokenize": OpenAiTokenizeRequest,
                "/v1/chat/completions": OpenAiChatCompletionRequest}[self.path]
         decoded = cls.from_json_value(body).to_json_value()
-        assert body.keys() <= decoded.keys()
+        assert (body.keys() - {"priority"}) <= decoded.keys()
         if self.path == "/abort_request":
             assert not body["abort_all"]
             self.server.aborts.append(body["rid"])
@@ -316,7 +329,7 @@ class Gateway(unittest.TestCase):
             def connect_mock(url,**kwargs):
                 kwargs.pop("ssl")
                 return connect("ws://"+self.address+"/v1/oasp/ws",**kwargs)
-            with patch.object(agent,"P",root), patch.object(agent,"connect",connect_mock), patch.object(agent,"tls",return_value=None):
+            with patch.object(agent,"P",root), patch.object(agent,"TLS_DIR",root/"tls"), patch.object(agent,"connect",connect_mock), patch.object(agent,"tls",return_value=None):
                 job=dict(id="sandbox-simulation")
                 out=agent.run(job)
                 self.assertEqual(len(out["records"]),12)
@@ -515,6 +528,29 @@ class Gateway(unittest.TestCase):
             out_stop = a.finish(t_stop)
             self.assertEqual(len(engine.pins), 0)
             self.assertFalse(out_stop["cache_retention"]["pinned"])
+
+            # Phase 4: schedule.priority & schedule.class forwarding + clamping + GET /metrics
+            sub_hi = a.call("task.submit", delta="hi prio",
+                            schedule={"class": "interactive", "priority": 250})
+            self.assertTrue(sub_hi["priority_forwarded"])
+            self.assertEqual(sub_hi["effective_schedule"]["priority"], 200)
+            self.assertTrue(sub_hi["effective_schedule"]["clamped"])
+            a.finish(sub_hi["task_id"])
+            self.assertEqual(engine.calls[-1]["priority"], 200)
+
+            sub_bg = a.call("task.submit", delta="bg prio",
+                            schedule={"class": "background"})
+            self.assertTrue(sub_bg["priority_forwarded"])
+            self.assertEqual(sub_bg["effective_schedule"]["priority"], 20)
+            a.finish(sub_bg["task_id"])
+            self.assertEqual(engine.calls[-1]["priority"], 20)
+
+            with urlopen("http://" + addr + "/metrics", timeout=4) as resp:
+                self.assertEqual(resp.status, 200)
+                mtext = resp.read().decode()
+            self.assertIn("oasp_gateway_stored_contexts ", mtext)
+            self.assertIn("oasp_gateway_pinned_tokens ", mtext)
+            self.assertIn("sglang_oasp_active_pins ", mtext)
 
 
 if __name__ == "__main__":
