@@ -11,6 +11,18 @@ Raw per-run reports:
 
 ---
 
+## 0. 8-GPU Native OASP vs. Stateless OpenAI HTTP A/B Verification (`2026-12-21`)
+
+All 8 GPUs (`GPU 0..7`) on `G1` verified end-to-end with `sglang-opt --oasp-kv-pin` + compiled Rust OASP gateway (`target/release/ominix-ds4f-cuda`). See full report [reports/phase1/oasp_ab_8gpu_20261221.md](../../reports/phase1/oasp_ab_8gpu_20261221.md) and raw JSON [oasp_kv_pressure_8gpu_20261221.json](oasp_kv_pressure_8gpu_20261221.json).
+
+- **Scenario A (KV-Eviction Pressure, 2 agents × ~23.8K tok × 4 turns, 8×22.3K = ~178.6K tok/wave churn > 131K KV pool):**
+  - Resumed TTFT p50: `2,251.8 ms` → **`261.0 ms`** (**`8.63×` faster**); Resumed Turn mean: `3,155.2 ms` → **`533.2 ms`** (**`5.92×` faster**).
+  - Prefix Cache Hit: `0.00%` → **`98.97%`**; Physical HBM pin held `47,616` tokens (`protected_tokens=47,616`, `active_pins=2`) across all 3 churn waves; Wire payload: `324.32 KB` → **`2.83 KB`** (**`114.6×`** smaller); Post-`ctx.drop`: **`active_pins=0, pinned_tokens=0, protected_tokens=0`** (zero leaks).
+- **Scenario B (Eager Prefix Warmup `ctx.fork(warm="eager", pin="l1")` + 4-Branch Fan-Out, ~16K shared context):**
+  - Branch TTFT p50: `1,294.5 ms` → **`266.4 ms`** (**`4.86×` faster**); Cache Hit: `74.29%` → **`98.23%`**; Wire: `146.35 KB` → **`38.03 KB`** (**`3.85×`**, branches only `1.64 KB` = **`89.2×`**).
+
+---
+
 ## 1. Adaptation & Optimization Progress Matrix
 
 | Layer | Workstream | Implementation Status | Hardware Verification | Current State |
@@ -86,4 +98,5 @@ Hardware: `G1` `GPU 0..3` (NUMA-0 intact), `--static-memory 0.92 --context 32768
 - [ ] Rebase/port `9b0ad089` `pool_configurator.py` + `deepseek_v4_backend.py` updates into `sglang-opt` (recover `2.28M` KV pool & unlock 4-GPU DP4 with `SGLANG_SHARED_EXPERT_TP1` gated to 8-GPU)
 - [ ] Wire 8-GPU hierarchical dual-NUMA comm (`IntraNumaSparseIpcWorkspace` + `PinnedShmPairWorkspace`) once GPU 7 returns
 - [ ] Execute 8-GPU Tier 1 parity (`5/5` locked 1214 prompts, both `TP8` and `DP8`)
-- [ ] Execute 8-GPU Tier 2 official acceptance: 3 alternating `B0/opt` pairs (`median >= +3%`, `P95 <= 105%`), C0→G1 12-task OASP sandbox suite + KV-pressure `ctx.pin` A/B, and clean cold-start `start.sh` verification
+- [x] Execute 8-GPU Native OASP vs. OpenAI HTTP KV-pressure (`ctx.pin` / `ctx.hint` / `ctx.fork warm="eager"` / `ctx.drop`) A/B verification (`8.63×` TTFT, `98.97%` vs `0.0%` hit, `114.6×` wire reduction, `0` leaks)
+- [ ] Execute 8-GPU Tier 2 official acceptance: 3 alternating `B0/opt` pairs (`median >= +3%`, `P95 <= 105%`), C0→G1 12-task OASP sandbox suite, and clean cold-start `start.sh` verification

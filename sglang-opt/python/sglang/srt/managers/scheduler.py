@@ -175,6 +175,8 @@ from sglang.srt.managers.io_struct import (
     FreezeGCReq,
     GetHiCacheL3LayoutReq,
     GetHiCacheL3LayoutReqOutput,
+    OaspKvPinReqInput,
+    OaspKvPinReqOutput,
     GetInternalStateReq,
     GetWeightsByNameReqInput,
     HealthCheckOutput,
@@ -2057,6 +2059,7 @@ class Scheduler(
                 (GetInternalStateReq, self.get_internal_state),
                 (SetInternalStateReq, self.set_internal_state),
                 (GetHiCacheL3LayoutReq, self.get_hicache_l3_cache_layout),
+                (OaspKvPinReqInput, self.handle_oasp_kv_pin),
                 (RpcReqInput, self.handle_rpc_request),
                 (ExpertDistributionReq, self.expert_distribution_handle),
                 (LoadLoRAAdapterReqInput, self.load_lora_adapter),
@@ -6463,6 +6466,43 @@ class Scheduler(
         return GetHiCacheL3LayoutReqOutput(
             layout=msgspec_to_builtins(self._hicache_l3_layout())
         )
+
+    def handle_oasp_kv_pin(self, recv_req: OaspKvPinReqInput):
+        """Execute OASP physical RadixCache pin/unpin/stats in lockstep across TP ranks."""
+        from sglang.srt.mem_cache.kv_pin_manager import KvPinManager
+
+        mgr = getattr(self, "_oasp_kv_pin_manager", None)
+        if mgr is None:
+            total_cap = int(getattr(self, "max_total_num_tokens", 0) or 0)
+            if total_cap <= 0:
+                total_cap = int(getattr(self.model_config, "context_len", 32768) or 32768) * 4
+            # Cap pinned KV at 75% of total pool so background/decode traffic never starves.
+            max_pinned = max(1024, int(total_cap * 0.75))
+            mgr = KvPinManager(self.tree_cache, max_pinned_tokens=max_pinned)
+            self._oasp_kv_pin_manager = mgr
+
+        dp_rank = int(getattr(self, "dp_rank", 0) or 0)
+        try:
+            if recv_req.action == "pin":
+                res = mgr.pin(
+                    recv_req.pin_key,
+                    recv_req.token_ids or [],
+                    principal=recv_req.principal,
+                    ctx_id=recv_req.ctx_id,
+                    cache_salt=recv_req.cache_salt,
+                    ttl_ms=recv_req.ttl_ms,
+                    now_ms=recv_req.now_ms,
+                )
+            elif recv_req.action == "unpin":
+                res = mgr.unpin(recv_req.pin_key, now_ms=recv_req.now_ms)
+            else:
+                res = mgr.stats(now_ms=recv_req.now_ms)
+                res["total_kv_tokens"] = int(getattr(self, "max_total_num_tokens", 0) or 0)
+        except Exception as exc:
+            logger.exception("handle_oasp_kv_pin(%s) failed", recv_req.action)
+            res = {"ok": False, "error": f"oasp_kv_pin_exception:{exc}"}
+        res["dp_idx"] = dp_rank
+        return OaspKvPinReqOutput(result=res)
 
     def set_internal_state(self, recv_req: SetInternalStateReq):
         return self.internal_state.set_internal_state(recv_req)

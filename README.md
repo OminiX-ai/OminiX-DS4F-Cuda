@@ -7,6 +7,7 @@ The NVIDIA CUDA counterpart to [OminiX-ds4f-ascend](https://github.com/OminiX-ai
 - **Architecture guide:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - **Adaptation status & full benchmark report:** [docs/benchmarks/CUDA_STATUS_AND_RESULTS.md](docs/benchmarks/CUDA_STATUS_AND_RESULTS.md)
   - **Tier 0 1/2/4-GPU & OASP verification (`2026-12-21`):** [reports/phase1/tier0_sm120_20261221.md](reports/phase1/tier0_sm120_20261221.md)
+  - **8-GPU Native OASP vs. OpenAI HTTP A/B benchmark (`2026-12-21`):** [reports/phase1/oasp_ab_8gpu_20261221.md](reports/phase1/oasp_ab_8gpu_20261221.md)
   - **4-GPU NUMA-0 end-to-end paired validation (`2026-12-21`):** [reports/phase1/dev4gpu_sm120_20261221.md](reports/phase1/dev4gpu_sm120_20261221.md)
   - **Phase 1 historical 8-GPU interactive report:** [reports/phase1/index.html](reports/phase1/index.html)
 - **ADRs:**
@@ -18,22 +19,51 @@ The NVIDIA CUDA counterpart to [OminiX-ds4f-ascend](https://github.com/OminiX-ai
 
 ## Adaptation & Optimization Status (as of 2026-12-21)
 
-> **Current hardware window:** Arena GPU node `G1` currently exposes **7 GPUs** (`GPU 0..6`, NUMA-0 `0..3` intact, GPU 7 absent). All card-count-agnostic optimizations (1/2/4-GPU SM120 kernels, communication workspaces, 2 MiB CUDA VMM Engram, and 0-GPU OASP physical KV pinning) are implemented, unit-tested (`72/72`), Tier 0 hardware-verified on G1, and smoke-paired on 4 GPUs (`--dev-4gpu`). **Default 8-GPU submission paths remain untouched**; all new optimizations are opt-in via `--sm120-opt-profile` until 8-GPU Tier 2 acceptance completes.
+> **Current hardware window:** All **8 GPUs (`GPU 0..7`)** on arena node `G1` are online. **Native OASP physical `UnifiedRadixCache` KV pinning (`oasp/1.0-draft`) is complete and 8-GPU A/B verified** (`8.63×` resumed TTFT speedup, `98.97%` vs `0.00%` cache hit under KV eviction churn, `114.6×` wire reduction, `0` leaked pins). SM120 kernel/comm/Engram optimizations remain opt-in via `--sm120-opt-profile` pending prefill regression ablation and `0958d8a → 9b0ad089` base alignment.
 
 | Area | Scope | Adaptation Level | Measured Evidence | Status |
 | :--- | :--- | :---: | :--- | :--- |
-| **P0 Safety & Correctness** | `NCCL_P2P_LEVEL=NODE` reboot guard, DP8 shared-expert CG fix, `c2.cuh:476` prefill CG slice fix | **Complete** | Zero host reboots; `B0 DP4` crash reproduced & fixed in `opt`; `72/72` unit tests | **Active** |
+| **P0 Safety & Correctness** | `NCCL_P2P_LEVEL=NODE` reboot guard, DP8 shared-expert CG fix, `c2.cuh:476` prefill CG slice fix | **Complete** | Zero host reboots; `B0 DP4` crash reproduced & fixed in `opt`; `73/73` unit tests | **Active** |
 | **L6 SM120 Compute Kernels** | `wo_a` Triton Swap-AB MXFP8, shared 1D MXFP8 `lm_head` (DP), BF16×3 packed `mHC`, routed-MXFP8 gather + `pad_id=384`, Max-Q→Server FP8 fallback | **Tier 0 Complete / 4-GPU Paired** | 1-GPU `1.04×–2.90×`, `-48.06%` MoE wire, `-1.28 GiB/GPU`; 4-GPU `bs=1` **`+7.30%`** decode | **Opt-In** *(large-T prefill regression open)* |
 | **L6 Dual-NUMA PCIe Comm** | 2-GPU cross-NUMA `PinnedShmPairWorkspace` (`GPU 0↔4`) + 4-GPU intra-NUMA `IntraNumaSparseIpcWorkspace` (`GPU 0..3`) | **Tier 0 Complete** | Cross-NUMA `1.13×–1.84×`; Intra-NUMA **`1.92×–2.72×`** vs NCCL; `0.0` err; 50× CG exact | **Ready for 8-GPU wiring** |
 | **L5 CPU Engram (`188.83 GiB`)** | `per_numa_vmm`: CUDA Driver VMM `HOST_NUMA` 2 MiB pages + `AF_UNIX SCM_RIGHTS` POSIX FD sharing | **4-GPU Verified** | `0% → 100%` 2 MiB huge pages (bypasses `shmem_enabled='never'`), `numa_miss=0`, **`1.09×–1.14×`** | **Opt-In** (`--engram-replication per_numa_vmm`) |
 | **L5 SGLang Base Alignment** | Upgrade `sglang-opt` base from `0958d8a` (Dec 3) → `9b0ad089` (Dec 16 `B0`) | **Not Started** | Base lag costs `-59.4%` KV tokens (`927k` vs `2.28M`) & blocks 4-GPU DP4 SWA budget | **High-Priority Next** |
-| **L4–L3 Native OASP Gateway** | Rust WS/UDS gateway + `KvPinManager` (`/internal/kv/{pin_stats,pin,unpin}`) + auto-probing | **Unit + Live Endpoint Verified** | Rust `7/7`, Gateway `12/12`, G1 live **`HTTP 200`** (`max_pinned_tokens=131048`) | **Opt-In** *(8-GPU 12-task sandbox pending)* |
+| **L4–L3 Native OASP Gateway** | Rust WS/UDS gateway + TP8 scheduler `UnifiedRadixCache` `TreeLock` pinning (`ctx.hint`/`ctx.pin`/`ctx.fork warm="eager"`/`ctx.drop`) | **8-GPU A/B Verified** | **`8.63×`** resumed TTFT, **`5.92×`** turn latency, **`98.97%`** vs `0.0%` hit under churn, **`114.6×`** wire reduction, `0` leaks | **Complete (`--oasp-kv-pin`)** |
 
 ---
 
 ## Benchmarks
 
-### 1. 4-GPU NUMA-0 End-to-End Paired Validation (`GPU 0..3`, `TP4/EP4`, Non-Submission Dev)
+### 1. 8-GPU Native OASP vs. Stateless OpenAI HTTP (`DeepSeek-V4.1-Flash-1214`, `TP8/EP8`)
+
+Controlled A/B on the **exact same live 8× RTX PRO 6000 Blackwell Max-Q engine** (`sglang-opt --oasp-kv-pin --context 32768 --chunk 8192 --max-total-tokens 131072`, `temperature=0.0`, `enable_thinking=False`, `max_tokens=64`), matching the [OminiX-ds4f-ascend](https://github.com/OminiX-ai/OminiX-ds4f-ascend) KV-eviction-pressure protocol. Full report: [reports/phase1/oasp_ab_8gpu_20261221.md](reports/phase1/oasp_ab_8gpu_20261221.md) · Raw JSON: [oasp_kv_pressure_8gpu_20261221.json](docs/benchmarks/oasp_kv_pressure_8gpu_20261221.json).
+
+**Scenario A — Multi-Turn Long-Context KV-Eviction Pressure** (`2` agents × `~23.8K` tok × `4` turns, `8 × ~22.3K = ~178.6K` tok/wave background churn > `131K` KV pool):
+
+| Metric (Resumed Turns 2–4, `N=6`) | Stateless OpenAI HTTP | **Native OASP WS + Physical RadixCache Pin** | **OASP Advantage** |
+| :--- | ---: | ---: | :--- |
+| **Resumed TTFT p50** | `2,251.8 ms` | **`261.0 ms`** | **`8.63×` faster** (`-88.4%`) |
+| **Resumed TTFT mean** | `2,264.6 ms` | **`261.8 ms`** | **`8.65×` faster** (`-88.4%`) |
+| **Resumed Full-Turn mean** | `3,155.2 ms` | **`533.2 ms`** | **`5.92×` faster** (`-83.1%`) |
+| **Prefix Cache Hit Rate** | `0.00%` | **`98.97%`** | **`+98.97 pp`** *(survives 178.6K tok/wave churn)* |
+| **Physical HBM Pin Residency** | `0` tok | **`47,616` tok pinned & protected (`active_pins=2`)** | **100% immune to LRU eviction** |
+| **Resumed Wire Payload (6 turns)** | `324.32 KB` | **`2.83 KB`** (`0.47 KB/turn`) | **`114.6×` smaller** (`-99.1%`) |
+| **Post-`ctx.drop` Leak Check** | N/A | **`active_pins=0, pinned_tokens=0, protected_tokens=0`** | **Zero leaks** |
+
+**Scenario B — Eager Prefix Warmup (`ctx.fork(warm="eager", pin="l1")`) + 4-Branch Fan-Out** (`~16K` shared repo context):
+
+| Metric (`C=4` concurrent branches) | Stateless OpenAI HTTP | **Native OASP (`ctx.fork warm="eager"+pin`)** | **OASP Advantage** |
+| :--- | ---: | ---: | :--- |
+| **Branch TTFT p50** | `1,294.5 ms` | **`266.4 ms`** | **`4.86×` faster** (`-79.4%`) |
+| **Fan-Out Wall Time (4 branches)** | `1,673.6 ms` | **`607.3 ms`** *(warm `1,156.4 ms` amortized)* | **`2.76×` faster fan-out** |
+| **Prefix Cache Hit Rate** | `74.29%` | **`98.23%`** | **`+23.94 pp`** |
+| **Total Wire Payload (incl. `ctx.fork`)** | `146.35 KB` | **`38.03 KB`** *(branches: **`1.64 KB`**)* | **`3.85×` smaller** *(branches **`89.2×`**)* |
+
+**Key OASP Adaptations Verified in This Run:**
+- **TP8 Lockstep Physical `UnifiedRadixCache` Pinning (`sglang-opt`):** Dispatches `OaspKvPinReqInput` via `TokenizerCommunicator` into every TP Scheduler process (`scheduler.py:handle_oasp_kv_pin`), matching prefixes with `RadixKey(token_ids=array("q", ids), cache_salt=..., is_bigram=tree_core.is_eagle)` and holding real `TreeLock` handles (`cache.lock` / `cache.unlock`) across FULL (`c4`/`c128`) and SWA KV pages. Tokenizes via `openai_serving_tokenize` (`dsv4`) for 100% token parity with `/v1/chat/completions`.
+- **Native Rust OASP Gateway (`src/`):** Supports `ctx.hint(state="tool_wait", eta_ms, target_tier="l1")`, `ctx.pin` / `ctx.unpin`, inline `task.submit(cache.pin_ttl_ms)` with automatic parent-pin replacement, `ctx.fork(warm="eager", pin={"tier": "l1"})`, automatic backend unpin on `ctx.drop(cascade=True)`, and `GET /v1/oasp/kv/stats`.
+
+### 2. 4-GPU NUMA-0 End-to-End Paired Validation (`GPU 0..3`, `TP4/EP4`, Non-Submission Dev)
 
 Real 40-layer `DeepSeek-V4.1-Flash-1214` (`--dev-4gpu --attention-dp 1 --static-memory 0.92 --context 32768 --chunk 2048 --decode-bs 32 --running 128 --seed 1214 --phase1-graphs`, `max_tokens=128`, exact `512`-token LCP shared prefix + `256`-token suffix). Full breakdown: [reports/phase1/dev4gpu_sm120_20261221.md](reports/phase1/dev4gpu_sm120_20261221.md).
 
@@ -96,7 +126,8 @@ All Tier 0 probes were measured on G1 RTX PRO 6000 Blackwell Max-Q (`SM120`) wit
 - [ ] **Rebase / Port `9b0ad089` Base Improvements**: Sync `pool_configurator.py` + `deepseek_v4_backend.py` updates into `sglang-opt` (recover `2.28M` KV pool) and gate `SGLANG_SHARED_EXPERT_TP1=1` to 8-GPU mode so `opt (DP4)` passes on 4 GPUs.
 - [ ] **8-GPU Hierarchical Comm Integration**: Wire verified `IntraNumaSparseIpcWorkspace` + `PinnedShmPairWorkspace` into 8-GPU `TP8/DP8` collectives once GPU 7 returns.
 - [ ] **8-GPU Tier 1 Parity**: Pass `5/5` locked 1214 prompts on both `TP8/EP8` and `DP8/EP8` (`HCCL`/NCCL determinism & DSpark K=5 parity).
-- [ ] **8-GPU Tier 2 Official Acceptance**: Pass 3 alternating `B0/opt` pairs (all positive, median `>= +3%`, P95 `<= 105%`), C0→G1 12-task OASP sandbox suite + KV-pressure `ctx.pin` A/B, and clean container cold-start verification before promoting to default zero-flag path.
+- [x] **8-GPU Native OASP vs. OpenAI HTTP A/B Verification**: Verified on 8× RTX PRO 6000 (`8.63×` resumed TTFT, `5.92×` turn latency, `98.97%` vs `0.00%` hit under 178.6K-tok/wave LRU churn, `114.6×` wire reduction, `4.86×` eager fan-out branch TTFT, `0` leaked pins after `ctx.drop`).
+- [ ] **8-GPU Tier 2 Official Acceptance**: Pass 3 alternating `B0/opt` pairs (all positive, median `>= +3%`, P95 `<= 105%`), C0→G1 12-task OASP sandbox suite, and clean container cold-start verification before promoting to default zero-flag path.
 
 ---
 
@@ -110,14 +141,14 @@ All Tier 0 probes were measured on G1 RTX PRO 6000 Blackwell Max-Q (`SM120`) wit
 
 ### 1. Run Local Unit & Gateway Regression Tests (0 GPU)
 ```bash
-# Python unit & Phase 1 tool tests (72/72 on Linux; 69 pass + 3 Linux-only skipped on macOS)
+# Python unit & Phase 1 tool tests (73/73 on Linux; 70 pass + 3 Linux-only skipped on macOS)
 python3 -B -m unittest discover -s tests
 python3 -B -m unittest discover -s tests/phase1/tools
 
 # Rust OASP gateway tests (7/7)
 cargo test --locked --offline
 
-# OASP mock-backend gateway & KV pin tests (12/12)
+# OASP mock-backend gateway & KV pin tests (`ctx.hint`, `ctx.pin`, `ctx.fork warm=eager`, `ctx.drop` auto-unpin)
 python3 -B tests/sglang_gateway.py
 ```
 
@@ -144,13 +175,27 @@ python3 -B scripts/sglang_opt/bench_4gpu_pair.py \
   --port 31040 --log /tmp/dev4gpu_opt_tp4.log --out /tmp/dev4gpu_opt_tp4.json
 ```
 
-### 4. Launch 8-GPU Production Engine & Rust OASP Gateway
+### 4. Run 8-GPU Native OASP vs. OpenAI HTTP A/B Benchmark (G1)
+```bash
+cargo build --release --locked
+python3 -u scripts/sglang_opt/bench_oasp_vs_openai_8gpu.py \
+  --model-path /models/DeepSeek-V4.1-Flash-1214 \
+  --python /opt/sglang/bin/python3 \
+  --gateway-bin ./target/release/ominix-ds4f-cuda \
+  --context 32768 --chunk 8192 --max-total-tokens 131072 \
+  --agents 2 --agent-tokens 22000 --turns 4 \
+  --churn-jobs 8 --churn-tokens 20000 \
+  --fanout-tokens 16000 --fanout-branches 4 --max-tokens 64 \
+  --out-json results/oasp_ab_8gpu_20261221.json
+```
+
+### 5. Launch 8-GPU Production Engine & Rust OASP Gateway
 ```bash
 # Terminal 1: Launch SGLang engine (port 31010 for opt, 31000 for base)
 export DEEPSEEK_MODEL_PATH=/models/DeepSeek-V4.1-Flash-1214
 export SGLANG_PYTHON=/opt/sglang/bin/python3
 python3 -B scripts/start_ds4f.py --engine opt --dry-run
-python3 -B scripts/start_ds4f.py --engine opt [--sm120-opt-profile]
+python3 -B scripts/start_ds4f.py --engine opt --oasp-kv-pin [--sm120-opt-profile]
 
 # Terminal 2: Launch Rust OASP Gateway (WS :18193 + UDS .cache/oasp.sock)
 cargo run --locked -- --sglang-url http://127.0.0.1:31010 \
@@ -165,12 +210,12 @@ cargo run --locked -- --sglang-url http://127.0.0.1:31010 \
 | :--- | :--- |
 | `src/` (`main.rs`, `runtime.rs`, `runtime/remote.rs`, `sglang.rs`) | Native Rust OASP `1.0-draft` gateway, auth, context tree, reconnect/cancel, physical KV pin client |
 | `sglang-opt/` | Customized SGLang SM120 inference engine (`sm120_wo_a_mxfp8`, `sm120_p2_comm`, `kv_pin_manager`, `engram` VMM, `mhc` BF16×3, `routed_mxfp8_gather`) |
-| `scripts/` (`start_ds4f.py`, `sglang_opt/bench_4gpu_pair.py`, `microbench/`) | Unified `B0`/`opt` launcher, 4-GPU paired harness, and Tier 0 SM120 probes |
+| `scripts/` (`start_ds4f.py`, `sglang_opt/bench_oasp_vs_openai_8gpu.py`, `bench_4gpu_pair.py`, `microbench/`) | Unified `B0`/`opt` launcher, 8-GPU OASP A/B runner, 4-GPU paired harness, and Tier 0 SM120 probes |
 | `ops/phase1/` (`atomic_run.sh`, `ARENA.md`, `serve.py`) | Foreground atomic runner (hard timeout + GPU teardown trap) and arena ops scripts |
 | `configs/models/1214.json` | Locked `DeepSeek-V4.1-Flash-1214` revision and checksum manifest |
 | `docs/` (`ARCHITECTURE.md`, `adr/`, `benchmarks/`) | Architecture guide, ADRs, consolidated status/benchmark report, and historical docs |
-| `reports/phase1/` | Raw Tier 0, 4-GPU paired, and historical 8-GPU Phase 1 reports |
-| `tests/` | Python (`72`), gateway (`12`), and Rust SDK interop regression suites |
+| `reports/phase1/` | 8-GPU OASP A/B, Tier 0, 4-GPU paired, and historical 8-GPU Phase 1 reports |
+| `tests/` | Python (`73`), gateway (`sglang_gateway.py`), and Rust SDK interop regression suites |
 
 ---
 

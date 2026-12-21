@@ -2610,6 +2610,25 @@ class GetHiCacheL3LayoutReqOutput(BaseReq, kw_only=True):
     layout: Dict[str, Any]
 
 
+class OaspKvPinReqInput(BaseReq, kw_only=True):
+    """Physical RadixCache KV prefix pin/unpin/stats control request for OASP."""
+
+    action: str  # "pin" | "unpin" | "stats"
+    pin_key: str = ""
+    token_ids: Optional[List[int]] = None
+    cache_salt: Optional[str] = None
+    ctx_id: str = ""
+    principal: str = "default"
+    ttl_ms: Optional[int] = None
+    now_ms: Optional[int] = None
+
+
+class OaspKvPinReqOutput(BaseReq, kw_only=True):
+    """Per-DP-replica response from Scheduler.handle_oasp_kv_pin."""
+
+    result: Dict[str, Any]
+
+
 class ProfileReqType(Enum):
     START_PROFILE = 1
     STOP_PROFILE = 2

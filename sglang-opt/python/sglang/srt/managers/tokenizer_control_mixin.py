@@ -41,6 +41,8 @@ from sglang.srt.managers.io_struct import (
     FlushCacheReqOutput,
     GetHiCacheL3LayoutReq,
     GetHiCacheL3LayoutReqOutput,
+    OaspKvPinReqInput,
+    OaspKvPinReqOutput,
     GetInternalStateReq,
     GetInternalStateReqOutput,
     GetWeightsByNameReqInput,
@@ -142,6 +144,7 @@ _COMMUNICATOR_SPECS = [
     ("get_internal_state", GetInternalStateReqOutput),
     ("set_internal_state", SetInternalStateReqOutput),
     ("get_hicache_l3_cache_layout", GetHiCacheL3LayoutReqOutput),
+    ("oasp_kv_pin", OaspKvPinReqOutput),
     ("expert_distribution", ExpertDistributionReqOutput),
     ("begin_weight_update", BeginWeightUpdateReqOutput),
     ("end_weight_update", EndWeightUpdateReqOutput),
@@ -1013,6 +1016,13 @@ class TokenizerControlMixin:
             GetHiCacheL3LayoutReqOutput
         ] = await self.get_hicache_l3_cache_layout_communicator(req)
         return [res.layout for res in responses]
+
+    async def oasp_kv_pin(
+        self: TokenizerManager, req: OaspKvPinReqInput
+    ) -> List[Dict[Any, Any]]:
+        self.auto_create_handle_loop()
+        responses: List[OaspKvPinReqOutput] = await self.oasp_kv_pin_communicator(req)
+        return [res.result for res in responses]
 
     async def set_internal_state(
         self: TokenizerManager, obj: SetInternalStateReq

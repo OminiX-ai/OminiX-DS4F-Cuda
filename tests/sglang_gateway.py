@@ -79,6 +79,12 @@ class Engine(BaseHTTPRequestHandler):
         if prompt == "error":
             self.send_error(503)
             return
+        if not body.get("stream", False):
+            self.reply({
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "OK"}, "finish_reason": "length"}],
+                "usage": {"prompt_tokens": 7, "completion_tokens": 1},
+            })
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -433,16 +439,48 @@ class Gateway(unittest.TestCase):
             # Second pin exceeds principal max_pinned_tokens (7 + 7 > 10)
             a.call("ctx.pin", ctx_id=c2, tier="l1", ttl_ms=15000, expect=-32003)
 
-            # ctx.hint(tool_wait) applies real l1 pin
-            hint_res = a.call("ctx.hint", ctx_id=c1, hint="tool_wait", ttl_ms=25000)
+            # ctx.hint(tool_wait) applies real l1 pin (both legacy hint= and Ascend state=/eta_ms=/target_tier= forms)
+            hint_res = a.call("ctx.hint", ctx_id=c1, state="tool_wait", eta_ms=25000, target_tier="l1")
             self.assertTrue(hint_res["applied"])
             self.assertEqual(hint_res["tier"], "l1")
+
+            # Gateway /v1/oasp/kv/stats proxies SGLang stats
+            req = Request("http://" + addr + "/v1/oasp/kv/stats", headers={"Authorization": "Bearer alice"})
+            with urlopen(req, timeout=4) as resp:
+                stats = json.load(resp)
+            self.assertTrue(stats["ok"])
+            self.assertEqual(stats["active_pins"], 1)
 
             # Unpin releases lease on backend and drops tier back to cold
             unpin_res = a.call("ctx.unpin", ctx_id=c1)
             self.assertTrue(unpin_res["ok"])
             self.assertNotIn(c1, engine.pins)
             self.assertEqual(a.call("ctx.inspect", ctx_id=c1)["tier"], "cold")
+
+            # task.submit with cache.pin_ttl_ms pins output_ctx_id and unpins replaced parent_ctx_id
+            t1 = a.call("task.submit", delta="turn1", cache={"read": True, "write": True, "pin_ttl_ms": 60000},
+                        generation={"reasoning_effort": "none"})["task_id"]
+            out1 = a.finish(t1)
+            ctx1 = out1["output_ctx_id"]
+            self.assertIn(ctx1, engine.pins)
+            t2 = a.call("task.submit", ctx_id=ctx1, delta="turn2", cache={"read": True, "write": True, "pin_ttl_ms": 60000},
+                        generation={"reasoning_effort": "none"})["task_id"]
+            out2 = a.finish(t2)
+            ctx2 = out2["output_ctx_id"]
+            self.assertNotIn(ctx1, engine.pins)
+            self.assertIn(ctx2, engine.pins)
+
+            # ctx.drop releases physical pin on backend
+            a.call("ctx.drop", ctx_id=ctx1, cascade=True)
+            self.assertEqual(len(engine.pins), 0)
+
+            # ctx.fork(warm="eager", pin={"tier": "l1"}) warms and pins when backend supports pin
+            warm_ctx = a.call("ctx.fork", items="shared-repo", warm="eager", pin={"tier": "l1", "ttl_ms": 30000})
+            self.assertEqual(warm_ctx["tier"], "l1")
+            self.assertGreater(warm_ctx["pinned_until_ms"], 0)
+            self.assertIn(warm_ctx["ctx_id"], engine.pins)
+            a.call("ctx.drop", ctx_id=warm_ctx["ctx_id"], cascade=True)
+            self.assertEqual(len(engine.pins), 0)
 
 
 if __name__ == "__main__":

@@ -2,11 +2,16 @@
 
 Provides safe OASP `ctx.pin` / `ctx.unpin` / `ctx.hint(tool_wait)` physical KV
 residency control without leaking GPU memory:
+  - Supports both SGLang `UnifiedRadixCache` (`MatchPrefixParams` + `RadixKey`
+    with `cache_salt` + `lock(node_id)` / `unlock(TreeLock)`) and classic
+    `RadixCache` / unit-test mocks (`inc_lock_ref` / `dec_lock_ref`).
   - Enforces a hard `max_pinned_tokens` budget cap across all active leases.
   - Bounds every lease by `max_ttl_ms` and lazily sweeps expired leases on every
-    operation, calling `dec_lock_ref` so RadixCache can immediately evict them.
-  - Re-pinning the same `(principal, ctx_id)` updates TTL idempotently without
-    double-incrementing `inc_lock_ref`.
+    operation using caller-provided deterministic `now_ms` (keeping all TP ranks
+    in exact lockstep).
+  - Re-pinning the same `pin_key` with a longer prefix upgrades the physical
+    lock atomically without leaking references; re-pinning the same prefix
+    renews TTL idempotently.
 """
 
 from __future__ import annotations
@@ -23,13 +28,16 @@ class KvPinLease:
     principal: str
     ctx_id: str
     last_node: Any
+    lock_handle: Any
     pinned_tokens: int
     created_at_ms: int
     expires_at_ms: int
 
 
 def _extract_match_result(match_ret: Any) -> tuple[int, Any]:
-    """Support both SGLang MatchResult objects and (indices, last_node) tuples."""
+    """Support UnifiedRadixCache MatchResult, legacy MatchResult, and (indices, node) tuples."""
+    if hasattr(match_ret, "device_prefix_len") and hasattr(match_ret, "last_device_node"):
+        return int(match_ret.device_prefix_len), match_ret.last_device_node
     if hasattr(match_ret, "device_indices") and hasattr(match_ret, "last_device_node"):
         return len(match_ret.device_indices), match_ret.last_device_node
     if hasattr(match_ret, "value") and hasattr(match_ret, "last_node"):
@@ -38,6 +46,56 @@ def _extract_match_result(match_ret: Any) -> tuple[int, Any]:
         indices, last_node = match_ret[0], match_ret[1]
         return len(indices), last_node
     raise TypeError(f"Unsupported RadixCache.match_prefix result: {type(match_ret)!r}")
+
+
+def _match_prefix(
+    cache: Any, token_ids: Sequence[int], cache_salt: Optional[str] = None
+) -> tuple[int, Any]:
+    """Call cache.match_prefix across both UnifiedRadixCache and legacy/mock caches."""
+    ids = list(token_ids)
+    if not ids:
+        return 0, None
+    # UnifiedRadixCache expects MatchPrefixParams(key=RadixKey(token_ids=array("q", ...), cache_salt=..., is_bigram=...))
+    if hasattr(cache, "lock") and hasattr(cache, "unlock"):
+        from array import array
+        is_bigram = bool(getattr(getattr(cache, "tree_core", None), "is_eagle", False))
+        try:
+            from sglang.srt.mem_cache.base_prefix_cache import MatchPrefixParams
+            from sglang.srt.mem_cache.radix_cache import RadixKey
+
+            key = RadixKey(
+                token_ids=array("q", ids),
+                cache_salt=cache_salt or None,
+                is_bigram=is_bigram,
+            )
+            params = MatchPrefixParams(key=key)
+        except ImportError:
+            from types import SimpleNamespace
+
+            key = SimpleNamespace(
+                token_ids=array("q", ids),
+                cache_salt=cache_salt or None,
+                is_bigram=is_bigram,
+            )
+            params = SimpleNamespace(key=key)
+        return _extract_match_result(cache.match_prefix(params))
+    return _extract_match_result(cache.match_prefix(ids))
+
+
+def _acquire_lock(cache: Any, last_node: Any) -> Any:
+    if hasattr(cache, "lock") and hasattr(cache, "unlock"):
+        return cache.lock(last_node)
+    cache.inc_lock_ref(last_node)
+    return last_node
+
+
+def _release_lock(cache: Any, last_node: Any, lock_handle: Any) -> None:
+    if hasattr(cache, "lock") and hasattr(cache, "unlock"):
+        if lock_handle is not None:
+            cache.unlock(lock_handle)
+        return
+    if last_node is not None:
+        cache.dec_lock_ref(last_node)
 
 
 class KvPinManager:
@@ -68,8 +126,8 @@ class KvPinManager:
 
     def _release_lease_locked(self, pin_key: str) -> Optional[KvPinLease]:
         lease = self._leases.pop(pin_key, None)
-        if lease is not None and lease.last_node is not None:
-            self._cache.dec_lock_ref(lease.last_node)
+        if lease is not None and self._cache is not None:
+            _release_lock(self._cache, lease.last_node, lease.lock_handle)
         return lease
 
     def _sweep_expired_locked(self, now: int) -> int:
@@ -93,6 +151,7 @@ class KvPinManager:
         *,
         principal: str = "default",
         ctx_id: str = "",
+        cache_salt: Optional[str] = None,
         ttl_ms: Optional[int] = None,
         now_ms: Optional[int] = None,
     ) -> dict[str, Any]:
@@ -104,7 +163,16 @@ class KvPinManager:
         with self._lock:
             self._sweep_expired_locked(now)
 
-            # Idempotent renewal for an already pinned key
+            if self._cache is None:
+                return {
+                    "ok": False,
+                    "error": "radix_cache_unavailable",
+                    "pin_key": pin_key,
+                    "pinned_tokens": 0,
+                    "pinned_until_ms": 0,
+                }
+
+            # Idempotent renewal for an already pinned key (unless prefix grew)
             existing = self._leases.get(pin_key)
             if existing is not None:
                 existing.expires_at_ms = expires
@@ -117,8 +185,8 @@ class KvPinManager:
                     "renewed": True,
                 }
 
-            matched_tokens, last_node = _extract_match_result(
-                self._cache.match_prefix(list(token_ids))
+            matched_tokens, last_node = _match_prefix(
+                self._cache, token_ids, cache_salt=cache_salt
             )
             if matched_tokens <= 0 or last_node is None:
                 return {
@@ -140,12 +208,13 @@ class KvPinManager:
                     "max_pinned_tokens": self._max_pinned_tokens,
                 }
 
-            self._cache.inc_lock_ref(last_node)
+            lock_handle = _acquire_lock(self._cache, last_node)
             lease = KvPinLease(
                 pin_key=pin_key,
                 principal=principal,
                 ctx_id=ctx_id or pin_key,
                 last_node=last_node,
+                lock_handle=lock_handle,
                 pinned_tokens=matched_tokens,
                 created_at_ms=now,
                 expires_at_ms=expires,
@@ -186,11 +255,27 @@ class KvPinManager:
         now = self._now_ms(now_ms)
         with self._lock:
             self._sweep_expired_locked(now)
+            evictable = None
+            protected = None
+            if self._cache is not None:
+                if hasattr(self._cache, "evictable_size"):
+                    try:
+                        evictable = int(self._cache.evictable_size())
+                    except Exception:
+                        evictable = None
+                if hasattr(self._cache, "protected_size"):
+                    try:
+                        protected = int(self._cache.protected_size())
+                    except Exception:
+                        protected = None
             return {
                 "ok": True,
+                "oasp_native": self._cache is not None,
                 "active_pins": len(self._leases),
                 "pinned_tokens": self._active_pinned_tokens_locked(),
                 "max_pinned_tokens": self._max_pinned_tokens,
                 "default_ttl_ms": self._default_ttl_ms,
                 "max_ttl_ms": self._max_ttl_ms,
+                "evictable_tokens": evictable,
+                "protected_tokens": protected,
             }

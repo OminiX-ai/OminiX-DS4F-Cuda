@@ -463,24 +463,41 @@ impl Runtime {
     async fn dispatch(&self, method: &str, p: &Value, principal: &Principal) -> RpcResult {
         match method {
             "oasp/hello" => {
-                if p["protocol"] != "oasp/1.0-draft" {
+                let proto_ok = p["protocol"] == "oasp/1.0-draft"
+                    || p["protocol_version"] == "1.0-draft";
+                if !proto_ok {
                     return Err(RpcError::new(-32602, "unsupported protocol"));
                 }
                 let accepted = if p["profiles"]
                     .as_array()
-                    .is_some_and(|a| !a.contains(&json!("oasp.core.v1")))
+                    .is_some_and(|a| !a.contains(&json!("oasp.core.v1")) && !a.contains(&json!("core")))
                 {
                     vec![]
                 } else {
                     vec!["oasp.core.v1"]
                 };
-                if self.is_remote() {
+                if let Executor::Sglang(client) = self.executor.as_ref() {
+                    let features = if client.supports_kv_pin {
+                        json!(["sglang_text", "group_coordination", "pin_leases"])
+                    } else {
+                        json!(["sglang_text", "group_coordination"])
+                    };
+                    let max_pinned = if client.supports_kv_pin {
+                        principal.max_pinned_tokens
+                    } else {
+                        0
+                    };
+                    let kv_tiers = if client.supports_kv_pin {
+                        json!(["l1"])
+                    } else {
+                        json!([])
+                    };
                     return Ok(
                         json!({"protocol":"oasp/1.0-draft","server":{"name":"ominix-ds4f-cuda","version":env!("CARGO_PKG_VERSION")},
                         "engine_epoch_id":self.epoch,"principal_id":principal.id,"accepted_profiles":accepted,
-                        "experimental_features":["sglang_text","group_coordination"],
-                        "limits":{"replay_capacity_events":self.settings.replay_capacity,"replay_ttl_ms":self.settings.replay_ttl_ms,"idempotency_ttl_ms":self.settings.idem_ttl_ms,"max_priority":principal.max_priority,"max_class":priority_class(principal.max_priority),"max_pinned_tokens":0},
-                        "models":[{"id":self.settings.model_id,"modality":"llm","context_window":self.settings.context_limit,"kv_tiers":[],"preemption_modes":[],"supports_constraints":[]}],
+                        "experimental_features":features,
+                        "limits":{"replay_capacity_events":self.settings.replay_capacity,"replay_ttl_ms":self.settings.replay_ttl_ms,"idempotency_ttl_ms":self.settings.idem_ttl_ms,"max_priority":principal.max_priority,"max_class":priority_class(principal.max_priority),"max_pinned_tokens":max_pinned},
+                        "models":[{"id":self.settings.model_id,"modality":"llm","context_window":self.settings.context_limit,"kv_tiers":kv_tiers,"preemption_modes":[],"supports_constraints":[]}],
                         "engine_state":self.telemetry()}),
                     );
                 }
@@ -729,87 +746,118 @@ impl Runtime {
             }
         }
         let cid = p["ctx_id"].as_str().unwrap_or("");
-        let mut st = self.store.lock().unwrap();
-        let c = checked_context(&st, cid, principal)?;
-        // cudarc allocation destruction needs the matching context on the current
-        // Tokio thread, just as inference needs it on the dedicated worker.
-        if let Some(snapshot) = &c.snapshot {
-            snapshot.bind_for_drop()?;
-        }
-        let is_l1 = c.snapshot.is_some() || (self.is_remote() && c.pinned_until > now_ms());
-        match method {
-            "ctx.inspect" => Ok(
-                json!({"ctx_id":cid,"parent_ctx_id":c.parent,"owner_principal_id":c.owner,"model":self.settings.model_id,"token_count":c.token_count,"cached_tokens":c.snapshot.as_ref().map_or(0,|s|s.tokens.len()),"tier":if is_l1{"l1"}else{"cold"},"replica_id":if self.is_remote(){"sglang"}else{"cuda-0"},"pinned_until_ms":c.pinned_until,"children_count":st.contexts.values().filter(|x|x.parent.as_deref()==Some(cid)).count()}),
-            ),
-            "ctx.pin" => {
-                if c.snapshot.is_none() {
-                    return Err(RpcError::new(
-                        -32602,
-                        "cold context has no physical l1 KV to pin",
-                    ));
-                }
-                if p["tier"].as_str().is_some_and(|s| s != "l1") {
-                    return Err(RpcError::new(
-                        -32602,
-                        "only physical l1 retention is implemented",
-                    ));
-                }
-                let used = st
-                    .contexts
-                    .iter()
-                    .filter(|(key, x)| {
-                        key.as_str() != cid && x.owner == principal.id && x.pinned_until > now_ms()
-                    })
-                    .map(|(_, x)| x.token_count)
-                    .sum::<usize>();
-                if used + c.token_count > principal.max_pinned_tokens {
-                    return Err(RpcError::new(-32003, "max_pinned_tokens exceeded"));
-                }
-                let until = now_ms() + p["ttl_ms"].as_u64().unwrap_or(60000).min(600000);
-                st.contexts.get_mut(cid).unwrap().pinned_until = until;
-                Ok(json!({"ok":true,"ctx_id":cid,"tier":"l1","pinned_until_ms":until}))
+        let (out_res, remote_unpins) = {
+            let mut st = self.store.lock().unwrap();
+            let c = checked_context(&st, cid, principal)?;
+            // cudarc allocation destruction needs the matching context on the current
+            // Tokio thread, just as inference needs it on the dedicated worker.
+            if let Some(snapshot) = &c.snapshot {
+                snapshot.bind_for_drop()?;
             }
-            "ctx.unpin" => {
-                st.contexts.get_mut(cid).unwrap().pinned_until = 0;
-                Ok(json!({"ok":true,"ctx_id":cid}))
-            }
-            "ctx.hint" => Ok(
-                json!({"ok":true,"ctx_id":cid,"applied":false,"tier":if c.snapshot.is_some(){"l1"}else{"cold"},"reason":"physical tier migration not implemented; no residency change reported"}),
-            ),
-            "ctx.drop" => {
-                let mut drops = vec![cid.to_owned()];
-                if p["cascade"].as_bool().unwrap_or(false) {
-                    loop {
-                        let extra = st
-                            .contexts
-                            .iter()
-                            .filter(|(key, x)| {
-                                !drops.contains(key)
-                                    && x.parent.as_ref().is_some_and(|p| drops.contains(p))
-                            })
-                            .map(|(k, _)| k.clone())
-                            .collect::<Vec<_>>();
-                        if extra.is_empty() {
-                            break;
+            let is_l1 = c.snapshot.is_some() || (self.is_remote() && c.pinned_until > now_ms());
+            let mut remote_unpins: Vec<(String, String)> = Vec::new();
+            let res = match method {
+                "ctx.inspect" => Ok(
+                    json!({"ctx_id":cid,"parent_ctx_id":c.parent,"owner_principal_id":c.owner,"model":self.settings.model_id,"token_count":c.token_count,"cached_tokens":c.snapshot.as_ref().map_or(0,|s|s.tokens.len()),"tier":if is_l1{"l1"}else{"cold"},"replica_id":if self.is_remote(){"sglang"}else{"cuda-0"},"pinned_until_ms":c.pinned_until,"children_count":st.contexts.values().filter(|x|x.parent.as_deref()==Some(cid)).count()}),
+                ),
+                "ctx.pin" => {
+                    if c.snapshot.is_none() {
+                        return Err(RpcError::new(
+                            -32602,
+                            "cold context has no physical l1 KV to pin",
+                        ));
+                    }
+                    if p["tier"].as_str().is_some_and(|s| s != "l1") {
+                        return Err(RpcError::new(
+                            -32602,
+                            "only physical l1 retention is implemented",
+                        ));
+                    }
+                    let used = st
+                        .contexts
+                        .iter()
+                        .filter(|(key, x)| {
+                            key.as_str() != cid && x.owner == principal.id && x.pinned_until > now_ms()
+                        })
+                        .map(|(_, x)| x.token_count)
+                        .sum::<usize>();
+                    if used + c.token_count > principal.max_pinned_tokens {
+                        return Err(RpcError::new(-32003, "max_pinned_tokens exceeded"));
+                    }
+                    let until = now_ms() + p["ttl_ms"].as_u64().unwrap_or(60000).min(600000);
+                    st.contexts.get_mut(cid).unwrap().pinned_until = until;
+                    Ok(json!({"ok":true,"ctx_id":cid,"tier":"l1","pinned_until_ms":until}))
+                }
+                "ctx.unpin" => {
+                    st.contexts.get_mut(cid).unwrap().pinned_until = 0;
+                    Ok(json!({"ok":true,"ctx_id":cid}))
+                }
+                "ctx.hint" => Ok(
+                    json!({"ok":true,"ctx_id":cid,"applied":false,"tier":if c.snapshot.is_some(){"l1"}else{"cold"},"reason":"physical tier migration not implemented; no residency change reported"}),
+                ),
+                "ctx.drop" => {
+                    let mut drops = vec![cid.to_owned()];
+                    if p["cascade"].as_bool().unwrap_or(false) {
+                        loop {
+                            let extra = st
+                                .contexts
+                                .iter()
+                                .filter(|(key, x)| {
+                                    !drops.contains(key)
+                                        && x.parent.as_ref().is_some_and(|p| drops.contains(p))
+                                })
+                                .map(|(k, _)| k.clone())
+                                .collect::<Vec<_>>();
+                            if extra.is_empty() {
+                                break;
+                            }
+                            for k in &extra {
+                                checked_context(&st, k, principal)?;
+                            }
+                            drops.extend(extra);
                         }
-                        for k in &extra {
-                            checked_context(&st, k, principal)?;
+                    }
+                    let mut freed = 0usize;
+                    for k in &drops {
+                        if let Some(x) = st.contexts.remove(k) {
+                            freed += x.token_count;
+                            if self.is_remote() && x.pinned_until > 0 {
+                                remote_unpins.push((k.clone(), x.owner));
+                            }
                         }
-                        drops.extend(extra);
+                    }
+                    Ok(
+                        json!({"deleted":true,"dropped_ids":drops,"freed_tokens_est":if self.is_remote(){0}else{freed}}),
+                    )
+                }
+                _ => unreachable!(),
+            };
+            (res, remote_unpins)
+        };
+        if !remote_unpins.is_empty() {
+            if let Executor::Sglang(client) = self.executor.as_ref() {
+                if client.supports_kv_pin {
+                    for (dcid, owner) in remote_unpins {
+                        let _ = client.unpin_kv(&dcid, &owner, &self.epoch).await;
                     }
                 }
-                let freed = drops
-                    .iter()
-                    .filter_map(|k| st.contexts.remove(k))
-                    .map(|x| x.token_count)
-                    .sum::<usize>();
-                Ok(
-                    json!({"deleted":true,"dropped_ids":drops,"freed_tokens_est":if self.is_remote(){0}else{freed}}),
-                )
             }
-            _ => unreachable!(),
         }
+        out_res
     }
+    pub async fn kv_pin_stats(&self) -> Option<Value> {
+        if let Executor::Sglang(client) = self.executor.as_ref() {
+            if client.supports_kv_pin {
+                return client.kv_pin_stats().await.ok();
+            }
+        }
+        None
+    }
+
+    fn supports_remote_pin(&self) -> bool {
+        matches!(self.executor.as_ref(), Executor::Sglang(c) if c.supports_kv_pin)
+    }
+
     fn submit(&self, p: &Value, principal: &Principal) -> RpcResult {
         if p.pointer("/schedule/preemption_mode")
             .and_then(Value::as_str)
@@ -819,9 +867,10 @@ impl Runtime {
             || p.pointer("/generation/stop")
                 .and_then(Value::as_array)
                 .is_some_and(|v| !v.is_empty())
-            || p.pointer("/cache/pin_ttl_ms")
-                .and_then(Value::as_u64)
-                .is_some_and(|v| v > 0)
+            || (!self.supports_remote_pin()
+                && p.pointer("/cache/pin_ttl_ms")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|v| v > 0))
             || p.pointer("/cache/on_complete")
                 .and_then(Value::as_str)
                 .is_some_and(|v| !["keep", "drop"].contains(&v))

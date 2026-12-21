@@ -80,6 +80,7 @@ pub fn router(app: App) -> Router {
         .route("/v1/models", get(models))
         .route("/v1/oasp/ws", get(ws_upgrade))
         .route("/v1/oasp/state", get(state))
+        .route("/v1/oasp/kv/stats", get(kv_stats))
         .route("/v1/responses", post(responses))
         .route("/v1/responses/{id}", delete(delete_response))
         .route("/v1/responses/{id}/cancel", post(cancel_response))
@@ -95,6 +96,15 @@ async fn models(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value
 async fn state(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, StatusCode> {
     app.principal(&headers)?;
     Ok(Json(app.runtime.telemetry()))
+}
+async fn kv_stats(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, StatusCode> {
+    app.principal(&headers)?;
+    Ok(Json(
+        app.runtime
+            .kv_pin_stats()
+            .await
+            .unwrap_or_else(|| json!({"ok": false, "oasp_native": false})),
+    ))
 }
 async fn ws_upgrade(
     State(app): State<App>,
@@ -131,7 +141,8 @@ async fn ws_connection(socket: WebSocket, runtime: Runtime, principal: Principal
                             continue;
                         }
                         runtime.handle(v.clone(), &principal, &tx).await;
-                        greeted = v.pointer("/params/protocol") == Some(&json!("oasp/1.0-draft"));
+                        greeted = v.pointer("/params/protocol") == Some(&json!("oasp/1.0-draft"))
+                            || v.pointer("/params/protocol_version") == Some(&json!("1.0-draft"));
                         if greeted {
                             telemetry = push_telemetry(&runtime, &tx, &v);
                         }

@@ -36,6 +36,10 @@ def main():
                         default=None, help="CPU Engram replication mode (per_numa_vmm uses 2MB HOST_NUMA VMM + POSIX FD)")
     parser.add_argument("--sm120-opt-profile", action="store_true",
                         help="opt-in verified SM120 optimization bundle (opt engine only; keeps baseline untouched)")
+    parser.add_argument("--oasp-kv-pin", action="store_true",
+                        help="enable SGLang physical RadixCache KV pin endpoints for OASP (opt engine only)")
+    parser.add_argument("--max-total-tokens", type=int,
+                        help="optional KV cache token cap (e.g., for controlled multi-tenant KV pressure tests)")
     parser.add_argument("--static-memory", type=float, choices=[0.7,0.75,0.8,0.82,0.85,0.88,0.9,0.92])
     parser.add_argument("--dev-4gpu", action="store_true",
                         help="non-submission 4-GPU dev mode (TP4/EP4 on intact NUMA-0 GPU 0..3; default stays TP8/EP8)")
@@ -121,7 +125,8 @@ def main():
     elif args.interleave_min_bs:
         parser.error("missing interleave interval")
     for k,v in (("--max-prefill-tokens",args.max_prefill_tokens),("--max-running-requests",args.running),
-                ("--mem-fraction-static",args.static_memory),("--cuda-graph-max-bs-decode",args.decode_bs)):
+                ("--mem-fraction-static",args.static_memory),("--cuda-graph-max-bs-decode",args.decode_bs),
+                ("--max-total-tokens",args.max_total_tokens)):
         if v is not None:
             flags[k]=str(v)
     flags["--cuda-graph-max-bs-prefill"]=str(rank_chunk)
@@ -144,7 +149,7 @@ def main():
     else:
         env["NCCL_P2P_LEVEL"]=args.p2p_level
     env["PYTHONPATH"] = str(engine / "python")
-    if args.dev_4gpu and os.environ.get("OMX_EXTRA_PYTHONPATH"):
+    if os.environ.get("OMX_EXTRA_PYTHONPATH"):
         env["PYTHONPATH"] += os.pathsep + os.environ["OMX_EXTRA_PYTHONPATH"]
     if args.engine == "cross":
         work = common.ROOT.parent / ".phase1"
@@ -155,7 +160,7 @@ def main():
             parser.error("cross requires an isolated orjson import")
         env["PYTHONPATH"] += os.pathsep + str(deps)
     env.pop("OMINIX_PACKED_GATE",None)
-    if args.engine == "base" and (args.packed_gate or args.ipc or args.p2p_read or args.sm120_opt_profile or args.engram_replication == "per_numa_vmm"):
+    if args.engine == "base" and (args.packed_gate or args.ipc or args.p2p_read or args.sm120_opt_profile or args.oasp_kv_pin or args.engram_replication == "per_numa_vmm"):
         parser.error("B0 cannot load candidate options")
     # Clear opt-in SM120 env flags so trials never inherit stale shell overrides.
     for name in (
@@ -171,6 +176,8 @@ def main():
         "SGLANG_ENABLE_OASP_KV_PIN",
     ):
         env.pop(name, None)
+    if args.oasp_kv_pin:
+        env["SGLANG_ENABLE_OASP_KV_PIN"] = "1"
     if args.sm120_opt_profile:
         env["SGLANG_ENABLE_MAXQ_SERVER_CONFIG_FALLBACK"] = "1"
         env["SGLANG_OPT_SM120_MHC_BF16X3"] = "1"

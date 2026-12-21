@@ -85,6 +85,62 @@ impl Sglang {
         ))
     }
 
+    fn enable_thinking(generation: &Value) -> bool {
+        matches!(
+            generation["reasoning_effort"].as_str(),
+            Some("low" | "medium" | "high")
+        )
+    }
+
+    pub async fn kv_pin_stats(&self) -> Result<Value> {
+        let resp: Value = self
+            .http
+            .get(self.origin.join("internal/kv/pin_stats")?)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        Ok(resp)
+    }
+
+    pub async fn warm_kv(
+        &self,
+        rid: &str,
+        principal: &str,
+        epoch: &str,
+        messages: &[Value],
+        tools: &[Value],
+        enable_thinking: bool,
+    ) -> Result<Value> {
+        let salt = self.cache_salt(epoch, principal)?;
+        let mut body = json!({
+            "model": self.model,
+            "rid": rid,
+            "cache_salt": salt,
+            "messages": messages,
+            "max_tokens": 1,
+            "temperature": 0.0,
+            "chat_template_kwargs": {"enable_thinking": enable_thinking},
+            "stream": false,
+        });
+        if !tools.is_empty() {
+            body["tools"] = json!(tools);
+        }
+        let resp: Value = self
+            .http
+            .post(self.origin.join("v1/chat/completions")?)
+            .json(&body)
+            .timeout(Duration::from_secs(120))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        Ok(resp)
+    }
+
     pub async fn pin_kv(
         &self,
         ctx_id: &str,
@@ -93,6 +149,7 @@ impl Sglang {
         messages: &[Value],
         tools: &[Value],
         ttl_ms: u64,
+        enable_thinking: bool,
     ) -> Result<Value> {
         let salt = self.cache_salt(epoch, principal)?;
         let mut body = json!({
@@ -101,6 +158,7 @@ impl Sglang {
             "cache_salt": salt,
             "messages": messages,
             "ttl_ms": ttl_ms,
+            "chat_template_kwargs": {"enable_thinking": enable_thinking},
         });
         if !tools.is_empty() {
             body["tools"] = json!(tools);
@@ -181,11 +239,12 @@ impl Sglang {
         // One opaque namespace per gateway epoch, principal and model. Never use
         // a caller-provided request ID or namespace to route cancellation or KV.
         let salt = self.cache_salt(epoch, principal)?;
+        let enable_thinking = Self::enable_thinking(generation);
         let tools = crate::tools::declarations(&generation["tools"])?;
         let mut calls = crate::tools::Calls::default();
         let mut body = json!({"model":self.model,"rid":rid,"cache_salt":salt,
                 "messages":messages,"max_tokens":max,"temperature":0.0,
-                "chat_template_kwargs":{"enable_thinking":false},
+                "chat_template_kwargs":{"enable_thinking":enable_thinking},
                 "stream":true,"stream_options":{"include_usage":true}});
         if !tools.is_empty() {
             body["tools"] = json!(tools);
@@ -251,10 +310,12 @@ impl Sglang {
                         ensure!(reason.is_none(), "tool delta after finish");
                         calls.push(&d["tool_calls"])?;
                     }
-                    ensure!(
-                        d["reasoning_content"].as_str().unwrap_or("").is_empty(),
-                        "unexpected reasoning on chat backend"
-                    );
+                    if !enable_thinking {
+                        ensure!(
+                            d["reasoning_content"].as_str().unwrap_or("").is_empty(),
+                            "unexpected reasoning on chat backend"
+                        );
+                    }
                     if let Some(piece) = d["content"].as_str().filter(|s| !s.is_empty()) {
                         ensure!(reason.is_none(), "content after finish");
                         text.push_str(piece);

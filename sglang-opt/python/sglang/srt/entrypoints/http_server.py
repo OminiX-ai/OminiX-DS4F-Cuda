@@ -1739,75 +1739,176 @@ async def abort_request(obj: Annotated[AbortReq, Body()], request: Request):
         return _create_error_response(e)
 
 
-def _get_oasp_kv_pin_manager():
-    if not envs.SGLANG_ENABLE_OASP_KV_PIN.get():
-        return None
-    mgr = getattr(_global_state, "oasp_kv_pin_manager", None)
-    if mgr is None:
-        from sglang.srt.mem_cache.kv_pin_manager import KvPinManager
+def _oasp_kv_pin_enabled() -> bool:
+    return bool(envs.SGLANG_ENABLE_OASP_KV_PIN.get())
 
-        # Use RadixCache if exposed in-process, else a lightweight lease tracker
-        # bounded by max_req_input_len so HTTP gateway integration works cleanly.
-        tm = getattr(_global_state, "tokenizer_manager", None)
-        radix = getattr(tm, "radix_cache", None)
-        max_tokens = int(getattr(tm, "max_req_input_len", 32768) or 32768) * 4
-        mgr = KvPinManager(radix, max_pinned_tokens=max_tokens)
-        _global_state.oasp_kv_pin_manager = mgr
-    return mgr
+
+def _aggregate_oasp_kv_stats(replies: list[dict]) -> dict:
+    if not replies:
+        return {
+            "ok": True,
+            "oasp_native": False,
+            "active_pins": 0,
+            "pinned_tokens": 0,
+            "max_pinned_tokens": 0,
+            "replicas": [],
+        }
+    active_pins = sum(int(r.get("active_pins", 0) or 0) for r in replies)
+    pinned_tokens = sum(int(r.get("pinned_tokens", 0) or 0) for r in replies)
+    max_pinned = sum(int(r.get("max_pinned_tokens", 0) or 0) for r in replies)
+    evictable = sum(int(r.get("evictable_tokens", 0) or 0) for r in replies)
+    protected = sum(int(r.get("protected_tokens", 0) or 0) for r in replies)
+    total_kv = sum(int(r.get("total_kv_tokens", 0) or 0) for r in replies)
+    replicas = [
+        {
+            "dp_idx": int(r.get("dp_idx", i)),
+            "pinned_contexts": int(r.get("active_pins", 0) or 0),
+            "pinned_tokens": int(r.get("pinned_tokens", 0) or 0),
+            "max_pinned_tokens": int(r.get("max_pinned_tokens", 0) or 0),
+            "evictable_tokens": r.get("evictable_tokens"),
+            "protected_tokens": r.get("protected_tokens"),
+            "total_kv_tokens": r.get("total_kv_tokens"),
+        }
+        for i, r in enumerate(replies)
+    ]
+    return {
+        "ok": True,
+        "oasp_native": any(bool(r.get("oasp_native", False)) for r in replies),
+        "active_pins": active_pins,
+        "pinned_tokens": pinned_tokens,
+        "max_pinned_tokens": max_pinned,
+        "default_ttl_ms": int(replies[0].get("default_ttl_ms", 60_000)),
+        "max_ttl_ms": int(replies[0].get("max_ttl_ms", 600_000)),
+        "evictable_tokens": evictable,
+        "protected_tokens": protected,
+        "total_kv_tokens": total_kv,
+        "replicas": replicas,
+    }
+
+
+async def _tokenize_for_oasp_pin(request: Request, body: dict) -> list[int]:
+    token_ids = body.get("token_ids")
+    if isinstance(token_ids, list) and token_ids:
+        return [int(t) for t in token_ids]
+    messages = body.get("messages") or []
+    if not messages:
+        return []
+    serving_tok = getattr(request.app.state, "openai_serving_tokenize", None)
+    if serving_tok is not None:
+        tok_kwargs: dict = {
+            "model": body.get("model") or "default",
+            "messages": messages,
+            "chat_template_kwargs": body.get("chat_template_kwargs")
+            or {"enable_thinking": False},
+        }
+        if body.get("tools"):
+            tok_kwargs["tools"] = body["tools"]
+        try:
+            tok_resp = await serving_tok.handle_request(
+                TokenizeRequest(**tok_kwargs), request
+            )
+            if isinstance(tok_resp, ORJSONResponse):
+                payload = orjson.loads(tok_resp.body)
+            elif hasattr(tok_resp, "body"):
+                payload = json.loads(tok_resp.body)
+            elif hasattr(tok_resp, "model_dump"):
+                payload = tok_resp.model_dump()
+            else:
+                payload = {}
+            toks = payload.get("tokens")
+            if isinstance(toks, list) and toks:
+                return [int(t) for t in toks]
+        except Exception as e:
+            logger.warning("OASP kv pin tokenize via openai_serving_tokenize failed: %s", e)
+    tm = getattr(_global_state, "tokenizer_manager", None)
+    tokenizer = getattr(tm, "tokenizer", None)
+    if tokenizer is not None:
+        try:
+            text = tokenizer.apply_chat_template(
+                messages,
+                tokenize=False,
+                add_generation_prompt=False,
+                **(body.get("chat_template_kwargs") or {"enable_thinking": False}),
+            )
+            return [int(t) for t in tokenizer.encode(text, add_special_tokens=False)]
+        except Exception:
+            pass
+    return []
 
 
 @app.get("/internal/kv/pin_stats")
+@app.get("/v1/oasp/kv/stats")
 async def internal_kv_pin_stats():
-    mgr = _get_oasp_kv_pin_manager()
-    if mgr is None:
+    if not _oasp_kv_pin_enabled():
         return Response(status_code=HTTPStatus.NOT_FOUND)
-    return ORJSONResponse(mgr.stats())
+    from sglang.srt.managers.io_struct import OaspKvPinReqInput
+
+    tm = getattr(_global_state, "tokenizer_manager", None)
+    if tm is None or not hasattr(tm, "oasp_kv_pin"):
+        return ORJSONResponse(_aggregate_oasp_kv_stats([]))
+    now_ms = int(time.time() * 1000)
+    replies = await tm.oasp_kv_pin(OaspKvPinReqInput(action="stats", now_ms=now_ms))
+    return ORJSONResponse(_aggregate_oasp_kv_stats(replies))
 
 
 @app.post("/internal/kv/pin")
 async def internal_kv_pin(request: Request):
-    mgr = _get_oasp_kv_pin_manager()
-    if mgr is None:
+    if not _oasp_kv_pin_enabled():
         return Response(status_code=HTTPStatus.NOT_FOUND)
+    from sglang.srt.managers.io_struct import OaspKvPinReqInput
+
     body = await request.json()
     ctx_id = str(body.get("ctx_id", ""))
     salt = str(body.get("cache_salt", ""))
     ttl_ms = body.get("ttl_ms")
-    token_ids = body.get("token_ids")
-    if token_ids is None:
-        tm = getattr(_global_state, "tokenizer_manager", None)
-        tokenizer = getattr(tm, "tokenizer", None)
-        messages = body.get("messages") or []
-        if tokenizer is not None and messages:
-            try:
-                text = tokenizer.apply_chat_template(
-                    messages, tokenize=False, add_generation_prompt=False
-                )
-                token_ids = tokenizer.encode(text)
-            except Exception:
-                token_ids = []
-        else:
-            token_ids = []
+    token_ids = await _tokenize_for_oasp_pin(request, body)
     pin_key = f"{salt}:{ctx_id}" if salt else ctx_id
-    if mgr._cache is None:
+    tm = getattr(_global_state, "tokenizer_manager", None)
+    if tm is None or not hasattr(tm, "oasp_kv_pin"):
         return ORJSONResponse(
-            {"ok": False, "error": "radix_cache_unavailable_in_http_process", "ctx_id": ctx_id},
+            {"ok": False, "error": "radix_cache_unavailable", "ctx_id": ctx_id},
             status_code=HTTPStatus.SERVICE_UNAVAILABLE,
         )
-    res = mgr.pin(pin_key, token_ids, principal=salt, ctx_id=ctx_id, ttl_ms=ttl_ms)
-    return ORJSONResponse(res)
+    now_ms = int(time.time() * 1000)
+    replies = await tm.oasp_kv_pin(
+        OaspKvPinReqInput(
+            action="pin",
+            pin_key=pin_key,
+            token_ids=token_ids,
+            cache_salt=salt or None,
+            ctx_id=ctx_id,
+            principal=salt or "default",
+            ttl_ms=int(ttl_ms) if ttl_ms is not None else None,
+            now_ms=now_ms,
+        )
+    )
+    ok_replies = [r for r in replies if r.get("ok")]
+    if ok_replies:
+        best = max(ok_replies, key=lambda r: int(r.get("pinned_tokens", 0) or 0))
+        return ORJSONResponse(best)
+    return ORJSONResponse(replies[0] if replies else {"ok": False, "error": "no_scheduler_reply"})
 
 
 @app.post("/internal/kv/unpin")
 async def internal_kv_unpin(request: Request):
-    mgr = _get_oasp_kv_pin_manager()
-    if mgr is None:
+    if not _oasp_kv_pin_enabled():
         return Response(status_code=HTTPStatus.NOT_FOUND)
+    from sglang.srt.managers.io_struct import OaspKvPinReqInput
+
     body = await request.json()
     ctx_id = str(body.get("ctx_id", ""))
     salt = str(body.get("cache_salt", ""))
     pin_key = f"{salt}:{ctx_id}" if salt else ctx_id
-    return ORJSONResponse(mgr.unpin(pin_key))
+    tm = getattr(_global_state, "tokenizer_manager", None)
+    if tm is None or not hasattr(tm, "oasp_kv_pin"):
+        return ORJSONResponse({"ok": True, "pin_key": pin_key, "released": False, "freed_tokens": 0})
+    now_ms = int(time.time() * 1000)
+    replies = await tm.oasp_kv_pin(
+        OaspKvPinReqInput(action="unpin", pin_key=pin_key, ctx_id=ctx_id, now_ms=now_ms)
+    )
+    released = any(bool(r.get("released")) for r in replies)
+    freed = sum(int(r.get("freed_tokens", 0) or 0) for r in replies)
+    return ORJSONResponse({"ok": True, "pin_key": pin_key, "released": released, "freed_tokens": freed})
 
 
 @app.post("/parse_function_call")
