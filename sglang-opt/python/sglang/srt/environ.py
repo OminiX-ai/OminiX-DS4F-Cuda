@@ -2071,6 +2071,9 @@ class Envs:
     # NUMA and CPU affinity
     # ===================================================================
     SGLANG_SET_CPU_AFFINITY = EnvBool(False)
+    # Allow RTX PRO 6000 Blackwell Max-Q/Workstation SKUs to fall back to
+    # Server_Edition FP8 GEMM JSON configs when an exact SKU file is absent.
+    SGLANG_ENABLE_MAXQ_SERVER_CONFIG_FALLBACK = EnvBool(False)
     SGLANG_NUMA_BIND_V2 = EnvBool(True)
     SGLANG_AUTO_NUMA_BIND = EnvBool(True)
     SGLANG_CRASH_ON_NUMA_BIND_FAILURE = EnvBool(False)
@@ -2157,6 +2160,26 @@ class Envs:
 
     # Kernels and indexer
     SGLANG_OPT_DEEPGEMM_HC_PRENORM = EnvBool(True)
+    # SM120 pure-Triton BF16x3 compensated mHC projection (M <= 65536) with
+    # 188-SM adaptive split-K grid and contiguous packed reduce-sinkhorn buffer.
+    SGLANG_OPT_SM120_MHC_BF16X3 = EnvBool(False)
+    SGLANG_OPT_SM120_MHC_BF16X3_MIN_TOKENS = EnvInt(1)
+    # Allow mhc_post_combine_norm_prefill for M in (2048, 65536] and attn_dp_size >= 1.
+    SGLANG_OPT_SM120_MHC_DP_PREFILL_FUSION = EnvBool(False)
+    # SM120: keep V4.1 [32, 32] UE8M0 wo_a weights in native FP8 (saving ~1.28 GiB/GPU)
+    # and run Swap-AB Triton MXFP8 GEMM with fused wo_b 128x4 swizzled scale epilogue.
+    SGLANG_OPT_SM120_WOA_BMM_MXFP8 = EnvBool(False)
+    SGLANG_OPT_SM120_WOA_TRITON_MXFP8 = EnvBool(False)
+    # SM120: opt-in MXFP8 target lm_head reusing lm_head._mxfp8_weight_cache (zero extra VRAM).
+    SGLANG_OPT_SM120_TARGET_LM_HEAD_MXFP8 = EnvBool(False)
+    # OASP: opt-in internal /internal/kv/{pin,unpin,pin_stats} endpoints for physical KV pinning.
+    SGLANG_ENABLE_OASP_KV_PIN = EnvBool(False)
+    # SM120 routed-MXFP8 gather + fused pack/unpack+128x4 swizzle (strictly opt-in).
+    SGLANG_ENABLE_SM120_ROUTED_MXFP8_GATHER = EnvBool(False)
+    SGLANG_ENABLE_SM120_ROUTED_MXFP8_GATHER_PREFILL = EnvBool(False)
+    SGLANG_SM120_ROUTED_MXFP8_MIN_ROWS = EnvInt(64)
+    SGLANG_SM120_ROUTED_MXFP8_FUSED_PACK = EnvBool(False)
+    SGLANG_SM120_HIER_PREFILL_AG = EnvBool(False)
     SGLANG_OPT_USE_TILELANG_MHC_PRE = EnvBool(True)
     SGLANG_OPT_USE_TILELANG_MHC_POST = EnvBool(True)
     SGLANG_OPT_USE_FLASHINFER_MHC = EnvBool(False)

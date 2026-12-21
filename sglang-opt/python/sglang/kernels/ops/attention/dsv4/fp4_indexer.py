@@ -638,7 +638,7 @@ def fp4_index_logits_paged(
         and batch % rows_per_request == 0
         and heads == 32
         and candidate_mask is None
-        and current_arch().is_sm(9)
+        and (current_arch().is_sm(9) or current_arch().is_sm(12))
     ):
         groups = batch // rows_per_request
         workers = min(

@@ -122,7 +122,9 @@ def main():
     ap.add_argument('--out')
     a = ap.parse_args()
     # same NCCL environment as the baseline engine (common.BASELINE_ENV)
-    os.environ.setdefault('NCCL_P2P_LEVEL', 'SYS')
+    os.environ.setdefault('NCCL_P2P_LEVEL', 'NODE')
+    os.environ.setdefault('NCCL_IB_DISABLE', '1')
+    os.environ.pop('NCCL_IB_HCA', None)
     os.environ.setdefault('NCCL_MIN_NCHANNELS', '16')
     with socket.socket() as s:
         s.bind(('127.0.0.1', 0))

@@ -33,6 +33,11 @@ from sglang.srt.layers.moe import (
     get_moe_ascend_ops_config,
     should_use_dp_reduce_scatterv,
 )
+from sglang.srt.models.deepseek_common.sm120_routed_mxfp8_gather import (
+    gather_sm120_routed_mxfp8,
+    gather_sm120_routed_mxfp8_varlen,
+    sm120_routed_mxfp8_gather_applies,
+)
 from sglang.srt.runtime_context import get_forward, get_parallel
 from sglang.srt.utils import get_bool_env_var, is_hip
 
@@ -43,7 +48,11 @@ SHARED_EXPERT_LOCAL = get_bool_env_var("SGLANG_DP_SHARED_EXPERT_LOCAL")
 def shared_expert_runs_locally(moe):
     """Whether the replicated shared expert can run before the DP gather."""
     return (
-        SHARED_EXPERT_LOCAL
+        (
+            SHARED_EXPERT_LOCAL
+            or envs.SGLANG_ENABLE_SM120_ROUTED_MXFP8_GATHER.get()
+            or envs.SGLANG_ENABLE_SM120_ROUTED_MXFP8_GATHER_PREFILL.get()
+        )
         and moe.shared_experts is not None
         and moe._shared_expert_tp1
     )
@@ -191,7 +200,23 @@ class MoeRowTransport(ComputeTransport):
                 _mask_dp_pad_rows(local_hidden_states, forward_batch)
             # self_attn has already reduced across attention TP, so these hidden
             # states are replicated and must not be summed by a partial gather.
-            dp_gather_replicate(hidden_states, local_hidden_states, forward_batch)
+            if sm120_routed_mxfp8_gather_applies(
+                moe,
+                local_hidden_states,
+                forward_batch,
+                hidden_states.shape[0],
+                do_shared_local,
+            ):
+                gather = (
+                    gather_sm120_routed_mxfp8
+                    if forward_batch.dp_padding_mode.is_max_len()
+                    else gather_sm120_routed_mxfp8_varlen
+                )
+                routed = gather(moe, local_hidden_states, forward_batch, input_ids)
+                hidden_states = routed.hidden_q
+                moe._routed_prequant = routed
+            else:
+                dp_gather_replicate(hidden_states, local_hidden_states, forward_batch)
         _a2a_scatter_chunks = None
         if _use_tp_attn_a2a_scatter:
             s, r = get_parallel().attn_tp_size, get_parallel().attn_tp_rank

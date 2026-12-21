@@ -2,240 +2,557 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
-<title>OminiX · DeepSeek-V4.1-Flash-1214 CUDA 优化规则与八卡验收计划</title>
+<title>OminiX · DeepSeek-V4.1-Flash-1214 从 L6 到 L1 的八卡 CUDA 优化方案</title>
 <style>
-:root{--ink:#112e33;--note:#476064;--muted:#596e71;--teal:#006d5b;--green:#86f4bd;--paper:#f6f8f5;--line:#d6e0dc;--mono:"SFMono-Regular",Consolas,monospace}
-*{box-sizing:border-box}html{scroll-padding-top:90px}
-body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft Yahei",sans-serif;-webkit-font-smoothing:antialiased}
-a{color:inherit;text-decoration:none}button,input{font:inherit;color:inherit}button{cursor:pointer;background:none;border:0}button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #d77927;outline-offset:4px}
-.wrap{max-width:1212px;margin:0 auto;padding-inline:38px}
-h1,h2,h3,p,ul,figure{margin:0}h1,h2,h3{line-height:1.26}
-header{background:#f6f8f5f7;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:10}
-.top,.wordmark,nav,.print,.row,.links,.diagram-top,.switch,.label,.status,.heading,.stage-tag,.next,.foot,.examples,.metric-line{display:flex;align-items:center}
-.top,.row,.diagram-top,.heading,.foot,.metric-line{justify-content:space-between}
-.top{height:72px}.wordmark{font-size:23px;font-weight:750;letter-spacing:-.8px;gap:10px}.wordmark span{letter-spacing:1px;font:600 13px var(--mono);margin-left:4px;color:var(--teal);border-left:1px solid #b7c8c0;padding-left:15px}
-nav{gap:34px;color:var(--note);font-size:14px;font-weight:550}nav a:hover,nav a[aria-current]{color:var(--teal);text-decoration:underline;text-underline-offset:8px}
-.print,.light{border:1px solid #bacac4;background:transparent;border-radius:8px;padding:7px 15px;gap:8px;font-size:14px;font-weight:600}
-.print:hover,.light:hover{background:#e2efe9}
-.hero{display:grid;grid-template-columns:.93fr 1.15fr;align-items:center;gap:44px;padding-block:62px 68px}
-.label,.sectionid,.num,.tag,.diagram-top b,.stage-tag,.foot small{font:600 12px/1.45 var(--mono);letter-spacing:1px;color:var(--teal)}
-.label{gap:10px;font-size:13px;letter-spacing:.3px}.label:before{content:"";width:27px;height:2px;background:var(--teal)}
-h1{font-size:clamp(48px,4.65vw,68px);font-weight:720;line-height:1.13;margin:20px 0 23px;letter-spacing:-2.4px}h1 span{display:block;color:var(--teal)}
-.lead{max-width:445px;font-size:17px;color:var(--note);line-height:1.85}.links{gap:15px;margin:28px 0 19px}.primary{display:inline-flex;align-items:center;gap:17px;background:var(--ink);color:white;font-size:15px;font-weight:600;padding:11px 20px;border-radius:9px}.primary:hover{background:#006d5b}.primary svg{color:var(--green)}.links .light{padding:11px 18px;font-size:15px;line-height:1.6}.status{color:var(--muted);font-size:13px;gap:10px}.status:before{content:"";width:7px;height:7px;background:#be7f30;border-radius:100%}
-.diagram{position:relative;background:#0a2d31;color:#e1f0eb;overflow:hidden;border:1px solid #183e42;border-radius:20px;box-shadow:0 14px 36px #0f343514}
-.diagram-top{padding:20px 23px 18px;gap:8px}.diagram-top b{color:#adcdcc;letter-spacing:1.6px;display:flex;align-items:center;gap:9px}.diagram-top b:before{content:"";height:10px;width:10px;background:repeating-linear-gradient(90deg,#80d5af 0 2px,transparent 2px 4px)}
-.switch{border:1px solid #3c6362;background:#0c242a;border-radius:8px;padding:3px;gap:3px}.switch button{color:#b9d7d4;padding:6px 12px;font-size:13px;line-height:1.4;border-radius:5px;font-weight:600;white-space:nowrap}.switch button[aria-pressed=true]{background:var(--green);color:#113a37}
-.fabric{background-image:radial-gradient(#59868055 .8px, transparent .9px);background-size:14px 14px;border-block:1px solid #284c4d;background-color:#0e3438}
-.fabric svg{display:block;width:100%;height:auto;font-family:var(--mono)}.diagram figcaption{display:flex;align-items:flex-start;gap:14px;min-height:81px;padding:16px 23px;line-height:1.65;font-size:14px;color:#ccdedc}.diagram figcaption span{color:#9cf0c4;white-space:nowrap;font-weight:600}
-.block{border-top:1px solid var(--line);padding-block:53px 64px}
-.heading{align-items:end;gap:25px;margin-bottom:27px}.sectionid{letter-spacing:1.65px;margin-bottom:11px}h2{font-size:clamp(27px,2.75vw,36px);letter-spacing:-.9px}.heading p{font-size:15px;color:var(--note);max-width:430px}
-.ownership{display:grid;grid-template-columns:1fr 1fr 1fr;gap:17px}.repo{display:flex;flex-direction:column;background:#fff;border:1px solid var(--line);border-radius:15px;padding:24px 25px 21px}.repo.focus{background:#e5f4ec;border-color:#beded2}
-.glyph{display:grid;place-items:center;height:43px;width:43px;border:1px solid #cfe4da;border-radius:11px;background:#edf7f1;color:#007960}.focus .glyph{background:#0d6559;border-color:#0d6559;color:#c5ffe1}.repo:last-child .glyph{color:#3e6484;background:#eaf1f7;border-color:#d7e2eb}
-.repo svg{height:26px;width:26px}.tag{font-size:11px;color:var(--muted);font-weight:500}
-.repo h3{font-size:21px;margin:22px 0 5px}.repo code{font:600 13px/1.6 var(--mono);letter-spacing:-.4px;color:var(--teal);overflow-wrap:anywhere}
-.repo p{margin:14px 0 18px;font-size:15px;color:var(--note);flex-grow:1}.deliver{padding-top:15px;border-top:1px solid #163d3821;font-size:13px;line-height:1.7}.deliver b{margin-right:10px;color:var(--teal)}
-#road{background:#fff;border-block:1px solid var(--line)}#road .block{border:0}
-.work{display:grid;grid-template-columns:.86fr 1.74fr;gap:26px;align-items:stretch}
-.stage-menu{display:flex;flex-direction:column;gap:5px}
-.stage-menu button{display:flex;align-items:center;text-align:left;justify-content:space-between;gap:14px;border-radius:9px;padding:11px 16px;color:var(--note);font-weight:520;font-size:16px}
-.stage-menu button:after{content:"→";color:#6b8481;margin-left:auto}.stage-menu button:hover{background:#eef5f2}
-.stage-menu button[aria-pressed=true]{background:var(--ink);color:white}
-.stage-menu button[aria-pressed=true] .num,.stage-menu button[aria-pressed=true]:after{color:var(--green)}.num{font-size:13px}
-.stage{border:1px solid var(--line);background:var(--paper);border-radius:16px;padding:30px 35px;min-height:100%}
-.stage-tag{gap:10px;font-size:13px}h3{font-size:21px}.stage h3{font-size:26px;letter-spacing:-.5px;margin:14px 0 10px}
-.stage p,.stage li{color:var(--note);font-size:15px}.stage ul{padding:6px 0 0 20px;line-height:1.8}.stage li{margin:4px 0}.stage li::marker{color:var(--teal)}.result{display:grid;grid-template-columns:5em 1fr;font-size:14px;margin-top:18px;padding:14px 17px;border-left:3px solid var(--teal);background:#e4f1e9}.result strong{color:var(--teal)}.next{margin-top:16px;gap:10px;padding:4px 0;color:var(--teal);font-size:14px;font-weight:600}
-.review{display:grid;grid-template-columns:1.1fr 1fr;gap:26px}.measure{border-block:1px solid #b9cdc5}.pair{display:grid;grid-template-columns:92px 1fr;gap:15px;align-items:start;padding:20px 0}.pair+.pair{border-top:1px solid var(--line)}.pair strong{font:600 14px var(--mono);white-space:nowrap;color:var(--teal);margin-top:4px}.pair p{font-size:14px;line-height:1.65;color:var(--note);margin-top:6px}.pair h3{font-size:18px}
-.math{background:white;border:1px solid var(--line);border-radius:15px;padding:25px 27px}.math h3{font-size:20px}.example-tag{font-size:12px;padding:3px 9px;color:#855011;background:#fff2da;border-radius:5px}
-.examples{gap:14px;margin:20px 0}.examples label{flex:1;color:var(--note);font-size:13px;min-width:0}.examples input{width:100%;margin-top:7px;border:1px solid #b2c6be;background:var(--paper);border-radius:8px;padding:8px 12px;font:600 21px var(--mono);color:var(--ink)}.metric-line{gap:10px;border-top:1px solid var(--line);padding:15px 0 7px}.metric-line output{font:600 30px var(--mono);color:var(--teal)}.metric-line span{font-size:14px;color:var(--note)}
-#formula,.math p,.note{color:var(--note);font-size:14px}#formula{font:13px/1.65 var(--mono);overflow-wrap:anywhere}.math p{margin-top:13px}.note{margin:20px 0 0}
-.discuss{background:#0d3538;color:#effaf5}.discuss .block{border-top:none;padding-block:46px}.discuss .sectionid{color:var(--green)}.questions{display:grid;grid-template-columns:repeat(3,1fr);gap:28px;margin-top:24px}.questions article{padding-top:14px;border-top:1px solid #416362}.questions h3{font-size:17px;line-height:1.6;color:#f0faf6}.questions p{font-size:14px;color:#bdcfcd;margin-top:8px}.foot{gap:14px;padding-block:22px;color:var(--note);font-size:13px}.foot small{font-size:11px;letter-spacing:.4px}
-[hidden]{display:none!important}
-@media(max-width:1020px){.wrap{padding-inline:27px}.hero{gap:26px}.repo{padding:20px}.diagram-top{padding:14px}.diagram figcaption{padding:14px 17px}.hero h1{font-size:49px}.lead{font-size:16px}.stage{padding:24px}.heading p{max-width:350px}.math{padding:21px}.ownership{gap:12px}.repo code{font-size:12px}.stage-menu button{padding:12px}}
-@media(max-width:860px){.hero{grid-template-columns:1fr;padding-block:38px}.hero h1{font-size:46px;margin-block:15px}.hero h1 span{display:inline;margin-left:.19em}.lead{max-width:620px}.links{margin:18px 0 14px}.diagram{max-width:640px;width:100%;margin:auto}.heading{display:block}.heading p{margin-top:12px;max-width:650px}.ownership,.questions,.review,.work{grid-template-columns:1fr}.repo h3{margin-top:14px}.repo p{margin-block:12px}.block{padding-block:36px}.repo code{font-size:14px}.stage-menu{display:grid;grid-template-columns:repeat(3,1fr)}.stage-menu button{font-size:14px;padding:9px;gap:8px}.stage-menu button:after{display:none}.work{gap:12px}.print{padding:5px 10px}nav{gap:20px}.wordmark span{display:none}}
-@media(max-width:620px){html{scroll-padding-top:115px}.wrap{padding-inline:19px}.top{height:auto;flex-wrap:wrap;padding-top:11px}.wordmark{font-size:21px}.wordmark span{display:block}nav{order:3;justify-content:space-between;width:100%;padding:10px 0 12px;font-size:13px;gap:5px}.hero{padding-block:31px 34px}.hero h1{font-size:42px;letter-spacing:-1.4px}.hero h1 span{display:block;margin:1px 0 0}.primary,.links .light{padding:10px 14px;font-size:14px}.lead{font-size:15px}.label{font-size:12px}.diagram-top{padding:12px;gap:4px}.diagram-top b{font-size:10px;letter-spacing:1px}.switch button{font-size:12px;padding:5px 8px}.diagram figcaption{font-size:13px;min-height:0;display:block;padding:13px}.diagram figcaption span{margin-right:8px}.diagram{border-radius:15px}.stage-menu{grid-template-columns:repeat(2,1fr)}.stage-menu button{font-size:13px}.stage{padding:19px}.stage h3{font-size:21px}.result{display:block}.result strong{display:block;margin-bottom:5px}.stage p,.stage li{font-size:14px}.pair{grid-template-columns:74px 1fr;gap:10px}.pair strong{font-size:13px}.example-tag{white-space:nowrap}.math{padding:18px}.math h3{font-size:18px}.foot{display:block}.foot small{display:block;margin-top:8px}.repo p{font-size:14px}.questions{gap:18px}.status{font-size:12px}.heading{margin-bottom:18px}.examples input{font-size:18px}}
-</style>
-<style>
-.topics{margin-top:18px;background:white;border:1px solid var(--line);border-radius:12px;padding:0 22px}
-.topics summary{display:flex;cursor:pointer;justify-content:space-between;align-items:center;gap:8px;font-size:16px;font-weight:600;padding:16px 0;color:var(--teal)}
-.topics summary::-webkit-details-marker{display:none}.topics summary:after{content:"＋";font-size:21px;line-height:1}.topics[open] summary:after{content:"−"}
-.hint{display:grid;grid-template-columns:1fr 1fr;gap:18px 30px;border-top:1px solid var(--line);padding:19px 0}
-.hint h3{font-size:16px}.hint p,.source{color:var(--note);font-size:14px;line-height:1.7;margin-top:6px}
-.source{border-top:1px solid var(--line);padding:13px 0;margin-top:0;font-size:13px;overflow-wrap:anywhere}
-@media(max-width:700px){.hint{grid-template-columns:1fr}.topics{padding:0 16px}.topics summary{font-size:15px}}
-@page{size:A4;margin:13mm}
+:root{--ink:#122f36;--dim:#49636a;--teal:#006b61;--mint:#91f2cc;--hint:#e3f5ed;--line:#ceded9;--paper:#fff;--sand:#fff2df;--amber:#93470b;--mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;--w:1280px;--pad:clamp(24px,3.4vw,54px)}
+*{box-sizing:border-box}body{margin:0;background:#edf2ef;color:var(--ink);font:clamp(15px,1.08vw,18px)/1.58 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}button,select,summary{cursor:pointer}button{background:none;border:0;padding:0}button:disabled{opacity:.36;cursor:default}
+a{color:var(--teal);text-underline-offset:4px;text-decoration-color:#99bfb4;overflow-wrap:anywhere}a:hover{text-decoration-color:currentColor}a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #e5953e;outline-offset:4px}a,button,input,select{touch-action:manipulation}
+h1,h2,h3,h4,p,figure,ol,ul{margin:0}h1,h2,h3,h4{line-height:1.26}h2{font-size:clamp(27px,2.45vw,38px);letter-spacing:-.025em}h3{font-size:1.18em}h4{font-size:1.03em}
+code,.mono,.num{font-family:var(--mono);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}code{font-size:.92em}b,strong{font-weight:680}small,.small{font-size:.86em;line-height:1.55;color:var(--dim)}
+.wrap{width:min(var(--w),calc(100% - 5.6vw));margin:auto}
+header{position:sticky;z-index:5;top:0;background:#edf2eff5;backdrop-filter:blur(14px)}
+.bar,.brand,.tools,.row,.steps,.actions,.tagline{display:flex;align-items:center;gap:12px}.bar,.row{justify-content:space-between}
+.bar{height:72px}.brand{font-size:18px;letter-spacing:-.4px;font-weight:760}.brand svg{width:31px}.brand .sub{font-family:var(--mono);font-size:.72em;letter-spacing:.045em;border-left:1px solid #a5b9b3;padding-left:14px;color:var(--dim)}
+.tools{gap:5px}.btn{display:inline-flex;gap:7px;justify-content:center;align-items:center;padding:8px 14px;border:1px solid #bdcec9;background:#ffffffaf;border-radius:8px;font-weight:570;font-size:14px}
+.btn:hover:not(:disabled),.btn[aria-pressed=true]{border-color:var(--teal);color:var(--teal);background:#e0f7ed}.btn.solid{color:#fff;background:var(--teal);border-color:var(--teal)}.btn.solid:hover:not(:disabled){background:#004a46;color:white}.tools .btn{border-color:transparent;background:transparent}.tools .btn:hover{background:white}.tools svg{height:17px;width:17px}
+main{padding-bottom:16px}.page{scroll-margin-top:78px;margin-bottom:24px;border:1px solid #cfddd7;background:var(--paper);box-shadow:0 14px 32px -26px #122f3650;border-radius:20px;overflow:hidden;display:flex;flex-direction:column;padding:calc(var(--pad)*.81) var(--pad) 24px;gap:clamp(18px,1.6vw,26px);min-height:min(755px,calc(100svh - 155px))}
+.deck .page:not(.active){display:none}.deck .page{margin:0}.deck main{padding-bottom:0}.deck .pager{display:flex}.pager{display:none;min-height:74px;padding:12px 0;justify-content:space-between;align-items:center;gap:20px}
+.steps{gap:4px;flex:1;max-width:430px}.steps button{flex:1;min-width:10px;padding:12px 0}.steps button:before{display:block;content:"";height:5px;border-radius:3px;background:#c5d5cf}.steps .past:before{background:#84baaa}.steps button:hover:before,.steps [aria-current]:before{background:var(--teal)}
+#counter{font:600 14px var(--mono);color:var(--teal)}.where{display:flex;align-items:center;gap:14px;font-size:14px;font-weight:640}
+.kicker,.cap{display:flex;gap:10px;align-items:center;color:var(--teal);font-size:13px;font-weight:700;letter-spacing:.08em}.kicker{margin-bottom:10px}.kicker:before{content:"";width:26px;height:3px;background:currentColor}.kicker span{margin-left:auto;font:500 12px var(--mono);color:var(--dim);letter-spacing:.025em}
+.lead{color:var(--dim);font-size:1.035em;margin-top:10px;max-width:75em}.source{margin-top:auto;padding-top:13px;border-top:1px solid var(--line);font-size:13px;display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 18px;color:var(--dim)}
+.source span:first-child{font-weight:640}.source a{font-weight:540;text-decoration:none}.source a:after{content:" ›";font-size:13px}.source a:hover{text-decoration:underline}.source .right{margin-left:auto}
+.tag{display:inline-block;border-radius:5px;padding:4px 9px;font-size:12px;letter-spacing:.02em;line-height:1.4;font-weight:670;color:var(--teal);background:var(--hint);vertical-align:middle}.amber{background:var(--sand);color:var(--amber)}.plain{background:#edf1f4;color:#405769}
+.grid{display:grid;gap:clamp(12px,1.3vw,21px);align-items:stretch}.grid>*{min-width:0}.two{grid-template-columns:repeat(2,minmax(0,1fr))}.three{grid-template-columns:repeat(3,minmax(0,1fr))}.four{grid-template-columns:repeat(4,minmax(0,1fr))}.box{padding:20px;border:1px solid var(--line);border-radius:13px;background:#fff}.box p,.notes p{margin-top:8px;color:var(--dim)}.box h3+.line{margin-top:12px}.soft{background:#f1f7f4}.dark{background:var(--ink);color:#fff;border-color:var(--ink)}.dark p,.dark small,.dark .small{color:#d1e4e1}.dark strong,.dark .cap,.dark b{color:var(--mint)}
+.note{padding:14px 18px;border-radius:8px;background:var(--hint);color:#124c46;line-height:1.55}.note.warn{background:var(--sand);color:#733c10}.note b{margin-right:6px}.note a{color:inherit}
+.line{border-top:1px solid var(--line);padding-top:11px;margin-top:11px}.dark .line{border-color:#426165}
+
+.cover{padding:0;gap:0}.hero{background:#0c343a;color:white;display:grid;grid-template-columns:1.03fr 1fr;gap:4%;padding:var(--pad);align-items:center;flex:1}
+.hero .cap{font:620 14px var(--mono);color:var(--mint);letter-spacing:.13em}.hero h1{font-size:clamp(37px,3.65vw,58px);letter-spacing:-.035em;margin:21px 0 17px;font-weight:720;line-height:1.25}
+.hero h1 span{font:570 clamp(17px,1.6vw,24px)/1.5 var(--mono);display:block;letter-spacing:-.04em;color:#deeeec;margin-bottom:7px}
+.hero p{font-size:clamp(16px,1.25vw,20px);line-height:1.75;color:#d0e5e2;max-width:31em}.hero .tagline{margin-top:28px;font-size:13px;color:#bfdbd6;flex-wrap:wrap}
+.rack{border:1px solid #58817f;border-radius:14px;background:radial-gradient(#a4dbc017 1px,transparent 1px) 0 0/13px 13px,#103e41;padding:21px;position:relative;min-width:0}
+.cpu,.gpu,.linker,.nodes,.die{display:flex;align-items:center}.cpu,.gpu{justify-content:space-between;border-radius:7px}.cpu{padding:13px 17px;background:#194e50;border:1px solid #4f8883}.cpu span,.gpu span{color:#d7ece6;font-size:.87em}
+.linker{justify-content:center;gap:10px;font:600 12px var(--mono);height:44px;color:var(--mint)}.linker:before,.linker:after{content:"";height:100%;width:1px;background:#75b2a8}
+.gwrap{background:#0c3036;padding:14px 16px 16px;border:1px solid #5d918c;border-radius:8px}.nodes{gap:9px;margin-top:14px}.chipgroup{flex:1;background:#194b4d;border-radius:7px;padding:10px;border:1px solid #396967}.chipgroup .mono{display:block;font-size:12px;letter-spacing:.05em;color:#bbdfda;margin-bottom:7px}
+.chips{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.die{aspect-ratio:1;justify-content:center;border-radius:5px;background:#a1f0cd;color:#103e41;font:700 16px var(--mono);box-shadow:inset 0 0 0 3px #103e4115,inset 0 0 0 5px #acfcda}.via{font:600 12px var(--mono);color:#f8c489;text-align:center}.via:before{content:"↔";display:block;font-size:24px}
+
+.cover .source{margin:0 var(--pad);padding-bottom:19px}
+.layers{display:grid;grid-template-columns:1.4fr .95fr;gap:24px}.stack{display:grid;gap:4px}.layer{display:grid;grid-template-columns:56px 132px 1fr;gap:14px;align-items:center;border-radius:7px;padding:11px 15px;background:#edf3f5}
+.layer span,.guide-id{font:680 15px var(--mono);color:var(--teal)}.layer p{font-size:.94em;color:#39585d}.layer.g{background:#e5f4ed}.layer.k{background:var(--ink);color:white}.layer.k span{color:var(--mint)}.layer.k p{color:#dcf4eb}.bridge{text-align:center;font-size:13px;padding:7px;color:var(--teal);font-family:var(--mono)}
+.repo{display:grid;gap:10px;align-content:start}.repo h3{font:650 16px/1.4 var(--mono);overflow-wrap:anywhere}.repo p{font-size:.94em}.repo .box{padding:14px 18px}.repo h3 a{text-decoration:none}.listrow{display:grid;grid-template-columns:38px 1fr;gap:10px}.seq{display:grid;place-content:center;border:1px solid #a8c7bd;border-radius:50%;height:32px;width:32px;background:#f0faf5;color:var(--teal);font:650 14px var(--mono)}
+.listrow p{margin:5px 0 0;color:var(--dim)}.listrow+.listrow{margin-top:16px}.cards .cap{margin-bottom:10px}.cards h3{margin-bottom:9px}.cards p{font-size:.95em}.cards .box{display:flex;flex-direction:column}.cards .tail{margin-top:auto;padding-top:14px;font-size:.91em}.cards .tail b{display:block}
+dialog{color:inherit;border:1px solid var(--line);border-radius:17px;width:min(92vw,620px);padding:28px;max-height:88svh;box-shadow:0 24px 80px #051a2f40}dialog::backdrop{background:#06252eb0}dialog p{margin-top:14px}dialog h2{font-size:24px}dialog .row{margin-bottom:15px}.toc{display:grid;grid-template-columns:1fr 1fr;gap:8px}.toc a{color:var(--ink);text-decoration:none;padding:13px;font-size:15px;background:#eff5f2;border-radius:7px}.toc a:hover{background:var(--hint)}.toc span{font:600 13px var(--mono);color:var(--teal);margin-right:10px}
+.printonly,[hidden]{display:none!important}button svg{flex-shrink:0}.hint{color:var(--dim);font-size:.86em}
+.route-cover{padding:22px var(--pad) 24px}.route-cover .row{margin-bottom:15px}
+.route{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:20px}
+.route a{display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid #c3dcd1;color:var(--ink);background:#f2f8f5;border-radius:7px;position:relative;text-decoration:none;padding:10px 4px;font-size:.92em;font-weight:620}
+.route a span{color:var(--teal);font:700 1em var(--mono)}.route a[aria-current],.route a:hover{background:#0f4d4a;color:white;border-color:transparent}.route a[aria-current] span,.route a:hover span{color:var(--mint)}
+.route a+a:before{content:"→";position:absolute;right:100%;width:22px;text-align:center;top:50%;transform:translateY(-50%);font-size:15px;color:#507c72}
+.cover .route a{font-size:1em;flex-direction:column;gap:3px;padding:14px 4px}
+.cover .route a span{font-size:1.25em}.cover .route a:first-child{background:#0f4d4a;color:white}.cover .route a:first-child span{color:var(--mint)}
+.planbody{display:grid;grid-template-columns:minmax(0,1.56fr) minmax(0,1fr);gap:3.5%;flex:1;align-items:stretch}
+.trio{display:flex;flex-direction:column;justify-content:space-evenly;gap:12px}
+.trio .listrow{margin:0}.trio .listrow+.listrow{border-top:1px solid var(--line);padding-top:16px}
+.trio h3{font-size:1.14em}.trio p{font-size:1em;line-height:1.62}
+.scenario{display:flex;flex-direction:column;justify-content:center;padding:clamp(18px,1.8vw,29px);background:#10393d}
+.scenario h3{font-size:1.32em;margin:9px 0 15px}.scenario ol{padding:0 0 0 5px;list-style:none}
+.scenario li{padding:0 0 13px 19px;position:relative;display:grid;grid-template-columns:auto 1fr;gap:13px;font-size:.94em;color:#e0f0ed}
+.scenario li:last-child{padding-bottom:0}.scenario li:before{content:"";width:7px;height:7px;border-radius:50%;border:1px solid #abebd2;position:absolute;top:.46em;left:-4px;background:#0c383b;z-index:1}
+
+.scenario li:not(:last-child):after{content:"";width:1px;background:#83bbaf;position:absolute;top:.75em;height:100%;left:0}
+.scenario .line{font-size:.93em;padding-top:15px;margin-top:16px}
+.gate{display:flex;align-items:baseline;gap:14px}.gate b{white-space:nowrap}
+.wire{display:grid;grid-template-columns:1fr auto 1fr auto 1fr;gap:18px;align-items:center;background:var(--ink);color:white;border-radius:12px;padding:24px}
+.wire small{display:block;color:var(--mint);font:600 .91em var(--mono);margin-bottom:7px}.wire span{font-size:1.6em;color:var(--mint)}.wire>div{text-align:center}
+.cases,.tiers{flex:1}.cases .box,.tiers .box{justify-content:center}.cases .tail{border-top:1px solid var(--line);margin-top:20px;padding-top:13px}.cases .tail b{color:var(--teal);margin-bottom:4px}.cards h3{font-size:1.16em;margin:3px 0}
+.cards p{font-size:1em}.clauses{gap:4%}.clauses p{font-size:.96em;color:var(--dim);margin-top:7px}.clauses h3{font-size:1.08em}
+#scope .layers{margin:auto 0}.repo{align-content:stretch}.repo .box{display:flex;flex-direction:column;justify-content:center}
+#scope .note{margin-top:auto}#scope .source{margin-top:0}
+@media screen and (min-width:851px){
+ .deck .page:not(.cover){padding-top:clamp(20px,3.3vh,34px);padding-bottom:17px;gap:clamp(12px,2vh,21px)}
+ .deck .source{padding-top:10px}.deck .page{min-height:min(760px,calc(100svh - 134px))}
+ .deck .bar{height:64px}.deck .pager{min-height:64px;padding:9px 0}
+ .deck .lead{margin-top:8px}
+}
+@media screen and (min-width:851px) and (max-height:834px){
+ .deck{font-size:15px;line-height:1.5}
+ .deck .page{min-height:calc(100svh - 116px)}
+ .deck .page:not(.cover){padding:21px 32px 14px;gap:13px}
+ .deck .kicker{margin-bottom:6px}.deck .lead{margin-top:6px;font-size:1em}
+ .deck .bar{height:54px}.deck .pager{min-height:58px;padding:7px 0}
+ .deck .box{padding:15px 17px}.deck .note{padding:11px 14px}.deck h2{font-size:29px}
+ .deck .tagline{margin-top:20px}.deck .source{padding-top:9px}.deck .layer{padding:9px 13px}
+ .deck .trio .listrow+.listrow{padding-top:12px}.deck .hero{padding:32px var(--pad)}
+ .deck .route-cover{padding:18px var(--pad)}.deck .route-cover .row{margin-bottom:11px}
+}
+@media screen and (max-width:1149px) and (min-width:851px){
+ .deck{font-size:14px}.deck .page:not(.cover){padding:20px 22px 13px;gap:12px}
+ .deck .source{font-size:12px;gap:5px 10px}.deck .layer{padding:8px}
+ .box,.deck .box{padding:13px}.deck h2{font-size:26px}
+ .deck .kicker{margin-bottom:6px}.deck .box p{margin-top:6px}
+ .deck .note{padding:9px 12px}.grid{gap:10px}.layers{grid-template-columns:1.25fr 1fr;gap:14px}.layer{grid-template-columns:36px 105px 1fr;gap:8px;padding:10px}
+ .hero{grid-template-columns:1fr 1fr}.rack{padding:13px}.gwrap{padding:12px}.nodes{gap:6px}.chipgroup{padding:7px}.via{font-size:10px}.die{font-size:14px}
+ .route a{font-size:13px;gap:5px}.trio{gap:10px}.trio p{line-height:1.5}.scenario li{padding-bottom:10px}.scenario h3{margin:7px 0 11px}
+ .repo h3{font-size:14px}.planbody{gap:2%;grid-template-columns:1.45fr 1fr}.wire{padding:17px;gap:10px}
+}
+@media screen and (max-width:850px){
+ .wrap{width:calc(100% - 30px)}.hero,.layers,.two,.three,.planbody{grid-template-columns:1fr}.hero{gap:24px}
+ .hero .tagline{margin-top:15px}.hero h1{margin-top:15px}.stack{gap:6px}.layer{grid-template-columns:42px 110px 1fr}
+ .steps,.brand .sub,.hint.keys{display:none}.bar{height:58px}.box{padding:17px}.tools .btn{padding:7px 9px}
+ .pager{padding:9px 2px;min-height:58px}.intro{max-width:100%}.page{min-height:unset}.chipgroup{padding:11px}
+ .die{max-height:52px;width:100%;aspect-ratio:1.2}.rack{padding:17px}.cards .box{display:block}
+ .deck .pager{position:sticky;bottom:0;z-index:4;background:#edf2ef;box-shadow:0 -8px 18px #1638330d}
+ .source{font-size:13px}.cover .source{padding-bottom:17px}.cover .hero p{max-width:none}.source .right{display:none}
+ .planbody{gap:18px}.trio{gap:14px}.gate{display:block}.gate b{display:block;margin-bottom:6px}
+ .route{grid-template-columns:repeat(3,1fr);gap:6px 14px}.route a+a:before{width:16px}.route a:nth-child(4):before{content:none}
+ .route a{font-size:13px}.wire{grid-template-columns:1fr;gap:4px;padding:17px}.wire span{transform:rotate(90deg);justify-self:center;line-height:1.2}
+ .clauses{gap:19px}.cases .tail{margin-top:12px}.kicker span{display:none}
+}
+@media screen and (max-width:540px){
+ :root{--pad:17px}.page{padding-top:21px;padding-bottom:17px;border-radius:12px;gap:16px}.cover{padding:0;gap:0}
+ .hero h1{font-size:30px}.hero h1 span{font-size:16px}.hero{padding-top:26px;padding-bottom:20px}.hero p{font-size:15px}
+ .hero .cap{font-size:12px}.bar{height:54px}.brand{gap:6px;font-size:16px}.brand svg{width:24px}
+ .tools{gap:1px}.tools .btn{padding:6px 7px;font-size:13px}.tools svg{display:none}.wrap{width:calc(100% - 20px)}
+ .tagline{gap:7px}.kicker{font-size:12px}h2{font-size:24px}.source{font-size:12px;gap:7px 14px}.rack{padding:10px}
+ .cpu,.gpu{display:grid;gap:3px}.cpu{padding:9px 12px}.gwrap{padding:10px}.nodes{gap:4px}.chipgroup{padding:6px}
+ .chips{gap:3px}.die{font-size:12px}.via:before{font-size:18px}.layer{grid-template-columns:34px auto;gap:4px}
+ .layer p{grid-column:2}.where{gap:9px;font-size:13px}.actions{gap:6px}.btn{padding:6px 9px}
+ .tag{font-size:11px}.box{padding:14px}.note{padding:13px}.toc{grid-template-columns:1fr}.toc a{padding:10px}dialog{padding:19px}
+ .route a,.cover .route a{flex-direction:column;gap:2px;font-size:12px;padding:6px 0}.route-cover .row{flex-wrap:wrap;gap:3px}
+ .route-cover{padding:15px 14px}.route-cover .row{margin-bottom:10px}.route-cover .row h3{font-size:15px}
+ .listrow{grid-template-columns:28px 1fr;gap:9px}.seq{width:27px;height:27px;font-size:12px}.trio p{font-size:.96em}.trio h3{font-size:1.05em}
+ #current{max-width:29vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.scenario li{gap:10px}
+}
+@page{size:A4 landscape;margin:10mm}
 @media print{
-*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
-body{background:white;font-size:11pt}header{position:static}.top{height:45px;padding:0}.wrap{max-width:none;padding-inline:0}nav,.links,.switch,.print,.stage-menu,.next{display:none!important}
-.hero{grid-template-columns:41% 1fr;padding-block:25px;gap:20px}.hero h1{font-size:28pt}.hero h1 span{display:block;margin:0}.lead,.diagram figcaption,.repo p,.heading p,.pair p,.math p,.stage p,.stage li,.questions p,.note{font-size:9pt;line-height:1.5}.status{margin-top:13px}.diagram{box-shadow:none}.diagram-top{padding:10px 16px}.diagram figcaption{display:block;min-height:auto;padding:10px 15px}.diagram figcaption span{margin-right:8px}
-.block{padding-block:20px}.heading{display:block;margin-bottom:16px}.heading p{max-width:none;margin-top:8px}.ownership{display:grid;grid-template-columns:1fr;gap:9px}.repo{padding:12px 16px}.repo .row{display:none}.repo h3{font-size:13pt;margin:0}.repo code{font-size:9pt}.repo p{margin:4px 0}.deliver{padding-top:4px;font-size:9pt}
-#road,#review{break-before:page;border:none}#road .block,#review{padding-top:0}.work,.review{display:block}.stage[hidden]{display:block!important}.stage{background:white;padding:9px 0;min-height:0;border:0;border-top:1px solid var(--line);border-radius:0;break-inside:avoid}.stage h3,.stage-tag{display:inline;font-size:12pt}.stage-tag{margin-right:10px;font-size:9pt}.stage ul{padding-top:4px}.stage li{margin:0;line-height:1.4}.stage>p{display:none}.result{font-size:9pt;padding:3px 8px;margin-top:5px}.measure{margin-bottom:15px}.pair{padding:10px 0}.math{padding:14px 18px;break-inside:avoid}.examples{margin:8px 0}.examples input{font-size:13pt;padding:4px 10px}.metric-line{padding:6px 0}.metric-line output{font-size:19pt}.questions{grid-template-columns:repeat(3,1fr);gap:16px;margin-top:14px}.questions h3{font-size:11pt}.questions article{padding-top:8px}.discuss .block{padding:18px}.discuss{break-inside:avoid}.foot{font-size:8pt;padding-block:12px}.foot small{font-size:7pt}h2{font-size:19pt}}
-@media print{.topics{margin-top:10px;border:0;padding:0}.topics summary{font-size:11pt;padding:5px 0}.topics summary:after{display:none}.hint{grid-template-columns:1fr 1fr;gap:8px 18px;padding:8px 0}.hint h3{font-size:9pt}.hint p,.source{font-size:8pt;margin-top:2px;line-height:1.35}.source{padding:6px 0}}
+ *{print-color-adjust:exact;-webkit-print-color-adjust:exact}html,body{background:white;font-size:10.5pt;line-height:1.45}
+ header,.pager,.deck .pager,.tools,dialog{display:none!important}
+ .wrap{width:100%;max-width:none}main{padding:0}
+ .page,.deck .page:not(.active),.deck .page{display:flex!important;break-after:page;break-inside:avoid;border:0;box-shadow:none;min-height:182mm;border-radius:0;padding:3mm;margin:0;gap:4mm;overflow:visible}
+ .page:last-child{break-after:auto}.deck .page.cover,.deck .page.cover:not(.active),.page.cover{padding:0;gap:0}
+ .cover .source{padding:4mm 0;margin:0}.hero{padding:10mm;flex:1}.hero h1{font-size:29pt}.hero h1 span{font-size:14pt}.hero p{font-size:12pt}
+ .source{font-size:9pt;padding-top:2.5mm}.source a:after{content:none}.kicker{font-size:9pt;margin-bottom:6px}h2{font-size:20pt}
+ .box{padding:4mm}.note{padding:10px 13px}.lead{margin-top:6px}.gwrap{padding:12px}.box p{margin-top:6px}
+ .layers{grid-template-columns:1.25fr .95fr;gap:12px}.stack .layer{grid-template-columns:38px 100px 1fr;gap:9px;padding:8px 10px}
+ .route-cover{padding:6mm 3mm}.route a{font-size:9.5pt;gap:5px}.route a:after{content:none}.trio{gap:10px}.trio .listrow+.listrow{padding-top:12px}
+ .scenario{padding:5mm}.wire{padding:6mm}.cards .box{padding:4mm}
+}
+h1,h2,h3{text-wrap:balance}
+@media screen and (max-width:540px){.hint,.keys{display:none}.route a{line-height:1.5}.hero h1 span{letter-spacing:-.06em}}
+
+/* 统一流程、转层条件和分层执行页 */
+.method{display:grid;grid-template-columns:minmax(0,1.83fr) minmax(0,1fr);gap:2.4%;flex:1}
+.roadmap,.gate-list,.taskgrid{list-style:none;padding:0}
+.roadmap{display:grid;grid-template-rows:repeat(9,1fr);gap:6px}
+.roadmap li{position:relative;display:grid;grid-template-columns:34px minmax(12.5em,.93fr) 1.48fr;align-items:center;gap:11px;padding:6px 14px;background:#edf4f2;border-radius:8px}
+.roadmap li:nth-child(n+4){background:#e3f4ea}.roadmap li:nth-child(n+7){background:#e8eff4}
+.roadmap li>span,.taskgrid h3 span{display:inline-grid;place-items:center;border-radius:6px;background:#16564f;color:#effffa;font:650 14px/1 var(--mono);height:30px;width:32px}
+.roadmap li:nth-child(n+7)>span,.taskgrid li:nth-child(n+7) h3 span{background:#284d60}
+.roadmap li:not(:last-child):after{content:"↓";position:absolute;left:21px;bottom:-12px;font:650 15px/18px var(--mono);text-align:center;width:18px;border-radius:50%;z-index:1;color:#23695e;background:white}
+.roadmap p{font-size:.92em;color:var(--dim)}.roadmap b{font-size:.99em}
+.rules{display:grid;gap:14px;grid-template-rows:1fr auto}.rules .box{display:flex;flex-direction:column;justify-content:center;padding:21px 24px}
+.rules h3{font-size:1.4em;margin-top:7px}.rules p{margin-top:4px;line-height:1.53}.rules .line{margin-top:13px;padding-top:12px}.rules .note{font-size:.95em}
+.gate-list{flex:1;display:grid;gap:13px 16px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.gate-list li{display:grid;grid-template-columns:36px minmax(0,1fr);align-content:center;gap:12px;padding:14px 18px;border:1px solid var(--line);border-radius:12px}
+.gate-list .seq{background:#ebf7f0;border-radius:7px;font-size:14px}.gate-list h3{font-size:1.13em}.gate-list p{font-size:.96em;color:var(--dim);margin:7px 0}.gate-list small{display:block;color:var(--teal);font-weight:560;font-size:.87em}
+.taskgrid{display:grid;flex:1;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;border:1px solid #c3d9d1;border-radius:13px;overflow:hidden}
+.taskgrid li{padding:15px 20px;display:flex;flex-direction:column;justify-content:center}
+.taskgrid li:not(:nth-child(3n+1)){border-left:1px solid var(--line)}.taskgrid li:nth-child(n+4){border-top:1px solid var(--line)}
+.taskgrid li:nth-child(-n+3){background:#f1f8f4}.taskgrid li:nth-child(n+7){background:#eef4f7}
+.taskgrid h3{display:flex;gap:10px;align-items:center;font-size:1.04em}.taskgrid h3 span{font-size:13px;height:23px;width:29px}
+.taskgrid p{font-size:.99em;color:#33535a;margin-top:8px;line-height:1.55}.exercise .note b{flex-shrink:0}
+.detail .source a:first-of-type,.exercise .source a:last-of-type{font-weight:700}
+#menu{width:min(92vw,730px)}.toc a{padding:10px 12px}.toc a.active{background:#10433f;color:white}.toc a.active span{color:var(--mint)}
+@media screen and (min-width:851px) and (max-height:834px){
+ .taskgrid li{padding:11px 16px}.taskgrid p{margin-top:6px;line-height:1.48}.gate-list{gap:10px 12px}
+ .gate-list li{padding:10px 15px}.gate-list p{margin:5px 0}
+ .rules .line{padding-top:10px;margin-top:10px}.rules{gap:10px}
+ .roadmap li{gap:10px}.rules p{font-size:.96em}.toc a{padding:9px 12px}
+}
+@media screen and (min-width:851px) and (max-width:1149px){
+ .method{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:14px}.roadmap li{padding:5px 10px;grid-template-columns:30px 12.5em 1fr;gap:7px}
+ .roadmap li:not(:last-child):after{left:16px}.roadmap li>span{width:30px;height:27px}.roadmap p{font-size:.9em}
+ .taskgrid li{padding:10px 12px}.taskgrid p{font-size:.98em;margin-top:6px}.gate-list li{gap:8px;padding:10px 13px;grid-template-columns:31px 1fr}
+ .rules .box{padding:14px}.gate-list h3{font-size:1.08em}.rules .line{padding-top:8px;margin-top:8px}
+}
+@media screen and (max-width:850px){
+ .method,.gate-list,.taskgrid{grid-template-columns:1fr;gap:14px}.method{gap:19px}.rules{grid-template-rows:auto auto}
+ .roadmap{grid-template-rows:unset;gap:8px}.roadmap li{grid-template-columns:32px 1fr;gap:3px 12px;padding:12px 14px}.roadmap li>span{grid-row:span 2}
+ .roadmap p{grid-column:2}.roadmap li:not(:last-child):after{bottom:-13px}.rules .box{padding:19px}
+ .gate-list li{padding:15px;grid-template-columns:32px 1fr;gap:11px}.gate-list h3{font-size:1.07em}.gate-list p{font-size:1em}
+ .taskgrid{gap:0}.taskgrid li{padding:15px 17px}.taskgrid li:not(:nth-child(3n+1)){border-left:0}
+ .taskgrid li+li{border-top:1px solid var(--line)}.taskgrid p{margin-top:7px}
+ .source a{min-height:24px}
+}
+@media screen and (max-width:540px){
+ .toc a{padding:9px 12px}#menu .row{position:sticky;top:0;background:white;padding:5px 0 10px;margin-bottom:4px}
+ #menu{padding-top:0}.gate-list li{grid-template-columns:27px 1fr;padding:14px 12px}.gate-list .seq{font-size:12px}
+ .route-cover .row .small{font-size:12px}.roadmap b{font-size:.97em}
+}
 @media print{
-.ownership{display:grid;grid-template-columns:1fr 1fr 1fr;gap:9px}.repo{padding:11px}.repo h3{font-size:11pt}
-.repo code{font-size:7.2pt}.repo p,.deliver{font-size:8.3pt}.deliver b{display:block}
-.hero{padding-block:16px}.heading{margin-bottom:10px}.topics{margin-top:5px}.topics summary{padding:3px 0}
-.diagram-top{padding:6px 12px}.hero h1{font-size:26pt;margin:11px 0}.block{padding-block:13px}
+ .roadmap{gap:5px}.roadmap li{padding:5px 10px;gap:7px;grid-template-columns:30px 12.5em 1fr}.roadmap li>span{font-size:9pt;height:24px;width:28px}
+ .roadmap li:not(:last-child):after{left:15px;bottom:-11px;font-size:10pt}
+ .method{gap:15px}.rules .box{padding:4mm}.rules p{font-size:9.6pt}.rules .line{padding-top:9px;margin-top:10px}
+ .gate-list{gap:10px}.gate-list li{padding:10px 13px;gap:8px}.gate-list p{margin:4px 0}
+ .taskgrid li{padding:11px 14px}.taskgrid p{line-height:1.48;margin-top:7px}.taskgrid h3 span{font-size:9pt}
 }
 </style>
 </head>
-<body id="top">
-<header><div class="wrap top">
-<a class="wordmark" href="#top" aria-label="OminiX CUDA 首页"><svg width="33" height="33" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#10383a"/><path d="M7 23 15 8h6l-8 15z" fill="#b6ffcf"/><path d="M15 28 26 8h4L19 28z" fill="#62dfaa"/><path d="m23 28 4-8 4 8z" fill="#fff"/></svg>OminiX <span>CUDA</span></a>
-<nav aria-label="页面导航"><a href="#policy">优化规则</a><a href="#scope">仓库分工</a><a href="#road">验收路线</a><a href="#review">对照实验</a></nav>
-<button class="print" onclick="window.print()"><svg width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6zM16 11h2"/></svg>打印 / PDF</button>
-</div></header>
-<main>
-<section class="wrap hero" aria-labelledby="title">
+<body>
+<header><div class="wrap bar">
+<div class="brand"><svg viewBox="0 0 36 32" aria-hidden="true"><g fill="none" stroke="#006b61" stroke-width="3.4"><path d="M18 2 32 10v12L18 30 4 22V10Z"/><path d="m4 10 14 8 14-8M18 18v12"/></g><path d="m10 13 14-8 3 2-14 8Z" fill="#006b61"/></svg>OminiX<span class="sub">DS4F / 1214</span></div>
+<div class="tools">
+<button class="btn" id="contents" aria-haspopup="dialog"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 4h3m3 0h10M2 10h3m3 0h10M2 16h3m3 0h10"/></svg>目录</button>
+<button class="btn" id="mode">阅读全文</button>
+<button class="btn" id="print"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5 6V2h10v4m0 8h3V6H2v8h3m0-4h10v8H5Z"/></svg>打印</button>
+</div></div></header>
+<main class="wrap" id="top">
+
+<section class="page cover" id="overview" data-title="方案总览" aria-labelledby="title">
+<div class="hero">
 <div>
-<div class="label">DeepSeek-V4.1-Flash-1214 · CUDA</div>
-<h1 id="title">八卡推理优化<span>缓存与系统韧性</span></h1>
-<p class="lead">先校准纯 SGLang 基线，再按层验收。<br><strong>L6 CUDA → L5 引擎 → L4 适配 → L3 服务端 → L2 SDK → L1 Agent</strong></p><p>同一官方提交分别验证 TP8、Attention DP8，两组均使用 EP8 和全部八卡。<a href="../tests/phase1/README.md">A–D 专项</a>和 8K 业务验收分开报告。通过整机复验的优化进入默认路径。当前只在前台执行，常驻与断线演练待授权。</p>
-<div class="links"><a class="primary" href="#road">查看验收路线 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a class="light" href="#review">如何衡量收益</a></div>
-<div class="status">L0 技术讨论稿　·　v0.9　·　2026.12.18</div>
+<div class="cap">CUDA　/　SM120　/　单机八卡</div>
+<h1 id="title"><span>DeepSeek-V4.1-Flash-1214</span>从 CUDA 算子到 Agent</h1>
+<p>先优化推理和 KV 缓存，再完善跨机协作与故障恢复。每层完成优化和验收、固定默认配置后，才进入上一层。</p>
+<div class="tagline"><span class="tag amber">六层优化方案</span><span>讨论稿　/　2026-12-21</span></div>
 </div>
-<figure class="diagram" aria-label="第一阶段部署与自主执行方案">
-<div class="diagram-top"><b>第一阶段</b><div class="switch" role="group" aria-label="切换示意图"><button data-n="8" aria-pressed="true">部署分工</button><button data-n="loop" aria-pressed="false">托管预案</button></div></div>
-<div class="fabric">
-<svg viewBox="0 0 600 319" role="img" id="view-8" aria-label="C0 独立 CPU 服务器回放与评测，G1 八卡推理，Engram 在 G1 本机主存中"><rect x="48" y="16" width="504" height="47" rx="9" fill="#a1f2c8" stroke="#a1f2c8"/><text x="161" y="46" text-anchor="middle" font-size="19" fill="#0c3733" font-weight="700">C0  ·  CPU 服务器</text><path d="M270 26v27" stroke="#519e86"/><text x="407" y="46" text-anchor="middle" font-size="17" fill="#0c3733" font-weight="600">调度  /  Agent  /  评测</text><path d="M300 63V107M293 99l7 8 7-8" fill="none" stroke="#7cc7b0" stroke-width="1.8" stroke-linejoin="round"/><text x="385" y="90" text-anchor="middle" font-size="16" fill="#a6d9cf" font-weight="570">OASP · 受控连接</text><rect x="20" y="110" width="560" height="192" rx="12" fill="#09282e" stroke="#5a9286"/><text x="300.0" y="138" text-anchor="middle" font-size="18" fill="#9be7bf" font-weight="610">G1  ·  八卡 GPU 服务器     TP8  /  EP8</text><path d="M38 207h524" fill="none" stroke="#7cc7b0" stroke-width="1.8" stroke-linejoin="round"/><path d="M105.0 196v22" fill="none" stroke="#7cc7b0" stroke-width="1.8" stroke-linejoin="round"/><circle cx="105.0" cy="207" r="3" fill="#9deab9"/><rect x="47" y="153" width="116" height="43" rx="6" fill="#153f41" stroke="#6ab696"/><rect x="51" y="157" width="108" height="35" rx="4" fill="none" stroke="#366d62"/><path d="M57 153h96M57 196h96" stroke="#9cdab8" stroke-width="3" stroke-dasharray="2 6"/><text x="105.0" y="180.5" text-anchor="middle" font-size="17" fill="#b1ffce" font-weight="660">GPU 0</text><path d="M235.0 196v22" fill="none" stroke="#7cc7b0" stroke-width="1.8" stroke-linejoin="round"/><circle cx="235.0" cy="207" r="3" fill="#9deab9"/><rect x="177" y="153" width="116" height="43" rx="6" fill="#153f41" stroke="#6ab696"/><rect x="181" y="157" width="108" height="35" rx="4" fill="none" stroke="#366d62"/><path d="M187 153h96M187 196h96" stroke="#9cdab8" stroke-width="3" stroke-dasharray="2 6"/><text x="235.0" y="180.5" text-anchor="middle" font-size="17" fill="#b1ffce" font-weight="660">GPU 1</text><path d="M365.0 196v22" fill="none" stroke="#7cc7b0" stroke-width="1.8" stroke-linejoin="round"/><circle cx="365.0" cy="207" r="3" fill="#9deab9"/><rect x="307" y="153" width="116" height="43" rx="6" fill="#153f41" stroke="#6ab696"/><rect x="311" y="157" width="108" height="35" rx="4" fill="none" stroke="#366d62"/><path d="M317 153h96M317 196h96" stroke="#9cdab8" stroke-width="3" stroke-dasharray="2 6"/><text x="365.0" y="180.5" text-anchor="middle" font-size="17" fill="#b1ffce" font-weight="660">GPU 2</text><path d="M495.0 196v22" fill="none" stroke="#7cc7b0" stroke-width="1.8" stroke-linejoin="round"/><circle cx="495.0" cy="207" r="3" fill="#9deab9"/><rect x="437" y="153" width="116" height="43" rx="6" fill="#153f41" stroke="#6ab696"/><rect x="441" y="157" width="108" height="35" rx="4" fill="none" stroke="#366d62"/><path d="M447 153h96M447 196h96" stroke="#9cdab8" stroke-width="3" stroke-dasharray="2 6"/><text x="495.0" y="180.5" text-anchor="middle" font-size="17" fill="#b1ffce" font-weight="660">GPU 3</text><rect x="47" y="218" width="116" height="43" rx="6" fill="#153f41" stroke="#6ab696"/><rect x="51" y="222" width="108" height="35" rx="4" fill="none" stroke="#366d62"/><path d="M57 218h96M57 261h96" stroke="#9cdab8" stroke-width="3" stroke-dasharray="2 6"/><text x="105.0" y="245.5" text-anchor="middle" font-size="17" fill="#b1ffce" font-weight="660">GPU 4</text><rect x="177" y="218" width="116" height="43" rx="6" fill="#153f41" stroke="#6ab696"/><rect x="181" y="222" width="108" height="35" rx="4" fill="none" stroke="#366d62"/><path d="M187 218h96M187 261h96" stroke="#9cdab8" stroke-width="3" stroke-dasharray="2 6"/><text x="235.0" y="245.5" text-anchor="middle" font-size="17" fill="#b1ffce" font-weight="660">GPU 5</text><rect x="307" y="218" width="116" height="43" rx="6" fill="#153f41" stroke="#6ab696"/><rect x="311" y="222" width="108" height="35" rx="4" fill="none" stroke="#366d62"/><path d="M317 218h96M317 261h96" stroke="#9cdab8" stroke-width="3" stroke-dasharray="2 6"/><text x="365.0" y="245.5" text-anchor="middle" font-size="17" fill="#b1ffce" font-weight="660">GPU 6</text><rect x="437" y="218" width="116" height="43" rx="6" fill="#153f41" stroke="#6ab696"/><rect x="441" y="222" width="108" height="35" rx="4" fill="none" stroke="#366d62"/><path d="M447 218h96M447 261h96" stroke="#9cdab8" stroke-width="3" stroke-dasharray="2 6"/><text x="495.0" y="245.5" text-anchor="middle" font-size="17" fill="#b1ffce" font-weight="660">GPU 7</text><text x="300.0" y="287" text-anchor="middle" font-size="16" fill="#d3e7e5" font-weight="570">Rust 网关  ·  SGLang  ·  本机 Engram  ·  KV</text></svg>
-<svg viewBox="0 0 600 319" role="img" id="view-loop" hidden="hidden" style="display:none" aria-label="C0 开发 Agent 生成补丁，G1 构建与实测，C0 独立评分并保存下一轮任务"><defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6Z" fill="#8af4bf"/></marker></defs><path d="M268 76h59" stroke="#8af4bf" stroke-width="2.5" fill="none" marker-end="url(#arrow)"/><path d="M446 123v67" stroke="#8af4bf" stroke-width="2.5" fill="none" marker-end="url(#arrow)"/><path d="M332 241h-59" stroke="#8af4bf" stroke-width="2.5" fill="none" marker-end="url(#arrow)"/><path d="M154 196v-67" stroke="#8af4bf" stroke-width="2.5" fill="none" marker-end="url(#arrow)"/><g transform="translate(38 29)"><rect width="230" height="94" rx="12" fill="#a1f2c8" stroke="#69bc9d"/><text x="115" y="37" fill="#0c3733" text-anchor="middle" font-size="20" font-weight="700">C0 · 开发 Agent</text><text x="115" y="69" fill="#1b504d" text-anchor="middle" font-size="17">读结果，生成补丁</text></g><g transform="translate(332 29)"><rect width="230" height="94" rx="12" fill="#164544" stroke="#69bc9d"/><text x="115" y="37" fill="#a1f2c8" text-anchor="middle" font-size="20" font-weight="700">G1 · 双仓构建</text><text x="115" y="69" fill="#e6fbf3" text-anchor="middle" font-size="17">隔离版本，先验正确性</text></g><g transform="translate(332 193)"><rect width="230" height="94" rx="12" fill="#164544" stroke="#69bc9d"/><text x="115" y="37" fill="#a1f2c8" text-anchor="middle" font-size="20" font-weight="700">G1 · 八卡实测</text><text x="115" y="69" fill="#e6fbf3" text-anchor="middle" font-size="17">同机配对，保留记录</text></g><g transform="translate(38 193)"><rect width="230" height="94" rx="12" fill="#164544" stroke="#69bc9d"/><text x="115" y="37" fill="#a1f2c8" text-anchor="middle" font-size="20" font-weight="700">C0 · 独立评分</text><text x="115" y="69" fill="#e6fbf3" text-anchor="middle" font-size="17">择优或回退，继续迭代</text></g><text x="300" y="165" font-size="18" text-anchor="middle" fill="#daf7e8">任务与版本持久化</text></svg>
+<figure class="rack" aria-label="C0 运行 Agent，跨机通过 OASP 连接 G1。单机八卡分布在 NUMA 0 和 2。">
+<div class="cpu"><b>C0　CPU 服务器</b><span>Agent · 工具 · 独立计分</span></div>
+<div class="linker">↓　OASP  /  WebSocket　↑</div>
+<div class="gwrap">
+<div class="gpu"><b>G1　GPU 服务器</b><span>Rust 网关 · SGLang · CUDA</span></div>
+<div class="nodes"><div class="chipgroup"><span class="mono">NUMA 0</span><div class="chips"><span class="die">0</span><span class="die">1</span><span class="die">2</span><span class="die">3</span></div></div><span class="via">SYS</span><div class="chipgroup"><span class="mono">NUMA 2</span><div class="chips"><span class="die">4</span><span class="die">5</span><span class="die">6</span><span class="die">7</span></div></div></div>
 </div>
-<figcaption aria-live="polite"><span id="cap">C0 ＋ G1</span><div id="explain">C0 驱动业务 Agent 和评测。G1 用同一组八卡轮流跑基线与候选，Engram 使用 G1 本机内存。</div></figcaption>
 </figure>
+</div>
+<div class="route-cover">
+<div class="row"><h3>实施顺序</h3><span class="small">每层两页，先看优化方向，再看九步执行策略</span></div>
+<nav class="route" aria-label="自底向上优化顺序"><a href="#l6" ><span>L6</span>算子与通信</a><a href="#l5" ><span>L5</span>推理引擎</a><a href="#l4" ><span>L4</span>推理适配</a><a href="#l3" ><span>L3</span>OASP 服务端</a><a href="#l2" ><span>L2</span>OASP SDK</a><a href="#l1" ><span>L1</span>业务 Agent</a></nav>
+</div>
+<div class="source"><span>DeepSeek-V4.1-Flash-1214</span><a href="#scope">架构与分工</a><a href="#workflow">九步优化流程</a><a href="#handoff">六项转层条件</a><a href="#example">跨层示例</a><a href="#review">验收与默认策略</a><span class="right">01 / 18</span></div>
 </section>
-<section id="policy" class="discuss"><div class="wrap block">
-<div class="sectionid">项目优化规则　/　<a href="../CUDA-PLAN.md#optimization-policy"><u>现行指南 ↗</u></a>　/　<a href="#talk"><u>默认启用条件 ↓</u></a></div>
-<h2>推理、缓存与恢复如何验收？</h2>
-<div class="questions">
-<article><h3>推理性能</h3><p>分别测冷启动后的长输入、短请求、长输出和多轮 Agent。拆开排队、预填充、解码与跨卡时间，核对吞吐、达标请求数和尾延迟。</p></article>
-<article><h3>KV Cache 管理</h3><p>在相同容量下回放冷热前缀、并发分支和驱逐恢复。核对复用与重算 token、峰值显存、恢复延迟、上下文正确性和隔离。</p></article>
-<article><h3>系统韧性</h3><p>在相同压力和注入点下验证断连、重启和工具超时。核对达标吞吐保持率、恢复时间、任务进度和写入回执。</p></article>
+<section class="page" id="scope" data-title="架构与分工" aria-labelledby="s2">
+<div class="intro"><div class="kicker">系统架构与职责<span>OMINIX  /  DS4F-1214</span></div><h2 id="s2">请求从 L1 向下传，优化从 L6 向上做</h2><p class="lead">上层仅承担调用、集成验证和性能测量，不提前优化。L6 与 L5 期间保持 Rust 网关和 Agent 调用方式不变，用同一条 OASP 路径验证业务效果。</p></div>
+<div class="layers">
+<div class="stack">
+<div class="layer"><span>L1</span><b>业务 Agent</b><p>编排任务、选择工具，决定哪些历史可复用。</p></div>
+<div class="layer"><span>L2</span><b>OASP SDK</b><p>提交增量消息与上下文引用，接收事件和回执。</p></div>
+<div class="bridge">C0　↓　OASP / WebSocket　↑　G1</div>
+<div class="layer g"><span>L3</span><b>OASP 服务端</b><p>维护会话树、任务生命周期、权限、重放与取消。</p></div>
+<div class="layer g"><span>L4</span><b>推理适配层</b><p>把逻辑上下文映射到引擎请求、前缀与缓存状态。</p></div>
+<div class="layer g"><span>L5</span><b>推理引擎</b><p>负责批处理、调度、投机解码及物理 KV 的分配和回收。</p></div>
+<div class="layer k"><span>L6</span><b>CUDA 算子</b><p>执行通信、mHC、Attention、MoE 和 KV 读写搬运。</p></div>
 </div>
-</div></section>
-<section class="wrap block" id="scope">
-<div class="heading"><div><div class="sectionid">01　/　架构边界</div><h2>两个开发仓，一个纯净对照</h2></div><p>唯一目标为 DeepSeek-V4.1-Flash-1214。纯上游 B0、冻结基线 B1 与候选 B2 共用修订 1589eba。仅依据该修订实测选题、判断收益和启用优化。</p></div>
-<div class="ownership">
-<article class="repo">
-<div class="row"><span class="glyph"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" fill="none" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></svg></span><span class="tag">KERNELS　/　算子验证</span></div>
-<h3>通用 CUDA 算子</h3><code>OminiX-Cuda</code>
-<p>从八卡实测热点中选择至少一个算子，用真实张量验证数值、异步流与图重放。</p>
-<div class="deliver"><b>交付</b>算子库、绑定、数值测试与微基准</div>
-</article>
-<article class="repo focus">
-<div class="row"><span class="glyph"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" fill="none" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg></span><span class="tag">MODEL + OASP</span></div>
-<h3>模型、服务与调度</h3><code>OminiX-ds4f-Cuda</code>
-<p>管理推理引擎、KV Cache、调度和 OASP 工具链。C0 提议配置并评测，G1 调度、构建并验证整机收益。</p>
-<div class="deliver"><b>交付</b>双机常驻服务、最优配置与回退记录</div>
-</article>
-<article class="repo">
-<div class="row"><span class="glyph"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true"><path d="M3 3v17h18M8 16V8m5 8V5m5 11v-6M5 11h16" stroke-dasharray="18 0"/></svg></span><span class="tag">BASELINE　/　必测</span></div>
-<h3>纯 SGLang 基线</h3><code>OminiX-ds4f-SGLang-base</code>
-<p>在独立的上游检出中运行 1214。固定源码、环境与负载，在同一组八卡上分时复测。</p>
-<div class="deliver"><b>交付</b>启动参数、输入记录与原始指标</div>
-</article>
+<div class="repo">
+<div class="box"><h3>OminiX-Cuda</h3><p>开发可复用的 SM120 算子、通信原语、参考实现和八卡微基准。用真实形状筛选，再交给模型仓接入。</p></div>
+<div class="box"><h3>OminiX-ds4f-Cuda</h3><p>负责 1214 模型路径、SGLang 定制、KV 策略、Rust 网关、OASP 联调和评测。L2 客户端由独立的 oasp-sdk-rs 仓维护。</p></div>
+<div class="box"><h3>OminiX-ds4f-SGLang-base</h3><p>只维护纯上游 SGLang 对照，固定引擎与客户端版本。所有候选补丁放到独立的模型仓或算子仓。</p></div>
+</div></div>
+
+<div class="note"><b>为什么先做底层</b>通信和算子决定每一步的成本，调度决定哪些请求能同时执行，缓存管理决定哪些历史可复用。先固定这些能力，再评估上层的路由、传输和任务编排，才能区分收益来自哪里。</div>
+<div class="source"><span>后端路线</span><span>先优化 SGLang，按瓶颈评估局部替换。Rust + CUDA 独立引擎保留为备选，沿用相同验收条件。</span><span class="right">02 / 18</span></div></section>
+<section class="page" id="workflow" data-title="统一九步流程" aria-labelledby="flow-title">
+<div class="intro"><div class="kicker">执行方法　/　L6 → L1<span>每层重复执行</span></div><h2 id="flow-title">每一层都走完这九步</h2><p class="lead">每层从独立基线开始，按证据决定优化顺序。先验证单项，再验证组合。完成该层验收并固定版本后，才能进入上一层。</p></div>
+<div class="method">
+<ol class="roadmap" aria-label="每层九步优化流程"><li><span>01</span><b>建立该层基线</b><p>锁定版本、负载、配置和测量口径。</p></li>
+<li><span>02</span><b>全面 Profiling 与瓶颈分析</b><p>按场景追踪关键路径，找出等待和重复工作。</p></li>
+<li><span>03</span><b>制定该层完整优化清单</b><p>给每个瓶颈列出假设、优先级和验收条件。</p></li>
+<li><span>04</span><b>逐项开发与优化</b><p>每轮只改变一项，保留可切换的原实现。</p></li>
+<li><span>05</span><b>验证正确性、性能与稳定性</b><p>先排除错误，再对照测量收益并持续施压。</p></li>
+<li><span>06</span><b>有效优化默认开启</b><p>通过正式验收的改动，按适用范围接入默认路径。</p></li>
+<li><span>07</span><b>组合优化与回归测试</b><p>组合通过项，重跑整机端到端负载和故障场景。</p></li>
+<li><span>08</span><b>该层验收、版本固化</b><p>核对六项转层条件，保存版本、证据和回退方案。</p></li>
+<li><span>09</span><b>进入上一层</b><p>用已验收的版本建立新基线。L1 完成后整体验收。</p></li></ol>
+<aside class="rules"><div class="box dark"><div class="cap">层间分工</div><h3>只优化当前层</h3>
+<div class="line"><b>上层</b><p>只负责调用、集成验证和性能测量。发现上层瓶颈时记录证据，等轮到该层再改。</p></div>
+<div class="line"><b>当前层</b><p>维护完整清单。每项分别开发、验证、决定开关，并检查与其他通过项的相互影响。</p></div>
+<div class="line"><b>已验收的下层</b><p>固定代码和默认配置。若必须修复下层，先回到该层重新验收，再重建受影响的基线。</p></div></div>
+<div class="note"><b>回归失败时</b>回退到最近通过的组合，逐项排除冲突，补测通过后再验收。</div></aside>
 </div>
-<details class="topics">
-<summary>如何从 1214 的实测瓶颈选择开发任务？</summary>
-<div class="hint">
-<article><h3>MoE 路由与跨卡通信</h3><p>先找出路由偏斜与最慢卡，拆测 PCIe 通信选项，再验证分组矩阵乘和分发、回收重叠。</p></article>
-<article><h3>Engram 查表与搬运</h3><p>分开计时 G1 主存查表、传输和门控。若数据搬运占主导，优先测 NUMA 亲和与异步双缓冲。</p></article>
-<article><h3>稀疏注意力与 mHC</h3><p>核对滑窗、C2 双 token 压缩和 C1 长期缓存的共享关系。对比完整与奇数分块的结果，再评估归一化、旋转位置编码、KV 写入及四路残差融合。</p></article>
-<article><h3>DSpark 草稿验证</h3><p>所有对照开启投机、图与前缀复用。以块长 5 起测，再测 3。把接受长度、验证时间、回滚成本与最终输出速度放在一起比较。</p></article>
-</div>
-<p class="source">现有实测使用 DS4F-1214（1589eba）与模型仓（b631e8e 加工作区改动）。八卡推理和 OASP 工具回归已有记录，跨引擎输出一致性待解决。<a href="../reports/phase1/index.html"><u>六项任务实测 ↗</u></a></p>
-</details>
-<div class="result"><strong>框架选择</strong><div>持续排查 SGLang 自身缺陷。用最小复现和同条件测试比较上游修复、局部替换、独立后端。证据支持时可完全替换 SGLang，Rust + CUDA 是候选。保留 OASP 语义、纯上游对照与可回退路径。</div></div>
+<div class="source"><span>按阶段查看</span><a href="#handoff">六项转层条件</a><a href="#l6-plan">L6 执行示例</a><a href="#review">三级验证规则</a><span class="right">03 / 18</span></div>
 </section>
-<section id="road"><div class="wrap block">
-<div class="heading"><div><div class="sectionid">02　/　验收路线</div><h2>从首次部署到自主交付</h2></div><p>T0 和 T5 的托管演练均待授权。T5 验证无人值守，T6 由 C0 独立评分器在留出集上复验。</p></div>
-<div class="work">
-<div class="stage-menu" role="group" aria-label="选择验证阶段">
-<button class="phase" data-index="0" aria-controls="stage0" aria-pressed="true"><span class="num">T0</span>托管预案</button>
-<button class="phase" data-index="1" aria-controls="stage1" aria-pressed="false"><span class="num">T1</span>对齐 1214</button>
-<button class="phase" data-index="2" aria-controls="stage2" aria-pressed="false"><span class="num">T2</span>OASP 工具</button>
-<button class="phase" data-index="3" aria-controls="stage3" aria-pressed="false"><span class="num">T3</span>冻结基线</button>
-<button class="phase" data-index="4" aria-controls="stage4" aria-pressed="false"><span class="num">T4</span>两仓优化</button>
-<button class="phase" data-index="5" aria-controls="stage5" aria-pressed="false"><span class="num">T5</span>断线恢复</button>
-<button class="phase" data-index="6" aria-controls="stage6" aria-pressed="false"><span class="num">T6</span>复验交付</button>
-</div>
-<div id="details" aria-live="polite">
-<article id="stage0" class="stage"><div class="stage-tag">T0　/　平台工程师</div><h3>关闭 Codex 后谁接手？</h3><p>收到独立托管授权后再部署两端服务。开发 Agent 的推理端点要在被测引擎停机时仍然可用。</p><ul><li>C0 托管调度、开发 Agent、任务库和独立评分。G1 托管构建与推理。</li><li>配置开机自启、常驻隧道、凭据和预算。隔离评分器与留出集。</li></ul><div class="result"><strong>通过依据</strong><div>关掉交互终端和被测引擎，C0 仍能派发任务并收回 G1 测试结果。</div></div><button class="next" data-go="1">下一步　对齐 1214 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button></article>
-<article id="stage1" class="stage" hidden><div class="stage-tag">T1　/　模型开发者</div><h3>模型实际收到了哪些 token？</h3><p>核对权重分片、编码和网关握手，避免仅替换了服务名。</p><ul><li>对比五条合成样本的完整 ID，检查字面标记和逆序工具结果。</li><li>核对 DSpark 验证、预填充和解码图重放、前缀命中及八卡贪心输出。</li></ul><div class="result"><strong>通过依据</strong><div>身份一致，五例逐 ID 相同，同精度参考集逐 token 通过。</div></div><button class="next" data-go="2">下一步　OASP 工具 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button></article>
-<article id="stage2" class="stage" hidden><div class="stage-tag">T2　/　Agent 与网关开发者</div><h3>真实工具是否只执行一次？</h3><p>C0 业务 Agent 经 OASP 访问 G1 Rust 网关与 1214，在 C0 沙箱执行工具并回传。</p><ul><li>测试多轮、单工具、并行逆序、工具失败、断线重放、取消与隔离。</li><li>每类至少两例，合计至少 12 例，检查终态、答案和副作用。禁止绕过网关。</li></ul><div class="result"><strong>通过依据</strong><div>真实调用全部通过，事件、调用 ID 和工具账本能相互核对。</div></div><button class="next" data-go="3">下一步　冻结基线 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button></article>
-<article id="stage3" class="stage" hidden><div class="stage-tag">T3　/　性能工程师</div><h3>速度受限于哪里？</h3><p>在测试任何新优化前，先保存通过 T1 和 T2 的可复现配置 B1。</p><ul><li>固定卡组、权重、并发、输入与输出规则。测三对 B1 自比噪声。</li><li>分别测 G1 引擎、G1 网关与 C0 经 OASP 回放，拆开预填充和解码。</li></ul><div class="result"><strong>通过依据</strong><div>留有原始请求、八卡时间线、负载清单和瓶颈排序。</div></div><button class="next" data-go="4">下一步　两仓优化 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button></article>
-<article id="stage4" class="stage" hidden><div class="stage-tag">T4　/　算子与模型开发者</div><h3>算子加速能转化为整机收益吗？</h3><p>按 L6 至 L1 逐层验收。每轮以已验证的最佳配置为对照，只改变一项。失败后恢复上一个通过版本。</p><ul><li>算子仓交付热点实现、绑定、参考测试和微基准。模型仓用开关接入。</li><li>核对实际命中、回退次数、整机吞吐及尾延迟。无收益的候选保持关闭。</li></ul><div class="result"><strong>通过依据</strong><div>两仓可重建，所有方向有实测结论或排除依据，保留负结果。</div></div><button class="next" data-go="5">下一步　断线恢复 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button></article>
-<article id="stage5" class="stage" hidden><div class="stage-tag">T5　/　平台与评测工程师</div><h3>能否自主开始下一轮？</h3><p>退出 Codex 和交互式 SSH，依次中断链路、重启两端进程，并注入一次候选失败。</p><ul><li>恢复前核对租约、进程和工具账本。单对中断重测该对，整组受影响则重测 3 对。</li><li>开发 Agent 自主提出新假设、写补丁、构建、跑八卡与 OASP 测试并评分。</li></ul><div class="result"><strong>通过依据</strong><div>无人续发指令，故障前后记录连续，无重复计分或工具副作用。</div></div><button class="next" data-go="6">下一步　复验交付 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button></article>
-<article id="stage6" class="stage" hidden><div class="stage-tag">T6　/　独立评测方</div><h3>怎样确认本阶段完成？</h3><p>全部方向已评估，复测组合后连续三个不同有效候选未刷新最佳，再进入独立复验。</p><ul><li>从干净目录重建最优组合，在留出集与原始 B1 配对，演练回退与恢复。</li><li>交付两仓快照、运行清单、原始记录、复现命令、回退命令及逐项判定。</li></ul><div class="result"><strong>通过依据</strong><div>全部验收通过才标 DONE。无显著提升记 NO_GAIN，资源阻塞记 BLOCKED。</div></div><a class="next" href="#review">查看实验设计 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></article>
-</div>
-</div></div></section>
-<section class="wrap block" id="review">
-<div class="heading"><div><div class="sectionid">03　/　对照实验</div><h2>分别验证三类收益</h2></div><p>吞吐主负载为 C0 经 OASP 闭环并发 16，输入 8192 token，最多生成 128 token。缓存与韧性按专项场景提前冻结指标、阈值和失败条件。</p></div>
-<div class="review">
-<div class="measure">
-<div class="pair"><strong>负载</strong><div><h3>同一组八卡，交替运行</h3><p>并发 1、16 与输入 512、8192 交叉测量。每臂每格预热 16 条、计时 128 条，配对 3 轮。热前缀与工具任务单报。</p></div></div>
-<div class="pair"><strong>B1 → B2</strong><div><h3>每轮只改一个因素</h3><p>B1 冻结优化前的可用配置。B2 与当前最佳比较。最后在留出集上与原始 B1 复测。</p></div></div>
-<div class="pair"><strong>质量</strong><div><h3>每一格都要检查尾延迟</h3><p>编码、输出与工具回归全过，计时零错误、零超时。每格首 token 与总延迟 p95 均不超过对照的 105%。</p></div></div>
-</div>
-<article class="math">
-<div class="row"><h3>吞吐变化试算</h3><span class="example-tag">示例 · 非实测</span></div>
-<div class="examples">
-<label>对照组 · tok/s<input type="number" inputmode="decimal" id="base" value="1000" min="0" step="any"></label>
-<label>候选组 · tok/s<input type="number" inputmode="decimal" id="trial" value="1050" min="0" step="any"></label>
-</div>
-<div class="metric-line"><span>单轮相对变化</span><output id="delta" for="base trial" aria-live="polite">+5.0%</output></div>
-<div id="formula">(1050 − 1000) ÷ 1000 × 100%</div>
-<p>吞吐胜出要求 3 对增幅均为正，中位数至少 3%，且超过 3 对 B1 自比增幅的最大绝对值。单轮示例仅供试算。</p>
-</article>
-</div>
-<p class="note">手算示例　·　从首个请求发出到全部结束用时 16 秒。128 条各成功输出 125 token，有效吞吐为 128 × 125 ÷ 16 = 1000 tok/s。每臂 384 条取升序第 365 条为 p95，对照 400 ms 时，上限为 400 × 1.05 = 420 ms。</p>
+<section class="page" id="handoff" data-title="六项转层条件" aria-labelledby="handoff-title">
+<div class="intro"><div class="kicker">阶段验收　/　步骤 08–09<span>适用于 L6 至 L1</span></div><h2 id="handoff-title">满足全部六项条件，再进入上一层</h2><p class="lead">当前层开发者提交清单和版本，性能工程师复核对照数据，Agent 开发者核对跨机任务与交付。任一项未通过，继续在本层处理。</p></div>
+<ol class="gate-list"><li><span class="seq">01</span><div><h3>优化清单逐项有结论</h3><p>逐项核对优化假设、适用场景、对照证据和处理决定。未评估、待复验或证据缺失的事项仍留在本层。</p><small>查验　清单编号、结论与证据索引</small></div></li>
+<li><span class="seq">02</span><div><h3>有效项已集成且默认开启</h3><p>以无额外参数的标准入口启动。核实适用场景实际执行优化路径，超出范围自动回到已验证的实现。</p><small>查验　默认配置、运行轨迹与回退测试</small></div></li>
+<li><span class="seq">03</span><div><h3>低收益和负收益项默认关闭</h3><p>保存原始对照和停用理由。正确性失败项立即回退、隔离并保存反例，检查组合配置不会误启。</p><small>查验　关闭项列表、适用边界与反例</small></div></li>
+<li><span class="seq">04</span><div><h3>正确性、性能和稳定性均达标</h3><p>按测试前约定的指标与门槛分别判断。覆盖边界负载、持续运行、过载和故障恢复，未明确门槛的项目不能判为通过。</p><small>查验　分项验收记录及失败复现方法</small></div></li>
+<li><span class="seq">05</span><div><h3>完成整机端到端回归</h3><p>将所有拟默认开启项组合，从 C0 经 OASP 调用 G1 八卡并核对最终交付。与本层初始基线比较，消除组合退化。</p><small>查验　组合对照、任务轨迹与回归报告</small></div></li>
+<li><span class="seq">06</span><div><h3>版本和回退方案可复现</h3><p>保存代码版本、依赖与启动配置、性能报告、原始数据和回退方案。按记录重建环境，演练恢复到上一通过版本。</p><small>查验　版本清单、数据位置与回退记录</small></div></li></ol>
+<div class="note"><b>交接方式</b>本层版本固化后，上层用它建立新基线。本层初始基线保留，用于复算组合收益。L1 验收后归档全栈交付版本。</div>
+<div class="source"><span>执行顺序</span><a href="#workflow">九步流程</a><a href="#l6">从 L6 开始</a><a href="#review">验收与默认策略</a><span class="right">04 / 18</span></div>
 </section>
-<section class="discuss" id="talk"><div class="wrap block">
-<div class="sectionid">04　/　采用与回退</div><h2>哪些优化默认开启？</h2>
-<div class="questions">
-<article><h3>已确认有效 · 默认开启</h3><p>正式配对、留出复验和回退验证通过，当轮接入默认路径。标准启动无需实验参数，检查真实调用与组合回归，保留冻结基线。</p></article>
-<article><h3>仅局部有效 · 按条件启用</h3><p>按硬件、精度、形状或负载自动选择。验证命中与越界回退，条件无法可靠识别时保留手动选项。</p></article>
-<article><h3>收益低或退化 · 默认关闭</h3><p>正确但低收益、性能回退或待验证的方案默认关闭。出现数值、隔离或恢复错误，立即回退并隔离，保留失败用例。</p></article>
-</div></div></section>
+<section class="page detail" id="l6" data-title="L6　CUDA 算子与通信" aria-labelledby="head6">
+<div class="intro"><div class="kicker">L6　CUDA 算子与通信<span>G1　/　OminiX-Cuda</span></div><h2 id="head6">先减少八卡等待，再优化单卡计算</h2><p class="lead">目标是缩短一次预填充或解码中真正决定耗时的部分。用模型实际运行的张量形状选题，保持上层调度与请求分布一致。</p></div>
+<nav class="route" aria-label="自底向上优化顺序"><a href="#l6" aria-current="step"><span>L6</span>算子与通信</a><a href="#l5" ><span>L5</span>推理引擎</a><a href="#l4" ><span>L4</span>推理适配</a><a href="#l3" ><span>L3</span>OASP 服务端</a><a href="#l2" ><span>L2</span>OASP SDK</a><a href="#l1" ><span>L1</span>业务 Agent</a></nav>
+<div class="planbody">
+<div class="trio"><div class="listrow"><span class="seq">A</span><div><h3>按拓扑优化八卡通信</h3><p>按消息大小区分组内与跨 NUMA 通信。先比较 NCCL 的 P2P 读写路径，再验证组内归约、跨组交换、组内分发的分层 AllReduce。</p></div></div>
+<div class="listrow"><span class="seq">B</span><div><h3>针对 SM120 融合计算</h3><p>核对 SM120 实际执行的内核，优先融合 mHC 统计与归一化。再按耗时评估 Attention、MoE、KV 读写与压缩搬运。</p></div></div>
+<div class="listrow"><span class="seq">C</span><div><h3>从微基准接回真实模型</h3><p>用参考实现验证数值、边界形状和 CUDA 图重放。通过后由模型仓按设备和形状选择内核，未覆盖形状沿用原实现。</p></div></div></div>
+<aside class="box dark scenario"><div class="cap">场景示例</div><h3>一轮八卡归约</h3><ol><li><b>组内</b><span>在各 NUMA 域内先合并局部数据</span></li><li><b>跨组</b><span>交换归约所需的数据，观察链路竞争</span></li><li><b>组内</b><span>分发结果，核对八个并行进程的输出</span></li></ol><p class="line">看通信等待、内核耗时和整机吞吐，防止局部加速被同步或额外拷贝抵消。</p></aside>
+</div>
+<div class="note gate"><b>进入 L5 前</b><span>核对数值一致性和整机收益，固定通信方案、内核选择范围与回退路径。L5 在这套实现上调度。</span></div>
+<div class="source"><span>L6　优化方向　1 / 2</span><a href="#l6-plan">L6 九步执行策略</a><a href="#handoff">六项转层条件</a><span class="right">05 / 18</span></div></section>
+<section class="page exercise" id="l6-plan" data-title="L6　九步执行策略" aria-labelledby="work6">
+<div class="intro"><div class="kicker">L6　CUDA 算子与通信　/　执行策略<span>G1　/　OminiX-Cuda</span></div><h2 id="work6">逐项验证八卡通信与 SM120 内核</h2><p class="lead">固定八卡拓扑、并行布局与请求序列。L5 至 L1 只负责调用、集成验证和计时，保持引擎调度与网关配置不变。</p></div>
+<ol class="taskgrid" aria-label="L6 九步执行策略"><li><h3><span>01</span>建立基线</h3><p>以纯上游 SGLang 为外部对照，记录项目原路径。按实际张量形状测八卡通信与单算子耗时。</p></li>
+<li><h3><span>02</span>性能剖析</h3><p>用 Nsight Systems 对齐八卡时间线，再用 Nsight Compute 检查热点内核的访存、占用率和同步。</p></li>
+<li><h3><span>03</span>优化清单</h3><p>分预填充、解码和投机验证排序。优先列出跨 NUMA 通信与 mHC，再评估 Attention、MoE 和 KV 搬运。</p></li>
+<li><h3><span>04</span>单项开发</h3><p>先测 NCCL P2P 读写策略，再单测分层 AllReduce。mHC 融合另设开关，逐项对照参考实现。</p></li>
+<li><h3><span>05</span>正确性、性能与稳定性</h3><p>核对精度与贪心输出，对比通信等待和吞吐。反复重放 CUDA 图，检查边界形状与八卡同步超时。</p></li>
+<li><h3><span>06</span>默认启用</h3><p>按设备、数据类型与张量形状选择通过项。未覆盖输入走原内核，保留原通信路径。</p></li>
+<li><h3><span>07</span>组合回归</h3><p>组合通信与融合内核，回放长短输入和不同并发。复查同步、额外拷贝及端到端尾延迟。</p></li>
+<li><h3><span>08</span>固化版本</h3><p>固定八卡拓扑、内核版本、编译参数与分派表，保存内核剖析记录和切回原实现的配置。</p></li>
+<li><h3><span>09</span>交接上层</h3><p>向 L5 交付支持形状、通信策略与各阶段成本。沿用同一套内核重新测引擎基线。</p></li></ol>
+<div class="note gate"><b>风险与处理</b><span>微基准有收益，整机却出现更多等待时，检查慢卡与额外同步，先撤回有冲突的组合。</span></div>
+<div class="source"><span>L6　执行策略　2 / 2</span><a href="#l6">优化方向</a><a href="#handoff">转层条件</a><a href="#review">验收规则</a><a href="#l5">下一层　L5 推理引擎</a><span class="right">06 / 18</span></div>
+</section>
+<section class="page detail" id="l5" data-title="L5　推理引擎" aria-labelledby="head5">
+<div class="intro"><div class="kicker">L5　推理引擎<span>G1　/　OminiX-ds4f-Cuda</span></div><h2 id="head5">让长提示进入时，正在生成的请求仍能前进</h2><p class="lead">固定 L6 的算子和通信实现，优化 SGLang 的批处理、投机解码与物理 KV 管理。吞吐、首个 Token 延迟和生成停顿要一起看。</p></div>
+<nav class="route" aria-label="自底向上优化顺序"><a href="#l6" ><span>L6</span>算子与通信</a><a href="#l5" aria-current="step"><span>L5</span>推理引擎</a><a href="#l4" ><span>L4</span>推理适配</a><a href="#l3" ><span>L3</span>OASP 服务端</a><a href="#l2" ><span>L2</span>OASP SDK</a><a href="#l1" ><span>L1</span>业务 Agent</a></nav>
+<div class="planbody">
+<div class="trio"><div class="listrow"><span class="seq">A</span><div><h3>协调预填充与解码</h3><p>联调预填充分块大小和两次预填充之间的调度间隔。用长短请求混合负载，平衡新请求等待和在途请求的连续输出。</p></div></div>
+<div class="listrow"><span class="seq">B</span><div><h3>控制 DSpark 验证开销</h3><p>保持投机解码开启，对比静态验证与紧凑验证。结合接受长度、验证耗时和回滚成本设置预算，并按批次形状复用 CUDA 图。</p></div></div>
+<div class="listrow"><span class="seq">C</span><div><h3>管理物理 KV 页</h3><p>将上下文从 64K 逐档扩展到 262K。区分前缀命中、部分重算、分支共享、驱逐和取消，逐项检查显存峰值、碎片与页回收。</p></div></div></div>
+<aside class="box dark scenario"><div class="cap">场景示例</div><h3>长输入与短对话并发</h3><ol><li><b>切分</b><span>把长输入拆成可调度的预填充块</span></li><li><b>穿插</b><span>在块之间为活跃对话安排解码机会</span></li><li><b>回收</b><span>结束或取消时释放不再被引用的 KV 页</span></li></ol><p class="line">记录首 Token 延迟、每 Token 耗时、最长停顿和重算量。固定 Rust 网关，隔离引擎改动。</p></aside>
+</div>
+<div class="note gate"><b>进入 L4 前</b><span>明确可用的调度参数、图覆盖范围和 KV 回收规则。引擎能报告复用与失效状态后，L4 才接入映射。</span></div>
+<div class="source"><span>L5　优化方向　1 / 2</span><a href="#l5-plan">L5 九步执行策略</a><a href="#handoff">六项转层条件</a><span class="right">07 / 18</span></div></section>
+<section class="page exercise" id="l5-plan" data-title="L5　九步执行策略" aria-labelledby="work5">
+<div class="intro"><div class="kicker">L5　推理引擎　/　执行策略<span>G1　/　OminiX-ds4f-Cuda</span></div><h2 id="work5">逐个调度周期分析推理耗时</h2><p class="lead">沿用 L6 固化的通信和算子。L4 至 L1 保持输入、调用频率与路由策略一致，Rust 网关只用于集成和测量。</p></div>
+<ol class="taskgrid" aria-label="L5 九步执行策略"><li><h3><span>01</span>建立基线</h3><p>固定到达顺序，分别回放短请求、长输入、混合并发和多轮前缀复用。记录延迟、吞吐与显存。</p></li>
+<li><h3><span>02</span>性能剖析</h3><p>逐轮拆分排队、预填充、解码、草稿和验证时间。关联 CUDA 图命中、KV 页分配、驱逐与重算。</p></li>
+<li><h3><span>03</span>优化清单</h3><p>按最长停顿和资源压力排列分块、调度间隔、DSpark 验证方式、图分桶和 KV 回收候选。</p></li>
+<li><h3><span>04</span>单项开发</h3><p>分别调整预填充分块与解码间隔。比较静态和紧凑验证，再独立验证图分桶与物理页回收。</p></li>
+<li><h3><span>05</span>正确性、性能与稳定性</h3><p>核对投机回滚与贪心输出，测首 Token 和生成间隔。持续执行分支、取消和驱逐，排查显存泄漏。</p></li>
+<li><h3><span>06</span>默认启用</h3><p>按负载与显存预算启用通过的策略。保留 DSpark、双 CUDA 图、Radix 和 FP4 Indexer 常开。</p></li>
+<li><h3><span>07</span>组合回归</h3><p>组合调度、验证与缓存策略。上下文由 64K 逐档扩至 262K，复测混合并发、超时和重算。</p></li>
+<li><h3><span>08</span>固化版本</h3><p>锁定引擎版本、调度参数、图覆盖范围和 KV 预算，保存内存曲线及上一版启动配置。</p></li>
+<li><h3><span>09</span>交接上层</h3><p>向 L4 交付有效前缀长度、失效信号和取消语义。用固定请求轨迹建立适配层对照。</p></li></ol>
+<div class="note gate"><b>风险与处理</b><span>吞吐提高却导致在途解码长时间停顿时，拆开分块与间隔配置，重新验证长短请求的等待时间。</span></div>
+<div class="source"><span>L5　执行策略　2 / 2</span><a href="#l5">优化方向</a><a href="#handoff">转层条件</a><a href="#review">验收规则</a><a href="#l4">下一层　L4 推理适配层</a><span class="right">08 / 18</span></div>
+</section>
+<section class="page detail" id="l4" data-title="L4　推理适配层" aria-labelledby="head4">
+<div class="intro"><div class="kicker">L4　推理适配层<span>G1　/　OminiX-ds4f-Cuda</span></div><h2 id="head4">把上下文引用映射到可验证的引擎前缀</h2><p class="lead">逻辑会话可以持续存在，显存里的 KV 页随时可能被回收。适配层须先验证内容和版本，再决定能复用哪一段。</p></div>
+<nav class="route" aria-label="自底向上优化顺序"><a href="#l6" ><span>L6</span>算子与通信</a><a href="#l5" ><span>L5</span>推理引擎</a><a href="#l4" aria-current="step"><span>L4</span>推理适配</a><a href="#l3" ><span>L3</span>OASP 服务端</a><a href="#l2" ><span>L2</span>OASP SDK</a><a href="#l1" ><span>L1</span>业务 Agent</a></nav>
+<div class="planbody">
+<div class="trio"><div class="listrow"><span class="seq">A</span><div><h3>统一输入表示</h3><p>对齐模型修订、分词器、提示模板和特殊标记。比较文本路径与 Token ID 直传的输入序列，确认等价后再省去重复分词。</p></div></div>
+<div class="listrow"><span class="seq">B</span><div><h3>建立可失效的映射</h3><p>将会话、分支和版本关联到引擎请求与前缀标识。结合引擎返回的有效长度确认真实复用量，明确区分完整命中与部分命中。</p></div></div>
+<div class="listrow"><span class="seq">C</span><div><h3>为失效和取消设计退路</h3><p>驱逐或重启后，按可验证的最长前缀补算缺失部分。无法验证时从可信历史重建。取消时转发终止请求并释放对应引用。</p></div></div></div>
+<aside class="box dark scenario"><div class="cap">场景示例</div><h3>工具返回后续写</h3><ol><li><b>输入</b><span>父上下文引用和新的工具消息</span></li><li><b>判断</b><span>核对分支、版本和引擎有效前缀</span></li><li><b>输出</b><span>提交等价输入，返回复用量与失效原因</span></li></ol><p class="line">比较完整重放和增量路径的输入 ID、输出及恢复时间。严防跨会话或跨分支误用。</p></aside>
+</div>
+<div class="note gate"><b>进入 L3 前</b><span>命中、部分命中、驱逐重建和取消均可独立验证。L3 只依赖逻辑引用与明确的失效信号。</span></div>
+<div class="source"><span>L4　优化方向　1 / 2</span><a href="#l4-plan">L4 九步执行策略</a><a href="#handoff">六项转层条件</a><span class="right">09 / 18</span></div></section>
+<section class="page exercise" id="l4-plan" data-title="L4　九步执行策略" aria-labelledby="work4">
+<div class="intro"><div class="kicker">L4　推理适配层　/　执行策略<span>G1　/　OminiX-ds4f-Cuda</span></div><h2 id="work4">用完整重放校验增量输入和缓存映射</h2><p class="lead">固定 L5 的缓存分配、调度和失效语义。L3 至 L1 使用同一组会话轨迹，不提前改变路由、保留期限或消息组织。</p></div>
+<ol class="taskgrid" aria-label="L4 九步执行策略"><li><h3><span>01</span>建立基线</h3><p>以完整历史重放为语义参考。固定模板、分词器和模型修订，保存输入 ID、分支与预期输出。</p></li>
+<li><h3><span>02</span>性能剖析</h3><p>拆分模板构建、分词、序列化和引擎请求耗时。对照逻辑引用长度、实际命中量和重算量。</p></li>
+<li><h3><span>03</span>优化清单</h3><p>按重复分词、前缀不一致、驱逐失效和取消残留分类，给每类准备可重复的会话样本。</p></li>
+<li><h3><span>04</span>单项开发</h3><p>分别接入 Token ID 直传、分支与版本匹配、有效前缀核对和失效重建，每项独立切换。</p></li>
+<li><h3><span>05</span>正确性、性能与稳定性</h3><p>逐项对齐输入与输出 ID。测恢复首 Token 延迟，反复注入驱逐、取消和重启，排查跨分支复用。</p></li>
+<li><h3><span>06</span>默认启用</h3><p>仅对版本和输入一致的场景启用直传与复用。失效时补算缺失部分，无法核实时完整重建。</p></li>
+<li><h3><span>07</span>组合回归</h3><p>串联直传、映射和取消处理，回放冷前缀、热前缀、部分命中及并发分支，复核最终交付。</p></li>
+<li><h3><span>08</span>固化版本</h3><p>固化映射键、失效规则和接口版本。保存完整与增量请求的差异记录及恢复完整重放的方案。</p></li>
+<li><h3><span>09</span>交接上层</h3><p>向 L3 交付引用失效信号、命中状态和重建接口。服务端基于这些信号制定保留策略。</p></li></ol>
+<div class="note gate"><b>风险与处理</b><span>逻辑引用仍可用时，物理页也可能已被回收。恢复结果与完整重放不一致，立即隔离错误映射。</span></div>
+<div class="source"><span>L4　执行策略　2 / 2</span><a href="#l4">优化方向</a><a href="#handoff">转层条件</a><a href="#review">验收规则</a><a href="#l3">下一层　L3 OASP 服务端</a><span class="right">10 / 18</span></div>
+</section>
+<section class="page detail" id="l3" data-title="L3　OASP 服务端" aria-labelledby="head3">
+<div class="intro"><div class="kicker">L3　OASP 服务端<span>G1　/　Rust Gateway</span></div><h2 id="head3">用会话和任务状态管理复用、过载与恢复</h2><p class="lead">OASP 服务端保存逻辑关系、执行保留策略并协调任务。底层缓存可以变化，已确认的任务进度和权限边界必须保持一致。</p></div>
+<nav class="route" aria-label="自底向上优化顺序"><a href="#l6" ><span>L6</span>算子与通信</a><a href="#l5" ><span>L5</span>推理引擎</a><a href="#l4" ><span>L4</span>推理适配</a><a href="#l3" aria-current="step"><span>L3</span>OASP 服务端</a><a href="#l2" ><span>L2</span>OASP SDK</a><a href="#l1" ><span>L1</span>业务 Agent</a></nav>
+<div class="planbody">
+<div class="trio"><div class="listrow"><span class="seq">A</span><div><h3>管理上下文树和保留预算</h3><p>给会话、父子分支与权限建立边界。对频繁使用的前缀评估 ctx.pin，约束保留时长和容量，过期后释放引用。</p></div></div>
+<div class="listrow"><span class="seq">B</span><div><h3>平衡缓存亲和与排队</h3><p>结合前缀位置、待处理 Token 数和任务优先级分配请求。仅在相应并行模式可用时考虑 DP 亲和。过载时限流、背压并处理取消。</p></div></div>
+<div class="listrow"><span class="seq">C</span><div><h3>维护事件和工具账本</h3><p>按任务记录事件序号、确认进度与工具调用标识。重连时重放未确认事件。写入状态不明时先核对工具账本，避免重复执行。</p></div></div></div>
+<aside class="box dark scenario"><div class="cap">场景示例</div><h3>工具已写入，回执丢失</h3><ol><li><b>定位</b><span>根据任务和调用标识查找原操作</span></li><li><b>核对</b><span>确认写入状态，区分已完成与待核实</span></li><li><b>续接</b><span>重放已确认结果，更新任务进度</span></li></ol><p class="line">比较压力下达标吞吐、撤压恢复时间、重复写入和分支隔离。服务端只管理逻辑保留策略。</p></aside>
+</div>
+<div class="note gate"><b>进入 L2 前</b><span>固定引用、过期、取消、重放与错误语义，验证过载和断连时进度可追溯，再交给 L2 封装。</span></div>
+<div class="source"><span>L3　优化方向　1 / 2</span><a href="#l3-plan">L3 九步执行策略</a><a href="#handoff">六项转层条件</a><span class="right">11 / 18</span></div></section>
+<section class="page exercise" id="l3-plan" data-title="L3　九步执行策略" aria-labelledby="work3">
+<div class="intro"><div class="kicker">L3　OASP 服务端　/　执行策略<span>G1　/　Rust Gateway</span></div><h2 id="work3">逐项验证会话保留、排队与任务恢复</h2><p class="lead">使用 L4 已验收的映射与恢复接口。L2 和 L1 只回放请求并核对事件、工具账本及交付，不更改客户端重试策略。</p></div>
+<ol class="taskgrid" aria-label="L3 九步执行策略"><li><h3><span>01</span>建立基线</h3><p>固定会话树、并发轨迹、优先级与工具响应。测正常负载、背景压力、撤压和断连恢复。</p></li>
+<li><h3><span>02</span>性能剖析</h3><p>按任务标识关联排队、路由、引擎等待与事件发送，检查热点前缀竞争、积压和重复写入。</p></li>
+<li><h3><span>03</span>优化清单</h3><p>列出上下文保留、前缀亲和、优先级、限流、取消和事件回放。按受影响任务数与风险排序。</p></li>
+<li><h3><span>04</span>单项开发</h3><p>独立验证 ctx.pin 预算、前缀路由和背压，再测事件去重。仅在已验证的并行模式下尝试 DP 亲和。</p></li>
+<li><h3><span>05</span>正确性、性能与稳定性</h3><p>检查权限与分支隔离，测压力下达标吞吐和撤压恢复时间。持续注入断连、乱序及超时。</p></li>
+<li><h3><span>06</span>默认启用</h3><p>只在容量与排队预算内启用保留和亲和策略。超出范围时恢复原调度，保留权限与去重校验。</p></li>
+<li><h3><span>07</span>组合回归</h3><p>同时施加并发分支、缓存驱逐和工具中断，核对回放顺序、写入次数、任务终态和资源回收。</p></li>
+<li><h3><span>08</span>固化版本</h3><p>固化服务端版本、队列参数、事件格式和保留规则，保存故障轨迹与回退时的状态兼容方案。</p></li>
+<li><h3><span>09</span>交接上层</h3><p>向 L2 交付确认位置、可重试错误、取消与过期语义。固定服务端后再优化 SDK。</p></li></ol>
+<div class="note gate"><b>风险与处理</b><span>缓存亲和若加剧排队或造成任务饥饿，先恢复原分配策略，再检查总体达标吞吐与受影响请求。</span></div>
+<div class="source"><span>L3　执行策略　2 / 2</span><a href="#l3">优化方向</a><a href="#handoff">转层条件</a><a href="#review">验收规则</a><a href="#l2">下一层　L2 OASP SDK</a><span class="right">12 / 18</span></div>
+</section>
+<section class="page detail" id="l2" data-title="L2　OASP SDK" aria-labelledby="head2">
+<div class="intro"><div class="kicker">L2　OASP SDK<span>C0　/　oasp-sdk-rs</span></div><h2 id="head2">把历史复用和断线续接封装成 SDK 调用</h2><p class="lead">Agent 提交任务、增量消息与上下文引用。SDK 负责跨机传输、订阅事件、确认进度和恢复连接。</p></div>
+<nav class="route" aria-label="自底向上优化顺序"><a href="#l6" ><span>L6</span>算子与通信</a><a href="#l5" ><span>L5</span>推理引擎</a><a href="#l4" ><span>L4</span>推理适配</a><a href="#l3" ><span>L3</span>OASP 服务端</a><a href="#l2" aria-current="step"><span>L2</span>OASP SDK</a><a href="#l1" ><span>L1</span>业务 Agent</a></nav>
+<div class="planbody">
+<div class="trio"><div class="listrow"><span class="seq">A</span><div><h3>按引用发送增量</h3><p>首轮建立会话并保留可重建的历史。后续只提交父引用与新增消息。出现引用过期时，根据服务端响应补交必要历史。</p></div></div>
+<div class="listrow"><span class="seq">B</span><div><h3>用序号恢复事件流</h3><p>按任务保存最后确认的事件序号。重连后请求缺失区间、去重并检查连续性。发现缺口时先补齐，再更新本地任务状态。</p></div></div>
+<div class="listrow"><span class="seq">C</span><div><h3>约束重试与工具回执</h3><p>沿用原任务和调用标识，区分传输重试与再次执行业务。并行工具按标识匹配回执，遵守原截止时间并传递取消。</p></div></div></div>
+<aside class="box dark scenario"><div class="cap">场景示例</div><h3>连接中断后重新订阅</h3><ol><li><b>保存</b><span>记录已处理并确认的最后事件</span></li><li><b>重连</b><span>携带原任务标识和确认位置</span></li><li><b>交付</b><span>补齐缺失事件，按标识合并回执</span></li></ol><p class="line">比较跨机字节数、序列化开销和恢复耗时，核对重复、乱序、遗漏及终态一致性。</p></aside>
+</div>
+<div class="note gate"><b>进入 L1 前</b><span>增量与完整提交语义一致，重连、超时、取消和乱序回执通过互通验证。L1 可以只面向任务编排。</span></div>
+<div class="source"><span>L2　优化方向　1 / 2</span><a href="#l2-plan">L2 九步执行策略</a><a href="#handoff">六项转层条件</a><span class="right">13 / 18</span></div></section>
+<section class="page exercise" id="l2-plan" data-title="L2　九步执行策略" aria-labelledby="work2">
+<div class="intro"><div class="kicker">L2　OASP SDK　/　执行策略<span>C0　/　oasp-sdk-rs</span></div><h2 id="work2">验证增量发送、事件确认与断线续接</h2><p class="lead">固定 L3 服务端接口与回放语义。L1 沿用相同的工具选择、任务编排和历史内容，仅调用 SDK 并核对结果。</p></div>
+<ol class="taskgrid" aria-label="L2 九步执行策略"><li><h3><span>01</span>建立基线</h3><p>以完整消息提交为对照，录制相同会话与工具回执，固定网络条件，分别测首次连接与连接复用。</p></li>
+<li><h3><span>02</span>性能剖析</h3><p>分解编码、发送、接收、解析和确认时间。统计每轮字节数、重复历史、连接重建与事件缺口。</p></li>
+<li><h3><span>03</span>优化清单</h3><p>列出上下文引用、消息增量、连接复用、确认位置、重连续订和工具回执匹配候选。</p></li>
+<li><h3><span>04</span>单项开发</h3><p>先分离引用与增量发送，逐项加入序号确认、断线补发和调用标识匹配。沿用原任务截止时间。</p></li>
+<li><h3><span>05</span>正确性、性能与稳定性</h3><p>对比完整与增量事件序列，核对跨机开销。重复注入乱序、断网、过期和取消，检查重复执行。</p></li>
+<li><h3><span>06</span>默认启用</h3><p>按服务端声明的能力选择已验证路径。引用过期则补交必要历史，写入状态未知时先查账本。</p></li>
+<li><h3><span>07</span>组合回归</h3><p>组合长会话、并行工具逆序回执和反复断线。整机复核传输量、事件完整性与原时限内交付。</p></li>
+<li><h3><span>08</span>固化版本</h3><p>固定 SDK 版本、协议兼容表、重试规则和确认位置格式。保留切回完整提交的互通用例。</p></li>
+<li><h3><span>09</span>交接上层</h3><p>向 L1 交付会话引用、提交、续接与取消接口。明确哪些异常由 SDK 恢复，哪些交由业务处理。</p></li></ol>
+<div class="note gate"><b>风险与处理</b><span>网络重试只恢复传输。工具调用的执行状态未确认前，不重复提交有副作用的操作。</span></div>
+<div class="source"><span>L2　执行策略　2 / 2</span><a href="#l2">优化方向</a><a href="#handoff">转层条件</a><a href="#review">验收规则</a><a href="#l1">下一层　L1 业务 Agent</a><span class="right">14 / 18</span></div>
+</section>
+<section class="page detail" id="l1" data-title="L1　业务 Agent" aria-labelledby="head1">
+<div class="intro"><div class="kicker">L1　业务 Agent<span>C0　/　Agent 与评测</span></div><h2 id="head1">用真实任务决定哪些历史值得复用</h2><p class="lead">由 Agent 选择稳定上下文、安排工具依赖并确认交付。最终目标是按时完成更多合格任务，同时控制每次交付的成本。</p></div>
+<nav class="route" aria-label="自底向上优化顺序"><a href="#l6" ><span>L6</span>算子与通信</a><a href="#l5" ><span>L5</span>推理引擎</a><a href="#l4" ><span>L4</span>推理适配</a><a href="#l3" ><span>L3</span>OASP 服务端</a><a href="#l2" ><span>L2</span>OASP SDK</a><a href="#l1" aria-current="step"><span>L1</span>业务 Agent</a></nav>
+<div class="planbody">
+<div class="trio"><div class="listrow"><span class="seq">A</span><div><h3>区分稳定历史和变化内容</h3><p>将可共享的指令与已确认材料放在稳定前缀。新工具结果追加为增量，不同方案从同一父上下文分支，避免相互污染。</p></div></div>
+<div class="listrow"><span class="seq">B</span><div><h3>按依赖组织工具调用</h3><p>互不依赖的只读操作可并行，写操作先确认前置条件和已有回执。出现超时或中断时，从最近的确认点继续，保留已完成工作。</p></div></div>
+<div class="listrow"><span class="seq">C</span><div><h3>以交付标准验收</h3><p>通过跨机 OASP 运行真实沙箱任务，独立核对文件可取性、内容、计量与轨迹。演练干净容器冷启动、健康检查和版本回退。</p></div></div></div>
+<aside class="box dark scenario"><div class="cap">场景示例</div><h3>多轮资料整理任务</h3><ol><li><b>复用</b><span>从相同材料分支，独立提取信息</span></li><li><b>汇合</b><span>按任务标识收集工具结果并检查冲突</span></li><li><b>交付</b><span>生成目标文件，按原时限独立验收</span></li></ol><p class="line">关注任务合格率、交付时间、每个被接受任务的成本、每 GPU 卡时合格任务数和无损恢复率。</p></aside>
+</div>
+<div class="note gate"><b>整体验收</b><span>完成整条链路的常规、过载与故障场景验收。只在已验证的适用范围内启用优化，保留可用的回退版本。</span></div>
+<div class="source"><span>L1　优化方向　1 / 2</span><a href="#l1-plan">L1 九步执行策略</a><a href="#handoff">六项转层条件</a><span class="right">15 / 18</span></div></section>
+<section class="page exercise" id="l1-plan" data-title="L1　九步执行策略" aria-labelledby="work1">
+<div class="intro"><div class="kicker">L1　业务 Agent　/　执行策略<span>C0　/　Agent 与评测</span></div><h2 id="work1">用任务交付验证全栈优化</h2><p class="lead">固定 L2 至 L6 的默认版本，保持题集、工具权限、计时预算和评分规则一致。只改变 Agent 的历史选择和任务编排。</p></div>
+<ol class="taskgrid" aria-label="L1 九步执行策略"><li><h3><span>01</span>建立基线</h3><p>以现有 Agent 策略运行同一组沙箱任务，记录合格率、文件可取时间、实际成本和 GPU 卡时。</p></li>
+<li><h3><span>02</span>性能剖析</h3><p>按任务拆解模型等待、工具耗时、历史重发、重复执行和文件交付，找出影响按时完成的步骤。</p></li>
+<li><h3><span>03</span>优化清单</h3><p>列出稳定前缀、会话分支、独立工具并行、写入去重与确认点恢复，标注依赖和失败代价。</p></li>
+<li><h3><span>04</span>单项开发</h3><p>先调整历史选择，再验证只读工具并发与依赖顺序。单独加入确认点恢复，保留原编排对照。</p></li>
+<li><h3><span>05</span>正确性、性能与稳定性</h3><p>独立验证内容、文件、计量和轨迹。比较合格任务数与成本，在超时和中断后核对确认进度。</p></li>
+<li><h3><span>06</span>默认启用</h3><p>在已验证的任务类别启用复用、并行和恢复策略。依赖不明确时沿用原顺序，写入结果未查明时禁止重试。</p></li>
+<li><h3><span>07</span>组合回归</h3><p>组合所有通过项，在干净容器冷启动。经跨机 OASP 复跑正式任务、过载、故障和无损恢复。</p></li>
+<li><h3><span>08</span>固化版本</h3><p>锁定六层版本与默认配置，汇总任务报告、原始轨迹、文件清单和回退方案，演练整套恢复。</p></li>
+<li><h3><span>09</span>全栈交付</h3><p>由独立验证方按原始任务和默认入口复验。六项条件全满足后归档完整版本，结束本轮优化。</p></li></ol>
+<div class="note gate"><b>风险与处理</b><span>即使推理请求成功，仍须检查任务交付。若文件不可取、确认进度丢失或发生重复写入，回退并保留失败轨迹。</span></div>
+<div class="source"><span>L1　执行策略　2 / 2</span><a href="#l1">优化方向</a><a href="#handoff">转层条件</a><a href="#review">验收规则</a><a href="#example">跨层示例</a><span class="right">16 / 18</span></div>
+</section>
+<section class="page" id="example" data-title="跨层示例" aria-labelledby="s9">
+<div class="intro"><div class="kicker">跨层示例　/　KV 缓存与故障恢复<span>OASP　·　C0 ⇄ G1</span></div><h2 id="s9">工具调用结束后，下一轮如何接着生成？</h2><p class="lead">假设 Agent 已读入一份长文档，调用工具核对数据，下一轮只增加一条工具回执。沿着同一条请求路径，比较三种情况。</p></div>
+<div class="wire" aria-label="运行时请求路径">
+<div><small>L1 · L2　CPU</small><b>历史引用 ＋ 新回执</b></div><span>→</span>
+<div><small>L3 · L4　GPU 服务器</small><b>核对会话、分支与前缀</b></div><span>→</span>
+<div><small>L5 · L6　GPU 服务器</small><b>复用有效 KV，计算缺失部分</b></div>
+</div>
+<div class="grid three cards cases">
+<article class="box"><div class="cap">情形 A　/　缓存可用</div><h3>只计算新增内容</h3><p>服务端找到原会话，适配层核对输入序列。引擎确认旧前缀可完整复用后，保留已有 KV，处理新增消息并继续生成。</p><p class="tail"><b>验证重点</b>核对实际复用的 Token 数，比较完整重放与增量路径的输出。</p></article>
+<article class="box"><div class="cap">情形 B　/　缓存被驱逐</div><h3>从可信历史重建</h3><p>会话引用仍有效，部分物理页已释放。引擎复用可确认的前缀，适配层补齐缺失输入。若无法恢复引用，由 SDK 请求重建。</p><p class="tail"><b>验证重点</b>检查首次恢复的内容、首 Token 延迟和重算量，确认分支没有串用。</p></article>
+<article class="box"><div class="cap">情形 C　/　回执传输中断</div><h3>恢复事件，核对工具状态</h3><p>SDK 从最后确认点续接。服务端按调用标识补发事件。Agent 先查写入是否完成，再决定是否重试，防止重复写入。</p><p class="tail"><b>验证重点</b>核对事件顺序、工具账本和文件内容，确认已完成工作不会被重做。</p></article>
+</div>
+<div class="note"><b>关键边界</b>传输字节减少、KV 实际复用、任务无损恢复要分别验证。SDK 只发送增量时，引擎仍可能需要重算整段历史。</div>
+<div class="source"><span>讨论重点</span><a href="#l5">谁回收物理页</a><a href="#l4">谁识别失效</a><a href="#l3">谁回放事件</a><a href="#l1">谁确认交付</a><span class="right">17 / 18</span></div>
+</section>
+<section class="page" id="review" data-title="验收与默认策略" aria-labelledby="s10">
+<div class="intro"><div class="kicker">统一验收条件<span>SPEC v1.0　/　讨论稿</span></div><h2 id="s10">一层验收后，固定默认路径再向上推进</h2><p class="lead">先核对八卡拓扑，在同一台独占设备上固定模型、输入、并发和版本。B0 是纯上游 SGLang，B1 是本轮改动前的项目版本，B2 只引入一个候选改动。</p></div>
+<div class="note"><b>全程常开</b>DSpark 投机解码、预填充与解码双 CUDA 图、Radix 前缀缓存、FP4 Indexer。每轮核对实际调用、图重放与前缀命中，排除静默降级。</div>
+<div class="grid three cards tiers">
+<div class="box"><div class="cap">Tier 0　/　局部验证</div><h3>先验证改动本身</h3><p>开发者做单元测试、微基准或单层采集。CUDA 内核须通过数值与图重放验证，局部加速至少 15% 后再上整机。</p></div>
+<div class="box"><div class="cap">Tier 1　/　快速筛选</div><h3>在真实推理路径验证</h3><p>直连引擎验证 5 例编码与贪心输出 ID 全对。上层改动还要走实际调用链。吞吐候选单轮增益至少 2%，P95 无明显退化。</p></div>
+<div class="box dark"><div class="cap">Tier 2　/　正式验收</div><h3>用同机配对与真实任务复验</h3><p>性能工程师做三对交替对照。Agent 开发者核验全部 12 项跨机 OASP 沙箱任务，并复验无参启动与回退。</p></div>
+</div>
+<div class="grid two clauses">
+<div><h3>吞吐优化怎样通过</h3><p>以 OASP 有效输出吞吐为主，输入 8192 Token、并发 16、最多输出 128 Token。三对增幅都为正，中位数至少 3% 且高于自比噪声。每组首 Token 与端到端延迟的 P95 均不得超过对照的 105%。</p></div>
+<div><h3>缓存与韧性怎样通过</h3><p>固定冷热轨迹、容量、故障与恢复窗口，比较恢复正确率、重算量、压力下达标吞吐和恢复时间。专项数值门槛待定，测试前确认。</p></div>
+</div>
+<div class="note"><b>默认策略</b>通过正式验收后默认开启。低收益、负收益或未验证项默认关闭。正确性失败立即回退并保留反例。全部通过项还须一起完成整机端到端回归。</div>
+<div class="source"><span>方案依据　项目 SPEC v1.0 与六层实施顺序</span><a href="#overview">回到总览</a><a href="#workflow">九步流程</a><a href="#handoff">六项转层条件</a><span class="right">18 / 18</span></div>
+</section>
 </main>
-<footer class="wrap foot"><span>OminiX　·　DS4F-1214-C0-G1　·　<a href="../reports/phase1/index.html">真机记录</a></span><small><a href="../CUDA-PLAN.md" title="两仓同级放置时，打开随仓执行指南"><u>随仓指南 CUDA-PLAN.md</u></a>　/　v0.7.1　/　L0</small></footer>
+<footer class="wrap pager" aria-label="演示翻页">
+<div class="where" aria-live="polite"><span id="counter"></span><span id="current"></span></div>
+<div class="steps" aria-label="跳转到章节"></div>
+<div class="actions"><span class="hint keys">← → 翻页</span><button class="btn" id="prev" aria-label="上一页">← 上页</button><button class="btn solid" id="next" aria-label="下一页">下页 →</button></div>
+</footer>
+<dialog id="menu" aria-labelledby="toc-title"><div class="row"><h2 id="toc-title">方案目录</h2><button class="btn" data-close>关闭</button></div><div class="toc"></div><p class="small">每层先看优化方向，再看九步执行策略。使用左右方向键翻页，Home / End 跳转首尾。可切换全文阅读或打印所有章节。本页可单独保存和离线展示。</p></dialog>
 <script>
-const all=s=>[...document.querySelectorAll(s)], get=id=>document.getElementById(id);
-let topicsOpen=false;
-window.addEventListener('beforeprint',()=>{const topics=document.querySelector('.topics');topicsOpen=topics.open;topics.open=true;});
-window.addEventListener('afterprint',()=>{document.querySelector('.topics').open=topicsOpen;});
-all('.switch button').forEach(b=>b.addEventListener('click',()=>{
- const loop=b.dataset.n==='loop';
- all('.switch button').forEach(e=>e.setAttribute('aria-pressed', String(e===b)));
- for(const id of ['8','loop']){
-  const svg=get('view-'+id);
-  svg.removeAttribute('hidden');
-  svg.style.display=b.dataset.n===id?'block':'none';
+'use strict';
+const get=id=>document.getElementById(id),all=q=>Array.from(document.querySelectorAll(q))
+const pages=all('main .page'),num=i=>String(i+1).padStart(2,'0')
+const menu=get('menu')
+let index=0,deck=true
+const hashIndex=()=>Math.max(0,pages.findIndex(p=>p.id===location.hash.slice(1)))
+function show(n,scroll=true){
+ index=Math.min(Math.max(0,n),pages.length-1)
+ pages.forEach((p,i)=>p.classList.toggle('active',i===index))
+ all('.steps button').forEach((s,i)=>{
+  s.classList.toggle('past',i<index)
+  if(i===index)s.setAttribute('aria-current','page')
+  else s.removeAttribute('aria-current')
+ })
+ get('counter').textContent=num(index)+' / '+pages.length
+ get('current').textContent=pages[index].dataset.title
+ get('prev').disabled=index===0
+ get('next').textContent=index===pages.length-1?'回首页':'下页 →'
+ get('next').setAttribute('aria-label',index===pages.length-1?'回首页':'下一页')
+ if(scroll){
+  if(deck)window.scrollTo(0,0)
+  else pages[index].scrollIntoView({block:'start'})
  }
- get('cap').textContent=loop?'断线续跑':'C0 ＋ G1';
- get('explain').textContent=loop?'两端服务由操作系统托管。关闭 Codex 后，开发 Agent 仍须自动发起新一轮，失败可回退，重启可续跑。':'C0 驱动业务 Agent 和评测。G1 用同一组八卡轮流跑基线与候选，Engram 使用 G1 本机内存。';
-}));
-function phase(i){
- all('.phase').forEach(e=>e.setAttribute('aria-pressed',String(e.dataset.index===i)));
- all('.stage').forEach((e,j)=>e.hidden=j!==Number(i));
 }
-all('.phase').forEach(e=>e.onclick=()=>phase(e.dataset.index));
-all('button.next').forEach(e=>e.onclick=()=>{
- phase(e.dataset.go);
- const next=get('stage'+e.dataset.go);
- next.setAttribute('tabindex','-1');
- next.focus({preventScroll:true});
- if(next.getBoundingClientRect().top<116 || next.getBoundingClientRect().bottom>innerHeight) next.scrollIntoView({block:'start'});
-});
-function compute(){
- const base=get('base').valueAsNumber,trial=get('trial').valueAsNumber;
- const percent=(trial-base)/base*100;
- const ok=base>0 && trial>=0 && Number.isFinite(percent);
- get('delta').textContent=ok?(percent>0?'+':'')+percent.toFixed(1)+'%':'—';
- get('formula').textContent=ok?'('+trial+' − '+base+') ÷ '+base+' × 100%':'请输入大于零的对照值和非负候选值。';
+function jump(i){
+ if(i<0||i>=pages.length)return
+ if(menu.open)menu.close()
+ const target='#'+pages[i].id
+ if(location.hash!==target)history.pushState(null,'',target)
+ show(i)
 }
-all('.examples input').forEach(e=>e.oninput=compute);
-compute();
+pages.forEach((p,i)=>{
+ const s=document.createElement('button'),a=document.createElement('a')
+ const name=num(i)+'　'+p.dataset.title
+ s.title=name;s.setAttribute('aria-label',name)
+ s.onclick=()=>jump(i);document.querySelector('.steps').append(s)
+ a.href='#'+p.id
+ const number=document.createElement('span');number.textContent=num(i)
+ a.append(number,p.dataset.title);document.querySelector('.toc').append(a)
+})
+get('contents').onclick=()=>{
+ const entries=all('.toc a')
+ entries.forEach((el,i)=>{
+   el.classList.toggle('active',i===index)
+   if(i===index)el.setAttribute('aria-current','page')
+   else el.removeAttribute('aria-current')
+ })
+ menu.showModal()
+ entries[index].scrollIntoView({block:'nearest'})
+}
+document.addEventListener('click',e=>{
+ const a=e.target.closest('a[href^="#"]')
+ if(!a||e.altKey||e.ctrlKey||e.shiftKey||e.metaKey)return
+ const i=pages.findIndex(p=>p.id===a.hash.slice(1))
+ if(i>=0){e.preventDefault();jump(i)}
+})
+
+all('[data-close]').forEach(b=>b.onclick=()=>b.closest('dialog').close())
+get('prev').onclick=()=>jump(index-1)
+get('next').onclick=()=>jump((index+1)%pages.length)
+get('mode').onclick=()=>{
+ if(!deck){
+  const closest=pages.filter(p=>p.getBoundingClientRect().top<innerHeight*.45).pop()
+  if(closest)index=pages.indexOf(closest)
+ }
+ deck=!deck
+ document.body.classList.toggle('deck',deck)
+ get('mode').textContent=deck?'阅读全文':'逐页演示'
+ history.replaceState(null,'','#'+pages[index].id)
+ show(index)
+}
+get('print').onclick=()=>window.print()
+window.addEventListener('hashchange',()=>show(hashIndex()))
+window.addEventListener('keydown',e=>{
+ if(!deck||menu.open||e.altKey||e.metaKey||e.ctrlKey||e.target.matches('input,select,textarea'))return
+ const keys={ArrowRight:index+1,ArrowLeft:index-1,Home:0,End:pages.length-1}
+ if(Object.prototype.hasOwnProperty.call(keys,e.key)){e.preventDefault();jump(keys[e.key])}
+})
+document.body.classList.add('deck');show(hashIndex())
 </script>
 </body></html>

@@ -369,6 +369,14 @@ def _w8a8_block_fp8_matmul_gfx1250(
     tl.store(c_ptrs, c, mask=c_mask)
 
 
+def _maxq_server_config_fallback_enabled() -> bool:
+    try:
+        from sglang.srt.environ import envs
+        return bool(envs.SGLANG_ENABLE_MAXQ_SERVER_CONFIG_FALLBACK.get())
+    except Exception:
+        return False
+
+
 @functools.lru_cache
 def get_w8a8_block_fp8_configs(
     N: int, K: int, block_n: int, block_k: int
@@ -387,14 +395,27 @@ def get_w8a8_block_fp8_configs(
     if torch._dynamo.is_compiling():
         return None
 
-    # First look up if an optimized configuration is available in the configs
-    # directory
+    # Look up an optimized configuration in configs/, falling back across
+    # identical-silicon RTX PRO 6000 Blackwell SKUs (e.g. Max-Q -> Server Edition).
     device_name = get_device_name().replace(" ", "_")
-    json_file_name = f"N={N},K={K},device_name={device_name},dtype=fp8_w8a8,block_shape=[{block_n}, {block_k}].json"
+    candidate_names = [device_name]
+    if (
+        _maxq_server_config_fallback_enabled()
+        and device_name.startswith("NVIDIA_RTX_PRO_6000_Blackwell")
+        and device_name != "NVIDIA_RTX_PRO_6000_Blackwell_Server_Edition"
+    ):
+        candidate_names.append("NVIDIA_RTX_PRO_6000_Blackwell_Server_Edition")
 
-    config_file_path = os.path.join(
-        os.path.dirname(os.path.realpath(__file__)), "configs", json_file_name
-    )
+    configs_dir = os.path.join(os.path.dirname(os.path.realpath(__file__)), "configs")
+    json_file_name = f"N={N},K={K},device_name={device_name},dtype=fp8_w8a8,block_shape=[{block_n}, {block_k}].json"
+    config_file_path = os.path.join(configs_dir, json_file_name)
+    for cand in candidate_names:
+        cand_file = f"N={N},K={K},device_name={cand},dtype=fp8_w8a8,block_shape=[{block_n}, {block_k}].json"
+        cand_path = os.path.join(configs_dir, cand_file)
+        if os.path.exists(cand_path):
+            json_file_name = cand_file
+            config_file_path = cand_path
+            break
     if os.path.exists(config_file_path):
         with open(config_file_path) as f:
             log_info_on_rank0(
@@ -455,13 +476,24 @@ def get_w8a8_channelwise_fp8_configs(N: int, K: int) -> Optional[Dict[int, Any]]
         return None
 
     device_name = get_device_name().replace(" ", "_")
-    json_file_name = (
-        f"N={N},K={K},device_name={device_name},dtype=fp8_w8a8_channelwise.json"
-    )
-    config_file_path = os.path.join(
-        os.path.dirname(os.path.realpath(__file__)), "configs", json_file_name
-    )
-    if not os.path.exists(config_file_path):
+    candidate_names = [device_name]
+    if (
+        _maxq_server_config_fallback_enabled()
+        and device_name.startswith("NVIDIA_RTX_PRO_6000_Blackwell")
+        and device_name != "NVIDIA_RTX_PRO_6000_Blackwell_Server_Edition"
+    ):
+        candidate_names.append("NVIDIA_RTX_PRO_6000_Blackwell_Server_Edition")
+    configs_dir = os.path.join(os.path.dirname(os.path.realpath(__file__)), "configs")
+    config_file_path = None
+    for cand in candidate_names:
+        cand_path = os.path.join(
+            configs_dir,
+            f"N={N},K={K},device_name={cand},dtype=fp8_w8a8_channelwise.json",
+        )
+        if os.path.exists(cand_path):
+            config_file_path = cand_path
+            break
+    if config_file_path is None:
         return None
 
     with open(config_file_path) as f:

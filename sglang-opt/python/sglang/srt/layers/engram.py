@@ -719,9 +719,192 @@ def _registered_device_ptr(host_ptr: int) -> int:
     return device_ptr.value
 
 
+def _gpu_numa_node() -> int:
+    """Return the host NUMA node for the current CUDA device (zero mbind)."""
+    dev = torch.cuda.current_device()
+    try:
+        props = torch.cuda.get_device_properties(dev)
+        bdf = f"{props.pci_domain_id:04x}:{props.pci_bus_id:02x}:{props.pci_device_id:02x}.0"
+        val = int(open(f"/sys/bus/pci/devices/{bdf}/numa_node").read().strip())
+        if val >= 0:
+            return val
+    except Exception:
+        pass
+    return 0 if dev < 4 else 1
+
+
+def _partition_numa_replicas(group, numa_node: int) -> tuple[int, int, int]:
+    """Group TP ranks on the same NUMA node into (owner_rank, replica_rank, replica_size)."""
+    world_size = group.world_size
+    rank = group.rank_in_group
+    if world_size == 1:
+        return 0, 0, 1
+    all_nodes = [None] * world_size
+    torch.distributed.all_gather_object(all_nodes, int(numa_node), group=group.cpu_group)
+    peers = [r for r, n in enumerate(all_nodes) if n == int(numa_node)]
+    return peers[0], peers.index(rank), len(peers)
+
+
+class _RawHostBufferView:
+    """Zero-copy numpy array-interface wrapper holding a strong ref to owner."""
+
+    def __init__(self, ptr: int, nbytes: int, owner) -> None:
+        self.__array_interface__ = {
+            "shape": (int(nbytes),),
+            "typestr": "|u1",
+            "data": (int(ptr), False),
+            "version": 3,
+        }
+        self._owner = owner
+
+
+class _VmmHostAllocation:
+    """Owns one mapped CUDA VMM HOST_NUMA allocation with unified host+device RW access."""
+
+    def __init__(self, *, base: int, size: int, granularity: int, numa_node: int, handle, drv) -> None:
+        self.base = int(base)
+        self.size = int(size)
+        self.granularity = int(granularity)
+        self.numa_node = int(numa_node)
+        self._handle = handle
+        self._drv = drv
+        self._closed = False
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        drv = self._drv
+        for fn in (
+            lambda: drv.cuMemUnmap(self.base, self.size),
+            lambda: drv.cuMemAddressFree(self.base, self.size),
+            lambda: drv.cuMemRelease(self._handle) if self._handle is not None else None,
+        ):
+            try:
+                fn()
+            except Exception:
+                pass
+        self._handle = None
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
+def _alloc_host_numa_vmm_shared(
+    nbytes: int, numa_node: int, owner_rank: int, group
+) -> _VmmHostAllocation:
+    """Allocate one 2MB HOST_NUMA VMM table per NUMA island shared via POSIX FD."""
+    from sglang.srt.utils.cuda_vmm_utils import (
+        _get_cuda_driver,
+        align_up,
+        check_drv,
+        exchange_posix_fds,
+        get_allocation_granularity,
+        import_peer_handle,
+    )
+
+    drv = _get_cuda_driver()
+    posix_fd_type = drv.CUmemAllocationHandleType.CU_MEM_HANDLE_TYPE_POSIX_FILE_DESCRIPTOR
+    prop = drv.CUmemAllocationProp()
+    prop.type = drv.CUmemAllocationType.CU_MEM_ALLOCATION_TYPE_PINNED
+    prop.location.type = drv.CUmemLocationType.CU_MEM_LOCATION_TYPE_HOST_NUMA
+    prop.location.id = int(numa_node)
+    prop.requestedHandleTypes = posix_fd_type
+
+    gran_flag = drv.CUmemAllocationGranularity_flags.CU_MEM_ALLOC_GRANULARITY_MINIMUM
+    gran = int(get_allocation_granularity(prop, gran_flag))
+    alloc_size = align_up(max(1, int(nbytes)), gran)
+
+    rank = group.rank_in_group
+    world = group.world_size
+    is_owner = rank == owner_rank
+    handle = None
+    export_fd = None
+    peer_fds = {}
+    try:
+        if is_owner:
+            handle = check_drv(
+                drv.cuMemCreate(alloc_size, prop, 0),
+                f"cuMemCreate(HOST_NUMA={numa_node}, size={alloc_size})",
+            )
+            if world > 1:
+                export_fd = int(
+                    check_drv(
+                        drv.cuMemExportToShareableHandle(handle, posix_fd_type, 0),
+                        f"cuMemExportToShareableHandle(POSIX_FD, numa={numa_node})",
+                    )
+                )
+        if world > 1:
+            owner_counts = [None] * world
+            torch.distributed.all_gather_object(
+                owner_counts, 1 if is_owner else 0, group=group.cpu_group
+            )
+            peer_fds = exchange_posix_fds(
+                group.cpu_group,
+                rank,
+                world,
+                [export_fd] if is_owner else [],
+                owner_counts,
+            )
+            if not is_owner:
+                key = (owner_rank, 0)
+                if key not in peer_fds:
+                    raise RuntimeError(
+                        f"engram per_numa_vmm: missing POSIX fd from owner rank {owner_rank}"
+                    )
+                handle = import_peer_handle(
+                    None, peer_fds[key], use_fabric=False, peer_rank=owner_rank
+                )
+        base = int(
+            check_drv(
+                drv.cuMemAddressReserve(alloc_size, gran, 0, 0),
+                f"cuMemAddressReserve(size={alloc_size})",
+            )
+        )
+        check_drv(drv.cuMemMap(base, alloc_size, 0, handle, 0), "cuMemMap")
+        d_dev = drv.CUmemAccessDesc()
+        d_dev.location.type = drv.CUmemLocationType.CU_MEM_LOCATION_TYPE_DEVICE
+        d_dev.location.id = torch.cuda.current_device()
+        d_dev.flags = drv.CUmemAccess_flags.CU_MEM_ACCESS_FLAGS_PROT_READWRITE
+        d_host = drv.CUmemAccessDesc()
+        d_host.location.type = drv.CUmemLocationType.CU_MEM_LOCATION_TYPE_HOST_NUMA
+        d_host.location.id = int(numa_node)
+        d_host.flags = drv.CUmemAccess_flags.CU_MEM_ACCESS_FLAGS_PROT_READWRITE
+        check_drv(drv.cuMemSetAccess(base, alloc_size, [d_dev, d_host], 2), "cuMemSetAccess")
+        return _VmmHostAllocation(
+            base=base,
+            size=alloc_size,
+            granularity=gran,
+            numa_node=numa_node,
+            handle=handle,
+            drv=drv,
+        )
+    except BaseException:
+        if handle is not None:
+            try:
+                drv.cuMemRelease(handle)
+            except Exception:
+                pass
+        raise
+    finally:
+        if export_fd is not None:
+            try:
+                os.close(export_fd)
+            except OSError:
+                pass
+        for fd in peer_fds.values():
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
 class _HostTable:
     """Host-memory backing for one engram table: one shard per rank, or with
-    replication per_node one whole table shared by the TP group.
+    replication per_node / per_numa_vmm one whole table shared by the TP/NUMA group.
 
     Lives for the whole process: the mapping, the memfd and the cudaHostRegister
     pin are never released because the table is read by every forward.
@@ -732,7 +915,34 @@ class _HostTable:
         self.nbytes = nbytes
         self.group = group
         self.dirty = False
+        self.numa_node = None
+        self.owner_rank = 0
+        self.replica_rank = group.rank_in_group
+        self.replica_size = group.world_size
+        self.vmm_alloc = None
         per_node = replication == EngramReplication.PER_NODE
+        per_numa_vmm = replication == EngramReplication.PER_NUMA_VMM
+        if per_numa_vmm:
+            self.numa_node = _gpu_numa_node()
+            self.owner_rank, self.replica_rank, self.replica_size = (
+                _partition_numa_replicas(group, self.numa_node)
+            )
+            self.fd = None
+            self.mm = None
+            if group.rank_in_group == 0:
+                _drop_page_cache_once(
+                    "before CUDA VMM HOST_NUMA allocation of per_numa_vmm table"
+                )
+            group.barrier()
+            self.vmm_alloc = _alloc_host_numa_vmm_shared(
+                nbytes, self.numa_node, self.owner_rank, group
+            )
+            self.bytes = torch.from_numpy(
+                np.asarray(_RawHostBufferView(self.vmm_alloc.base, nbytes, self.vmm_alloc))
+            )
+            self.device_ptr = self.vmm_alloc.base
+            group.barrier()
+            return
         if per_node:
             self.fd = self._open_shared_fd(nbytes, name)
             self.mm = mmap.mmap(
@@ -809,6 +1019,17 @@ class _HostTable:
         if not self.dirty:
             return
         self.dirty = False
+        if self.replication == EngramReplication.PER_NUMA_VMM:
+            self.group.barrier()
+            logger.info(
+                "engram host table %s: replication=per_numa_vmm, numa_node=%s, "
+                "granularity=%d KiB, %.0f MiB allocated",
+                label,
+                self.numa_node,
+                (self.vmm_alloc.granularity // 1024) if self.vmm_alloc else 0,
+                self.nbytes / 2**20,
+            )
+            return
         per_node = self.replication == EngramReplication.PER_NODE
         if per_node:
             self.group.barrier()
@@ -1353,8 +1574,11 @@ class EngramEmbedding(nn.Module):
     def _init_host_table(
         self, num_embeddings: int, dim: int, layer_id: int, replication: str
     ):
-        per_node = replication == EngramReplication.PER_NODE
-        n = num_embeddings if per_node else self.rows
+        shared = replication in (
+            EngramReplication.PER_NODE,
+            EngramReplication.PER_NUMA_VMM,
+        )
+        n = num_embeddings if shared else self.rows
         w_bytes = n * self.row_bytes
         s_bytes = n * (dim // FP8_BLOCK_SIZE)
         self.host_table = _HostTable(
@@ -1363,6 +1587,13 @@ class EngramEmbedding(nn.Module):
             f"sglang_engram_{layer_id}",
             get_parallel().tp_group,
         )
+        if replication == EngramReplication.PER_NUMA_VMM:
+            # Each NUMA island owns an independent full replica; partition rows across
+            # intra-NUMA ranks so every NUMA island loads 100% of rows in parallel.
+            rs = self.host_table.replica_rank
+            rz = self.host_table.replica_size
+            self.row_start = num_embeddings * rs // rz
+            self.rows = num_embeddings * (rs + 1) // rz - self.row_start
         weight, scale = _table_views(self.host_table.bytes, n, dim, self.mxfp4)
         self.weight = nn.Parameter(weight, requires_grad=False)
         self.scale = nn.Parameter(scale, requires_grad=False)
@@ -1372,9 +1603,9 @@ class EngramEmbedding(nn.Module):
 
     @property
     def _shared(self) -> bool:
-        return (
-            self.host_table is not None
-            and self.host_table.replication == EngramReplication.PER_NODE
+        return self.host_table is not None and self.host_table.replication in (
+            EngramReplication.PER_NODE,
+            EngramReplication.PER_NUMA_VMM,
         )
 
     @property

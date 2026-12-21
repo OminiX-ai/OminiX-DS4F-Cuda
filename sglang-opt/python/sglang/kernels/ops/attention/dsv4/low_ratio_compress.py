@@ -230,6 +230,13 @@ def c2_prefill_norm_rope_store(
     if out is None:
         out = kv_input.new_empty((num_tokens, head_dim), dtype=torch.bfloat16)
 
+    if positions.shape[0] > num_tokens:
+        positions = positions[:num_tokens]
+    if req.shape[0] > num_tokens:
+        req = req[:num_tokens]
+    if raw_out_loc.shape[0] > num_tokens:
+        raw_out_loc = raw_out_loc[:num_tokens]
+
     layout = KVLayout.parse(layout)
     module = _jit_c2_module(head_dim, freqs_cis.shape[-1], page_size, layout)
     module.prefill_fusion(

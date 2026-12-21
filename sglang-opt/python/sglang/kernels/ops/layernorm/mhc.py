@@ -2636,6 +2636,155 @@ def _hc_mix_stats_bf16x3_kernel(
     )
     tl.store(SQ + tl.program_id(1) * M + rows, sq, rows < M)
 
+_HC_MIX_PACKED_STRIDE = 32
+
+
+def _sm120_bf16x3_grid(m: int, k: int) -> tuple[int, int]:
+    """Choose SM120 188-SM adaptive (slices, block_m) for BF16x3 mHC mix stats.
+
+    Guarantees ``k % (slices * _HC_MIX_BF16X3_BLOCK_K) == 0`` for any
+    ``k % _HC_MIX_BF16X3_BLOCK_K == 0``.
+    """
+    assert k % _HC_MIX_BF16X3_BLOCK_K == 0 and k >= _HC_MIX_BF16X3_BLOCK_K, (
+        f"k={k} must be a positive multiple of {_HC_MIX_BF16X3_BLOCK_K}"
+    )
+    total_k_blocks = k // _HC_MIX_BF16X3_BLOCK_K
+    if m <= 16:
+        block_m, target_slices = 16, 64
+    elif m <= 64:
+        block_m, target_slices = 32, 64
+    elif m <= 128:
+        block_m, target_slices = 64, 64
+    elif m <= 256:
+        block_m, target_slices = 64, 32
+    elif m <= 1024:
+        block_m, target_slices = 64, 16
+    else:
+        block_m, target_slices = _HC_MIX_BF16X3_BLOCK_M, _HC_MIX_COMPENSATED_SLICES
+
+    cap = min(target_slices, total_k_blocks)
+    slices = 1
+    for candidate in range(cap, 0, -1):
+        if total_k_blocks % candidate == 0:
+            slices = candidate
+            break
+    return slices, block_m
+
+
+@triton.jit
+def _hc_mix_stats_bf16x3_packed_kernel(
+    X,
+    W_HI,
+    W_MID,
+    W_LO,
+    PART_BUF,
+    M,
+    K: tl.constexpr,
+    K_PER_SLICE: tl.constexpr,
+    NUM_SLICES: tl.constexpr,
+    MIX_COLS: tl.constexpr,
+    MIX_PAD: tl.constexpr,
+    PACK_STRIDE: tl.constexpr,
+    BLOCK_K: tl.constexpr,
+    BLOCK_M: tl.constexpr,
+):
+    rows = tl.program_id(0) * BLOCK_M + tl.arange(0, BLOCK_M)
+    cols = tl.arange(0, MIX_PAD)
+    slice_id = tl.program_id(1)
+    start = slice_id * K_PER_SLICE
+    ks = start + tl.arange(0, BLOCK_K)
+    hi = tl.zeros((BLOCK_M, MIX_PAD), tl.float32)
+    mid = tl.zeros((BLOCK_M, MIX_PAD), tl.float32)
+    lo = tl.zeros((BLOCK_M, MIX_PAD), tl.float32)
+    sq = tl.zeros((BLOCK_M,), tl.float32)
+    for block in range(K_PER_SLICE // BLOCK_K):
+        k = ks + block * BLOCK_K
+        x = tl.load(
+            X + rows[:, None].to(tl.int64) * K + k[None, :],
+            rows[:, None] < M,
+            0,
+        )
+        offsets = cols[None, :] * K + k[:, None]
+        w_hi = tl.load(W_HI + offsets, cols[None, :] < MIX_COLS, 0)
+        w_mid = tl.load(W_MID + offsets, cols[None, :] < MIX_COLS, 0)
+        w_lo = tl.load(W_LO + offsets, cols[None, :] < MIX_COLS, 0)
+        hi = tl.dot(x, w_hi, hi)
+        mid = tl.dot(x, w_mid, mid)
+        lo = tl.dot(x, w_lo, lo)
+        xf = x.to(tl.float32)
+        sq += tl.sum(xf * xf, 1)
+    row_slice = rows.to(tl.int64) * NUM_SLICES + slice_id
+    mix_offsets = row_slice[:, None] * PACK_STRIDE + cols[None, :]
+    tl.store(
+        PART_BUF + mix_offsets,
+        (hi + mid) + lo,
+        (rows[:, None] < M) & (cols[None, :] < MIX_COLS),
+    )
+    tl.store(
+        PART_BUF + row_slice * PACK_STRIDE + MIX_COLS,
+        sq,
+        rows < M,
+    )
+
+
+@triton.jit
+def _hc_mix_reduce_sinkhorn_packed_kernel(
+    part_buf_ptr,
+    scale_ptr,
+    base_ptr,
+    pre_ptr,
+    post_ptr,
+    comb_ptr,
+    m,
+    inv_k,
+    rms_eps,
+    MIX: tl.constexpr,
+    HC: tl.constexpr,
+    NUM_SLICES: tl.constexpr,
+    PACK_STRIDE: tl.constexpr,
+    ITERS: tl.constexpr,
+    EPS: tl.constexpr,
+):
+    """One CTA per row reading contiguous (M, NUM_SLICES, PACK_STRIDE) partials."""
+    row = tl.program_id(0)
+    if row >= m:
+        return
+    j = tl.arange(0, HC)
+    jj = j[:, None]
+    kk = j[None, :]
+    row_i64 = row.to(tl.int64)
+    row_base = row_i64 * (NUM_SLICES * PACK_STRIDE)
+
+    a_pre = tl.zeros([HC], dtype=tl.float32)
+    a_post = tl.zeros([HC], dtype=tl.float32)
+    a_comb = tl.zeros([HC, HC], dtype=tl.float32)
+    sq = tl.zeros([], dtype=tl.float32)
+    for s in tl.static_range(NUM_SLICES):
+        off = row_base + s * PACK_STRIDE
+        a_pre += tl.load(part_buf_ptr + off + j)
+        a_post += tl.load(part_buf_ptr + off + HC + j)
+        a_comb += tl.load(part_buf_ptr + off + 2 * HC + jj * HC + kk)
+        sq += tl.load(part_buf_ptr + off + MIX)
+    rsqrt = 1.0 / tl.sqrt(sq * inv_k + rms_eps)
+
+    s0 = tl.load(scale_ptr + 0)
+    s1 = tl.load(scale_ptr + 1)
+    s2 = tl.load(scale_ptr + 2)
+
+    pre = tl.sigmoid(a_pre * rsqrt * s0 + tl.load(base_ptr + j)) + EPS
+    tl.store(pre_ptr + row_i64 * HC + j, pre)
+    post = 2.0 * tl.sigmoid(a_post * rsqrt * s1 + tl.load(base_ptr + HC + j))
+    tl.store(post_ptr + row_i64 * HC + j, post)
+
+    comb = a_comb * rsqrt * s2 + tl.load(base_ptr + 2 * HC + jj * HC + kk)
+    comb = tl.exp(comb - tl.max(comb, axis=1)[:, None])
+    comb = comb / tl.sum(comb, axis=1)[:, None] + EPS
+    comb = comb / (tl.sum(comb, axis=0)[None, :] + EPS)
+    for _ in tl.static_range(ITERS - 1):
+        comb = comb / (tl.sum(comb, axis=1)[:, None] + EPS)
+        comb = comb / (tl.sum(comb, axis=0)[None, :] + EPS)
+    tl.store(comb_ptr + row_i64 * (HC * HC) + jj * HC + kk, comb)
+
 
 def hc_mix_stats_sinkhorn_bf16x3(
     x: torch.Tensor,
@@ -2647,23 +2796,82 @@ def hc_mix_stats_sinkhorn_bf16x3(
     hc_eps: float,
     hc_mult: int = 4,
     decode_grid: bool = False,
+    sm120_packed: bool = False,
 ):
     m, k = x.shape
     mix = (2 + hc_mult) * hc_mult
+    assert x.is_contiguous() and x.dtype == torch.bfloat16
+    assert len(weight_parts) == 3
+    assert all(
+        w.shape == (mix, k) and w.dtype == torch.bfloat16 and w.is_contiguous()
+        for w in weight_parts
+    )
+    if sm120_packed:
+        pre = torch.empty((m, hc_mult), device=x.device, dtype=torch.float32)
+        post = torch.empty_like(pre)
+        comb = torch.empty((m, hc_mult, hc_mult), device=x.device, dtype=torch.float32)
+        if m == 0:
+            return pre, post, comb
+        assert 1 <= m <= 65536
+        slices, block_m = _sm120_bf16x3_grid(m, k)
+        assert k % (slices * _HC_MIX_BF16X3_BLOCK_K) == 0
+        pack_stride = max(_HC_MIX_PACKED_STRIDE, triton.next_power_of_2(mix + 1))
+        part_buf = torch.empty(
+            (m, slices, pack_stride), device=x.device, dtype=torch.float32
+        )
+        scale_f32 = (
+            scale
+            if (scale.dtype == torch.float32 and scale.is_contiguous())
+            else scale.float().contiguous()
+        )
+        base_f32 = (
+            base
+            if (base.dtype == torch.float32 and base.is_contiguous())
+            else base.float().contiguous()
+        )
+        _hc_mix_stats_bf16x3_packed_kernel[(triton.cdiv(m, block_m), slices)](
+            x,
+            *weight_parts,
+            part_buf,
+            m,
+            K=k,
+            K_PER_SLICE=k // slices,
+            NUM_SLICES=slices,
+            MIX_COLS=mix,
+            MIX_PAD=triton.next_power_of_2(mix),
+            PACK_STRIDE=pack_stride,
+            BLOCK_K=_HC_MIX_BF16X3_BLOCK_K,
+            BLOCK_M=block_m,
+            num_warps=4,
+            num_stages=3,
+        )
+        _hc_mix_reduce_sinkhorn_packed_kernel[(m,)](
+            part_buf,
+            scale_f32,
+            base_f32,
+            pre,
+            post,
+            comb,
+            m,
+            1.0 / k,
+            rms_eps,
+            MIX=mix,
+            HC=hc_mult,
+            NUM_SLICES=slices,
+            PACK_STRIDE=pack_stride,
+            ITERS=sinkhorn_iters,
+            EPS=hc_eps,
+            num_warps=1,
+        )
+        return pre, post, comb
     hopper_medium = get_platform().is_sm90 and 32 <= m < 4096
     if decode_grid:
         slices, block_m = 64, 64
     else:
         slices = _HC_MIX_COMPENSATED_SLICES
         block_m = 64 if hopper_medium else _HC_MIX_BF16X3_BLOCK_M
-    assert x.is_contiguous() and x.dtype == torch.bfloat16
     assert decode_grid or hopper_medium or 4096 <= m <= 65536
     assert k % (slices * _HC_MIX_BF16X3_BLOCK_K) == 0
-    assert len(weight_parts) == 3
-    assert all(
-        w.shape == (mix, k) and w.dtype == torch.bfloat16 and w.is_contiguous()
-        for w in weight_parts
-    )
     part_mix = torch.empty((slices, m, mix), device=x.device, dtype=torch.float32)
     sq = torch.empty((slices, m), device=x.device, dtype=torch.float32)
     pre = torch.empty((m, hc_mult), device=x.device, dtype=torch.float32)

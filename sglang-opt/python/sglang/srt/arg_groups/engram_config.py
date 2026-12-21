@@ -14,8 +14,11 @@ class EngramPlacement:
 class EngramReplication:
     NONE = "none"
     PER_NODE = "per_node"
+    PER_NUMA = "per_numa"
+    PER_NUMA_SHARDED = "per_numa_sharded"
+    PER_NUMA_VMM = "per_numa_vmm"
     GROUP_SHARDS = "group_shards"
-    ALL = (NONE, PER_NODE, GROUP_SHARDS)
+    ALL = (NONE, PER_NODE, PER_NUMA, PER_NUMA_SHARDED, PER_NUMA_VMM, GROUP_SHARDS)
 
 
 class EngramLookup:
@@ -94,10 +97,16 @@ class EngramConfig:
                 "placement 'gpu'."
             )
         if (
-            config.replication == EngramReplication.PER_NODE
+            config.replication
+            in (
+                EngramReplication.PER_NODE,
+                EngramReplication.PER_NUMA,
+                EngramReplication.PER_NUMA_SHARDED,
+                EngramReplication.PER_NUMA_VMM,
+            )
             and config.placement != EngramPlacement.CPU
         ):
             raise ValueError(
-                "--engram-config: replication 'per_node' needs placement 'cpu'."
+                f"--engram-config: replication {config.replication!r} needs placement 'cpu'."
             )
         return config

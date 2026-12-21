@@ -22,7 +22,7 @@ from sglang.srt.layers.logits_processor import should_apply_lm_head_quant_method
 from sglang.srt.mem_cache.memory_pool import KVWriteLoc, layer_window_locs
 from sglang.srt.model_loader.weight_utils import default_weight_loader
 from sglang.srt.models.dflash import DFlashDraftModel, DFlashMLAAttention
-from sglang.srt.runtime_context import get_parallel, get_spec
+from sglang.srt.runtime_context import get_parallel, get_platform, get_spec
 from sglang.srt.speculative.dflash_utils import can_dflash_slice_qkv_weight
 from sglang.srt.speculative.dspark_components.dspark_config import (
     builds_confidence_head,
@@ -69,23 +69,78 @@ def _fp8_lm_head_matmul(hidden: torch.Tensor, lm_head: nn.Module) -> torch.Tenso
     )
 
 
-def _mxfp8_lm_head_matmul(hidden: torch.Tensor, lm_head: nn.Module) -> torch.Tensor:
-    from flashinfer import block_scale_interleave, mm_mxfp8, mxfp8_quantize
+def ensure_mxfp8_lm_head_cache(
+    lm_head: nn.Module,
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Quantize and cache lm_head.weight as 1D 128x4-swizzled MXFP8 (shared by
+    DSpark draft and opt-in SM120 target lm_head with zero duplicate VRAM)."""
+    from flashinfer import mxfp8_quantize
 
     weight = lm_head.weight
     cache = getattr(lm_head, "_mxfp8_weight_cache", None)
-    if cache is None or cache[0].shape != weight.shape:
-        n, k = weight.shape
+    if (
+        cache is None
+        or cache[0].shape != weight.shape
+        or cache[1].ndim != 1
+    ):
         w_q, w_sf = mxfp8_quantize(
-            weight.to(torch.bfloat16), is_sf_swizzled_layout=False
+            weight.to(torch.bfloat16), is_sf_swizzled_layout=True
         )
-        w_sf = block_scale_interleave(
-            w_sf.view(torch.uint8).reshape(n, k // 32).contiguous()
-        ).contiguous()
+        w_sf = w_sf.view(torch.uint8).reshape(-1).contiguous()
         cache = (w_q, w_sf)
         lm_head._mxfp8_weight_cache = cache
-    h_q, h_sf = mxfp8_quantize(hidden.to(torch.bfloat16), is_sf_swizzled_layout=True)
-    logits = mm_mxfp8(h_q, cache[0].t(), h_sf, cache[1], backend="cute-dsl")
+    return cache
+
+
+def _mxfp8_lm_head_matmul(
+    hidden: torch.Tensor,
+    lm_head: nn.Module,
+    out: Optional[torch.Tensor] = None,
+) -> torch.Tensor:
+    from flashinfer import mm_mxfp8, mxfp8_quantize
+
+    try:
+        from sglang.srt.layers.quantization.batch_invariant_quant import (
+            use_flashinfer_bi_quantizers,
+        )
+        batch_invariant = use_flashinfer_bi_quantizers()
+    except ImportError:
+        batch_invariant = False
+
+    cache = ensure_mxfp8_lm_head_cache(lm_head)
+    hidden_bf16 = hidden.to(torch.bfloat16)
+    quant_kwargs = {"is_sf_swizzled_layout": True}
+    if batch_invariant:
+        quant_kwargs["batch_invariant"] = True
+    h_q, h_sf = mxfp8_quantize(hidden_bf16, **quant_kwargs)
+    h_sf = h_sf.view(torch.uint8).reshape(-1)
+    mm_out = (
+        out
+        if (
+            out is not None
+            and out.dtype == torch.bfloat16
+            and out.is_contiguous()
+            and tuple(out.shape) == (hidden_bf16.shape[0], cache[0].shape[0])
+        )
+        else None
+    )
+    mm_kwargs = dict(
+        backend="auto" if (batch_invariant or get_platform().is_sm120) else "cute-dsl",
+    )
+    if batch_invariant:
+        mm_kwargs["batch_invariant"] = True
+    if mm_out is not None:
+        mm_kwargs["out"] = mm_out
+    logits = mm_mxfp8(
+        h_q,
+        cache[0].t(),
+        h_sf,
+        cache[1],
+        **mm_kwargs,
+    )
+    if out is not None and mm_out is None:
+        out.copy_(logits)
+        return out
     return logits if logits.dtype == hidden.dtype else logits.to(hidden.dtype)
 
 

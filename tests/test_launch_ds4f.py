@@ -22,11 +22,22 @@ class LaunchTests(unittest.TestCase):
 import json, os, sys
 print(json.dumps([os.getcwd(), os.environ['PYTHONPATH'].split(':')[0], sys.argv[1:],
     os.environ.get('SGLANG_ENABLE_PCIE_IPC_ALLREDUCE'), os.environ.get('NCCL_P2P_READ_ENABLE'),
-    os.environ.get('SGLANG_INT8_AG_ALLREDUCE_MIN_TOKENS')]))
+    os.environ.get('SGLANG_INT8_AG_ALLREDUCE_MIN_TOKENS'),
+    os.environ.get('NCCL_P2P_LEVEL'), os.environ.get('NCCL_IB_DISABLE'), os.environ.get('NCCL_IB_HCA'),
+    {k: os.environ.get(k) for k in (
+        'SGLANG_ENABLE_MAXQ_SERVER_CONFIG_FALLBACK',
+        'SGLANG_OPT_SM120_MHC_BF16X3',
+        'SGLANG_OPT_SM120_WOA_TRITON_MXFP8',
+        'SGLANG_OPT_SM120_TARGET_LM_HEAD_MXFP8',
+        'SGLANG_ENABLE_SM120_ROUTED_MXFP8_GATHER',
+        'SGLANG_SM120_ROUTED_MXFP8_FUSED_PACK',
+        'SGLANG_ENABLE_OASP_KV_PIN',
+    )}]))
 """)
         binary.chmod(0o700)
         self.env = dict(os.environ, DEEPSEEK_MODEL_PATH=str(p), SGLANG_PYTHON=str(binary),
-                        SGLANG_INT8_AG_ALLREDUCE_MIN_TOKENS="769", PYTHONDONTWRITEBYTECODE="1")
+                        SGLANG_INT8_AG_ALLREDUCE_MIN_TOKENS="769", NCCL_IB_HCA="mlx5_0",
+                        PYTHONDONTWRITEBYTECODE="1")
         self.env.pop("DEEPSEEK_PROJECT_ROOT", None)
         self.env.pop("SGLANG_BASE_ROOT", None)
 
@@ -36,7 +47,7 @@ print(json.dumps([os.getcwd(), os.environ['PYTHONPATH'].split(':')[0], sys.argv[
     def test_optimized_and_base_are_distinct(self):
         for option, expected, port in [("opt", ROOT/"sglang-opt", "31010"), ("base", BASE/"upstream/main", "31000")]:
             with self.subTest(option=option):
-                cwd, pythonpath, argv, ar, read, int8 = self.launch(
+                cwd, pythonpath, argv, ar, read, int8, p2p, ib_dis, ib_hca, sm120 = self.launch(
                     sys.executable, ROOT/"scripts/start_ds4f.py", "--engine", option)
                 self.assertEqual((cwd, pythonpath), (str(expected), str(expected/"python")))
                 self.assertEqual(argv[argv.index("--port")+1],port)
@@ -50,6 +61,8 @@ print(json.dumps([os.getcwd(), os.environ['PYTHONPATH'].split(':')[0], sys.argv[
                     self.assertEqual(argv[argv.index(key)+1],val)
                 self.assertFalse(any(a.startswith("--disable-") for a in argv))
                 self.assertEqual([ar, read, int8], [None, None, None])
+                self.assertEqual([p2p, ib_dis, ib_hca], ["NODE", "1", None])
+                self.assertTrue(all(v is None for v in sm120.values()))
 
     def test_dp_engram_changes_only_lookup(self):
         cmd=[sys.executable,ROOT/"scripts/start_ds4f.py","--engine","base","--seed","1214",
@@ -94,7 +107,58 @@ print(json.dumps([os.getcwd(), os.environ['PYTHONPATH'].split(':')[0], sys.argv[
 
     def test_optional_a05(self):
         result = self.launch(sys.executable,ROOT/"scripts/start_ds4f.py","--engine","base","--a05")
-        self.assertEqual(result[-3:],["1","1",None])
+        self.assertEqual(result[3:6],["1","1",None])
+
+    def test_nccl_sys_p2p_blocked_by_default(self):
+        p = subprocess.run([sys.executable, ROOT/"scripts/start_ds4f.py", "--engine", "opt", "--p2p-level", "SYS"],
+                           env=self.env, text=True, capture_output=True)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("NCCL_P2P_LEVEL=SYS", p.stderr)
+        res = self.launch(sys.executable, ROOT/"scripts/start_ds4f.py", "--engine", "opt",
+                          "--p2p-level", "SYS", "--allow-unsafe-sys-p2p")
+        self.assertEqual(res[6:9], ["SYS", "1", None])
+
+    def test_sm120_opt_profile_tp8_and_dp8(self):
+        # Rejected on baseline B0
+        p = subprocess.run([sys.executable, ROOT/"scripts/start_ds4f.py", "--engine", "base", "--sm120-opt-profile"],
+                           env=self.env, text=True, capture_output=True)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("B0 cannot load candidate options", p.stderr)
+
+        # TP8 opt-profile enables universal kernels + per_numa_vmm, keeps TP8 lm_head BF16
+        res_tp = self.launch(sys.executable, ROOT/"scripts/start_ds4f.py", "--engine", "opt", "--sm120-opt-profile")
+        argv_tp, sm120_tp = res_tp[2], res_tp[9]
+        engram_tp = json.loads(argv_tp[argv_tp.index("--engram-config") + 1])
+        self.assertEqual(engram_tp["replication"], "per_numa_vmm")
+        self.assertEqual(sm120_tp["SGLANG_OPT_SM120_WOA_TRITON_MXFP8"], "1")
+        self.assertEqual(sm120_tp["SGLANG_OPT_SM120_MHC_BF16X3"], "1")
+        self.assertEqual(sm120_tp["SGLANG_ENABLE_OASP_KV_PIN"], "1")
+        self.assertIsNone(sm120_tp["SGLANG_OPT_SM120_TARGET_LM_HEAD_MXFP8"])
+        self.assertIsNone(sm120_tp["SGLANG_ENABLE_SM120_ROUTED_MXFP8_GATHER"])
+
+        # DP8 opt-profile additionally activates MXFP8 lm_head & fused routed MXFP8 gather
+        res_dp = self.launch(sys.executable, ROOT/"scripts/start_ds4f.py", "--engine", "opt",
+                             "--attention-dp", "8", "--dp-lm-head", "--sm120-opt-profile")
+        sm120_dp = res_dp[9]
+        self.assertEqual(sm120_dp["SGLANG_OPT_SM120_TARGET_LM_HEAD_MXFP8"], "1")
+        self.assertEqual(sm120_dp["SGLANG_ENABLE_SM120_ROUTED_MXFP8_GATHER"], "1")
+        self.assertEqual(sm120_dp["SGLANG_SM120_ROUTED_MXFP8_FUSED_PACK"], "1")
+
+    def test_dev_4gpu_mode(self):
+        res = self.launch(sys.executable, ROOT/"scripts/start_ds4f.py", "--engine", "opt",
+                          "--dev-4gpu", "--attention-dp", "4", "--dp-lm-head", "--sm120-opt-profile")
+        argv, sm120 = res[2], res[9]
+        self.assertEqual(argv[argv.index("--tp") + 1], "4")
+        self.assertEqual(argv[argv.index("--ep-size") + 1], "4")
+        self.assertEqual(argv[argv.index("--attn-dp-size") + 1], "4")
+        self.assertEqual(argv[argv.index("--mem-fraction-static") + 1], "0.92")
+        self.assertEqual(sm120["SGLANG_OPT_SM120_TARGET_LM_HEAD_MXFP8"], "1")
+        self.assertEqual(sm120["SGLANG_ENABLE_SM120_ROUTED_MXFP8_GATHER"], "1")
+        p = subprocess.run([sys.executable, ROOT/"scripts/start_ds4f.py", "--engine", "opt",
+                            "--dev-4gpu", "--attention-dp", "8", "--dp-lm-head"],
+                           env=self.env, text=True, capture_output=True)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("--dev-4gpu supports --attention-dp up to 4", p.stderr)
 
     def test_phase1_model_identity(self):
         manifest = json.loads((ROOT/"configs/models/1214.json").read_text())

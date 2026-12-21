@@ -308,6 +308,86 @@ def wo_a_fp8_gemm_enabled(quant_config: Optional[QuantizationConfig]) -> bool:
     )
 
 
+def sm120_mxfp8_wo_a_enabled(
+    quant_config: Optional[QuantizationConfig],
+    *,
+    config=None,
+    wo_a_fp8: Optional[bool] = None,
+    wo_a_keeps_quant_config: Optional[bool] = None,
+) -> bool:
+    """SM120 native Triton swap-AB ``tl.dot_scaled`` MXFP8 batched GEMM for ``wo_a``.
+
+    Keeps ``wo_a`` in checkpoint ``[32, 32]`` UE8M0 FP8 instead of dequantizing to
+    BF16 at load time (freeing ~1.28 GiB/GPU across 40 layers) and fuses downstream
+    ``wo_b`` MXFP8 128x4 swizzled quantization into the epilogue. Opt-in via
+    ``SGLANG_OPT_SM120_WOA_TRITON_MXFP8``.
+    """
+    if wo_a_fp8 is False or wo_a_keeps_quant_config is False:
+        return False
+    if not (
+        _is_cuda
+        and get_platform().is_sm120
+        and envs.SGLANG_OPT_SM120_WOA_TRITON_MXFP8.get()
+        and isinstance(quant_config, Fp8Config)
+    ):
+        return False
+    if quant_config.weight_block_size != [32, 32]:
+        return False
+    if getattr(quant_config, "scale_fmt", None) != "ue8m0":
+        return False
+    if config is not None:
+        model_type = getattr(config, "model_type", None)
+        if model_type not in (None, "deepseek_v4", "deepseek_v41"):
+            return False
+        o_lora_rank = getattr(config, "o_lora_rank", 0)
+        o_groups = getattr(config, "o_groups", 0)
+        n_heads = getattr(config, "num_attention_heads", 0)
+        head_dim = getattr(config, "head_dim", 0)
+        if (
+            o_lora_rank <= 0
+            or o_groups <= 0
+            or o_lora_rank % 128 != 0
+            or (n_heads * head_dim) % o_groups != 0
+            or (n_heads * head_dim // o_groups) % 128 != 0
+        ):
+            return False
+    return True
+
+
+def _apply_sm120_mxfp8_wo_a(
+    o: torch.Tensor,
+    w_fp8: torch.Tensor,
+    w_sf_u8: torch.Tensor,
+    num_groups: int,
+    o_lora_rank: int,
+    *,
+    fuse_mxfp8_quant: bool = False,
+) -> torch.Tensor | Mxfp8SwizzledInput:
+    """Compute ``o_out[t, g, r] = sum_d o[t, g, d] * w[g, r, d]`` on SM120 via
+    Triton swap-AB ``tl.dot_scaled`` MXFP8, optionally fusing ``wo_b``'s 128x4
+    swizzled MXFP8 quantization directly into the epilogue."""
+    from sglang.kernels.ops.gemm.sm120_wo_a_mxfp8 import sm120_wo_a_mxfp8_triton
+
+    T, G, _ = o.shape
+    assert G == num_groups, f"Expected {num_groups} groups, got {G}"
+    if T == 0:
+        return o.new_empty((0, G, o_lora_rank))
+    assert w_sf_u8 is not None, (
+        "SM120 MXFP8 wo_a scales were not initialized in post_load_weights"
+    )
+    out = sm120_wo_a_mxfp8_triton(
+        o,
+        w_fp8,
+        w_sf_u8,
+        num_groups,
+        o_lora_rank,
+        fuse_mxfp8_quant=fuse_mxfp8_quant,
+    )
+    if fuse_mxfp8_quant:
+        return Mxfp8SwizzledInput(*out)
+    return out
+
+
 _NPU_BF16_WO_A_GEMM = _is_npu and envs.SGLANG_OPT_NPU_BF16_WO_A_GEMM.get()
 _HC_PRENORM_DEEPGEMM_MIN_TOKENS = 1024
 
@@ -1089,7 +1169,16 @@ class MqaAttentionBase(nn.Module):
         self.use_npu_arch35_mxfp8_wo_a = use_npu_arch35_mxfp8_wo_a(
             quant_config, wo_a_keeps_quant_config
         )
-        quantize_wo_a = fp8 or self.use_npu_arch35_mxfp8_wo_a
+        self.use_sm120_mxfp8_wo_a = sm120_mxfp8_wo_a_enabled(
+            quant_config,
+            config=config,
+            wo_a_fp8=wo_a_fp8,
+            wo_a_keeps_quant_config=wo_a_keeps_quant_config,
+        )
+        self._sm120_wo_a_mxfp8_sf: Optional[torch.Tensor] = None
+        quantize_wo_a = (
+            fp8 or self.use_npu_arch35_mxfp8_wo_a or self.use_sm120_mxfp8_wo_a
+        )
         if wo_a_keeps_quant_config is None:
             keep_source_quant = (
                 quant_config is not None and quant_config.get_name() == "expert_pack"
@@ -1159,6 +1248,8 @@ class MqaAttentionBase(nn.Module):
             self.wo_a._dsv4_npu_arch35_mxfp8_wo_a = True
             self.wo_a._dsv4_num_groups = self.n_local_groups
             self.wo_a._dsv4_o_lora_rank = self.o_lora_rank
+        elif self.use_sm120_mxfp8_wo_a:
+            self.wo_a.keep_plain_weight_layout = True
         elif fp8:
             self.wo_a.weight_scale_inv.format_ue8m0 = _FP8_WO_A_UE8M0
             # wo_a is quantized but never *applied* through its quant method:
@@ -1226,6 +1317,28 @@ class MqaAttentionBase(nn.Module):
         ) == Mxfp8DenseGemmBackend.FLASHINFER_CUTEDSL and (
             getattr(quant_method, "use_mxfp8", False)
             or getattr(self.wo_b, "block_fp8_mxfp8_ready", False)
+        )
+
+    @functools.cached_property
+    def use_flashinfer_mxfp8_wo_b_sm120(self) -> bool:
+        """Whether wo_b consumes FlashInfer 128x4 swizzled MXFP8 on SM120
+        (both FLASHINFER_CUTLASS/b12x and FLASHINFER_CUTEDSL accept Mxfp8SwizzledInput)."""
+        quant_method = getattr(self.wo_b, "quant_method", None)
+        backend = getattr(quant_method, "mxfp8_dense_backend", None)
+        return (
+            bool(getattr(self.wo_b, "input_is_parallel", True))
+            and backend
+            in (
+                Mxfp8DenseGemmBackend.FLASHINFER_CUTLASS,
+                Mxfp8DenseGemmBackend.FLASHINFER_CUTEDSL,
+            )
+            and (
+                getattr(quant_method, "use_mxfp8", False)
+                or (
+                    getattr(quant_method, "block_fp8_as_mxfp8", False)
+                    and getattr(self.wo_b, "block_fp8_mxfp8_ready", False)
+                )
+            )
         )
 
     def _kernel_num_heads(self, num_tokens: int) -> int:
@@ -1553,6 +1666,7 @@ class MQALayer(MqaAttentionBase):
             and _fused_wo_a_arch_supported()
             and not self.wo_a_fp8
             and not self.use_npu_arch35_mxfp8_wo_a
+            and not self.use_sm120_mxfp8_wo_a
             and self.wo_a.weight.dtype == torch.bfloat16
             and self.wo_a.weight.shape == (self.n_local_groups * self.o_lora_rank, 4096)
             and can_use_fused_wo_a(self.n_local_groups, self.o_lora_rank)
@@ -3083,6 +3197,19 @@ class MQALayer(MqaAttentionBase):
                     out_mxfp8=fuse_mxfp8_quant,
                 )
                 o = Mxfp8SwizzledInput(*out) if fuse_mxfp8_quant else out[0]
+            elif self.use_sm120_mxfp8_wo_a:
+                sm120_fuse_mxfp8_quant = (
+                    self.use_flashinfer_mxfp8_wo_b_sm120
+                    and not get_forward().sp_active
+                )
+                o = _apply_sm120_mxfp8_wo_a(
+                    o,
+                    self.wo_a.weight,
+                    self._sm120_wo_a_mxfp8_sf,
+                    self.n_local_groups,
+                    self.o_lora_rank,
+                    fuse_mxfp8_quant=sm120_fuse_mxfp8_quant,
+                )
             elif self.use_npu_arch35_mxfp8_wo_a:
                 o, o_scale = torch_npu.npu_dynamic_mx_quant(
                     o, dst_type=torch.float8_e4m3fn
@@ -3407,7 +3534,13 @@ class DeepseekV4DecoderLayerBase(nn.Module):
                 or get_platform().is_sm120
             )
             and self.hc_attn_fn.shape == (24, 20480)
-            and envs.SGLANG_OPT_DEEPGEMM_HC_PRENORM.get()
+            and (
+                envs.SGLANG_OPT_DEEPGEMM_HC_PRENORM.get()
+                or (
+                    get_platform().is_sm120
+                    and envs.SGLANG_OPT_SM120_MHC_BF16X3.get()
+                )
+            )
             and getattr(self.config, "model_type", None) == "deepseek_v41"
             and not is_batch_invariant_mode_enabled()
         ):
@@ -4859,6 +4992,9 @@ class DeepseekV4ForCausalLM(
         self.quant_config = quant_config
         self.wo_a_fp8 = wo_a_fp8_gemm_enabled(quant_config)
         self.use_npu_arch35_mxfp8_wo_a = use_npu_arch35_mxfp8_wo_a(quant_config)
+        self.use_sm120_mxfp8_wo_a = sm120_mxfp8_wo_a_enabled(
+            quant_config, config=config
+        )
         # The weight loader reads this after the build.
         self.num_fused_shared_experts = get_num_fused_shared_experts()
         self.vision = None
@@ -5305,9 +5441,39 @@ class DeepseekV4ForCausalLM(
                 attn.wo_a.weight_scale_inv.data = raw_scale.contiguous()
                 attn.wo_a.weight_scale_inv.format_ue8m0 = False
 
+    def _setup_sm120_mxfp8_wo_a_scales(self, is_nextn: bool) -> None:
+        from sglang.srt.layers.quantization.fp8_utils import (
+            block_fp8_scale_to_mxfp8_e8m0,
+        )
+
+        if is_nextn:
+            layers = [self.model.decoder]
+        else:
+            layers = [
+                self.model.layers[layer_id]
+                for layer_id in range(self.model.start_layer, self.model.end_layer)
+            ]
+        for layer in layers:
+            attn = layer.self_attn
+            if not getattr(attn, "use_sm120_mxfp8_wo_a", False):
+                continue
+            G = attn.n_local_groups
+            R = attn.o_lora_rank
+            D = attn.wo_a.weight.shape[1]
+            assert attn.wo_a.weight.shape == (G * R, D), (
+                f"SM120 MXFP8 wo_a expected weight shape {(G * R, D)}, "
+                f"got {tuple(attn.wo_a.weight.shape)}"
+            )
+            scale_u8 = block_fp8_scale_to_mxfp8_e8m0(
+                attn.wo_a.weight_scale_inv.data, (G * R, D), [32, 32]
+            )
+            attn._sm120_wo_a_mxfp8_sf = scale_u8.view(G, R, D // 32).contiguous()
+
     def post_load_weights(self, is_nextn=False, weight_names=None):
         if self.wo_a_fp8:
             self._setup_fp8_wo_a_scales(is_nextn)
+        if self.use_sm120_mxfp8_wo_a:
+            self._setup_sm120_mxfp8_wo_a_scales(is_nextn)
 
         for module in self.modules():
             if isinstance(module, MQALayer):
@@ -5315,6 +5481,19 @@ class DeepseekV4ForCausalLM(
 
         if is_nextn:
             return
+        if (
+            envs.SGLANG_OPT_SM120_TARGET_LM_HEAD_MXFP8.get()
+            and get_platform().is_sm120
+            and hasattr(self, "lm_head")
+            and hasattr(self.lm_head, "weight")
+            and self.lm_head.weight.is_cuda
+            and self.lm_head.weight.dtype == torch.bfloat16
+            and self.lm_head.weight.shape[0] % 128 == 0
+            and self.lm_head.weight.shape[1] % 128 == 0
+        ):
+            from sglang.srt.models.dspark import ensure_mxfp8_lm_head_cache
+
+            ensure_mxfp8_lm_head_cache(self.lm_head)
         for layer_id in range(self.model.start_layer, self.model.end_layer):
             layer = self.model.layers[layer_id]
             self_attn = layer.self_attn
@@ -5516,7 +5695,7 @@ class DeepseekV4ForCausalLM(
         # Must mirror MQALayer.__init__'s `quantize_wo_a`: dequantizing wo_a here
         # while the layer allocated an FP8 parameter (or vice versa) fails the
         # weight loader's dtype check.
-        if not (self.wo_a_fp8 or self.use_npu_arch35_mxfp8_wo_a):
+        if not (self.wo_a_fp8 or self.use_npu_arch35_mxfp8_wo_a or self.use_sm120_mxfp8_wo_a):
             weights = _prepare_deepseek_v4_weights(weights, self.quant_config)
 
         stacked_params_mapping = DEEPSEEK_V4_STACKED_PARAMS_MAPPING
@@ -5569,7 +5748,7 @@ class DeepseekV4ForCausalLM(
             weight_names = []
             for name, loaded_weight in weights:
                 if (
-                    (self.wo_a_fp8 or self.use_npu_arch35_mxfp8_wo_a)
+                    (self.wo_a_fp8 or self.use_npu_arch35_mxfp8_wo_a or self.use_sm120_mxfp8_wo_a)
                     and name.endswith(".wo_a.weight")
                     and loaded_weight.dtype != torch.float8_e4m3fn
                 ):

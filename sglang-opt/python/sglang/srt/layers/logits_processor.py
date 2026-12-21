@@ -68,6 +68,7 @@ from sglang.srt.runtime_context import (
     get_exec,
     get_forward,
     get_parallel,
+    get_platform,
     get_spec,
 )
 from sglang.srt.utils.device import (
@@ -99,6 +100,45 @@ def _aiter_lm_head_ok(hidden_states: torch.Tensor, weight: torch.Tensor) -> bool
         and hidden_states.dim() == 2
         and hidden_states.dtype == weight.dtype == torch.bfloat16
     )
+
+
+def _is_cuda_stream_capturing() -> bool:
+    try:
+        return bool(torch.cuda.is_current_stream_capturing())
+    except Exception:
+        return False
+
+
+def _sm120_target_lm_head_mxfp8_applies(
+    hidden_states: torch.Tensor,
+    lm_head: nn.Module,
+    out: Optional[torch.Tensor],
+) -> bool:
+    if not envs.SGLANG_OPT_SM120_TARGET_LM_HEAD_MXFP8.get():
+        return False
+    if not get_platform().is_sm120:
+        return False
+    weight = getattr(lm_head, "weight", None)
+    if (
+        weight is None
+        or not hidden_states.is_cuda
+        or not weight.is_cuda
+        or hidden_states.dim() != 2
+        or hidden_states.shape[0] <= 0
+        or hidden_states.dtype != torch.bfloat16
+        or weight.dim() != 2
+        or weight.dtype != torch.bfloat16
+        or weight.shape[0] % 128 != 0
+        or weight.shape[1] % 128 != 0
+        or hidden_states.shape[1] != weight.shape[1]
+    ):
+        return False
+    cache = getattr(lm_head, "_mxfp8_weight_cache", None)
+    if _is_cuda_stream_capturing() and (
+        cache is None or cache[0].shape != weight.shape or cache[1].ndim != 1
+    ):
+        return False
+    return True
 
 
 _UNQUANTIZED_LM_HEAD_METHODS = {
@@ -1453,6 +1493,21 @@ class LogitsProcessor(nn.Module):
                 )
             elif _aiter_lm_head_ok(hidden_states, lm_head.weight):
                 logits = tgemm.mm(hidden_states, lm_head.weight)
+            elif _sm120_target_lm_head_mxfp8_applies(hidden_states, lm_head, out):
+                from sglang.srt.models.dspark import _mxfp8_lm_head_matmul
+
+                mm_out = (
+                    out
+                    if (
+                        out is not None
+                        and out.dtype == lm_head.weight.dtype
+                        and out.is_contiguous()
+                        and tuple(out.shape)
+                        == (hidden_states.shape[0], lm_head.weight.shape[0])
+                    )
+                    else None
+                )
+                logits = _mxfp8_lm_head_matmul(hidden_states, lm_head, out=mm_out)
             else:
                 lhs = hidden_states.to(lm_head.weight.dtype)
                 if out is not None and out.dtype == lm_head.weight.dtype:

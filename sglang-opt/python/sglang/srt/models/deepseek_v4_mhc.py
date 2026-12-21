@@ -375,14 +375,22 @@ def _mix_stats_impl(hc: HcSubLayer, x: torch.Tensor) -> HcTriplet:
 
     parts = bf16_parts = None
     hopper_medium = get_platform().is_sm90 and 32 <= x_flat.shape[0] < 4096
+    sm120_bf16x3_min_tokens = max(
+        1, envs.SGLANG_OPT_SM120_MHC_BF16X3_MIN_TOKENS.get()
+    )
+    sm120_bf16x3_opt = (
+        get_platform().is_sm120
+        and envs.SGLANG_OPT_SM120_MHC_BF16X3.get()
+        and sm120_bf16x3_min_tokens <= x_flat.shape[0] <= 65536
+    )
     if (
         x.is_cuda
-        and x_flat.shape[0] >= 32
+        and (x_flat.shape[0] >= 32 or sm120_bf16x3_opt)
         and x_flat.is_contiguous()
         and (
             get_platform().is_sm100 or get_platform().is_sm90 or get_platform().is_sm120
         )
-        and envs.SGLANG_OPT_DEEPGEMM_HC_PRENORM.get()
+        and (envs.SGLANG_OPT_DEEPGEMM_HC_PRENORM.get() or sm120_bf16x3_opt)
         and not is_batch_invariant_mode_enabled()
     ):
         parts, bf16_parts = hc.tf32_parts, hc.bf16_parts
@@ -394,7 +402,10 @@ def _mix_stats_impl(hc: HcSubLayer, x: torch.Tensor) -> HcTriplet:
         and x_flat.shape[0] <= 256
     )
     use_bf16_projection = bf16_parts is not None and (
-        hopper_medium or bf16_decode_grid or 4096 <= x_flat.shape[0] <= 65536
+        hopper_medium
+        or bf16_decode_grid
+        or sm120_bf16x3_opt
+        or 4096 <= x_flat.shape[0] <= 65536
     )
     hopper_fused_stats = get_platform().is_sm90 and (
         x.shape[0] == 1 or (bf16_parts is not None and 32 <= x.shape[0] <= 65536)
@@ -412,6 +423,9 @@ def _mix_stats_impl(hc: HcSubLayer, x: torch.Tensor) -> HcTriplet:
                 hc_mix_stats_sinkhorn_bf16x3,
             )
 
+            bf16_kwargs = {"decode_grid": bf16_decode_grid}
+            if sm120_bf16x3_opt:
+                bf16_kwargs["sm120_packed"] = True
             pre, post, comb = hc_mix_stats_sinkhorn_bf16x3(
                 x_flat,
                 bf16_parts,
@@ -420,7 +434,7 @@ def _mix_stats_impl(hc: HcSubLayer, x: torch.Tensor) -> HcTriplet:
                 cfg.sinkhorn_iters,
                 cfg.rms_eps,
                 cfg.eps,
-                decode_grid=bf16_decode_grid,
+                **bf16_kwargs,
             )
         elif parts is not None:
             from sglang.kernels.ops.layernorm.mhc import (
@@ -803,15 +817,26 @@ def _post_fusion(
         if moe_input is not None:
             moe_input.mark(normalized)
         return HcState(updated, pre, HcNormed(normalized))
+    dp_prefill_fusion = (
+        envs.SGLANG_OPT_SM120_MHC_DP_PREFILL_FUSION.get()
+        and not is_batch_invariant_mode_enabled()
+    )
+    prefill_min_rows = (
+        DECODE_POST_COMBINE_MAX_ROWS + 1 if dp_prefill_fusion else 4096
+    )
     if (
         next is not None
         and next.norm_fusable
         and cfg.pre_from_prev
         and get_platform().is_blackwell
-        and 4096 <= y.shape[0] <= 65536
+        and prefill_min_rows <= y.shape[0] <= 65536
         and cfg.hidden == 5120
         and cfg.mult == 4
-        and get_parallel().attn_dp_size == 1
+        and (dp_prefill_fusion or get_parallel().attn_dp_size == 1)
+        and (
+            not dp_prefill_fusion
+            or (y.is_contiguous() and residual.is_contiguous())
+        )
         and not cfg.cp_prefill
     ):
         from sglang.kernels.ops.layernorm.mhc_post_combine_norm_prefill import (

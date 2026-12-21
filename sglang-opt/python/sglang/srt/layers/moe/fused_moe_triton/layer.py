@@ -1805,11 +1805,20 @@ class FusedMoE(torch.nn.Module):
             and dispatch_output.format.is_standard()
             and dispatch_output.hidden_states_scale is None
         ):
-            # Dropping an Mxfp8RoutedInputPreQuant here would leave its side
-            # stream unjoined under CUDA-graph capture.
-            dispatch_output = dispatch_output._replace(
-                hidden_states_pre_quant=pre_quant_input
+            from sglang.srt.layers.moe.token_dispatcher.standard import (
+                GatheredMxfp8Scale,
             )
+
+            if isinstance(pre_quant_input, GatheredMxfp8Scale):
+                dispatch_output = dispatch_output._replace(
+                    hidden_states_scale=pre_quant_input.scale
+                )
+            else:
+                # Dropping an Mxfp8RoutedInputPreQuant here would leave its side
+                # stream unjoined under CUDA-graph capture.
+                dispatch_output = dispatch_output._replace(
+                    hidden_states_pre_quant=pre_quant_input
+                )
         return dispatch_output
 
     def forward_deferred_finalize(

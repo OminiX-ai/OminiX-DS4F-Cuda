@@ -69,6 +69,149 @@ impl Runtime {
         }
     }
 
+    pub(super) async fn remote_kv_control(
+        &self,
+        client: &Sglang,
+        method: &str,
+        p: &Value,
+        principal: &Principal,
+    ) -> RpcResult {
+        let cid = p["ctx_id"].as_str().unwrap_or("");
+        let (messages, tools, token_count, already_pinned) = {
+            let st = self.store.lock().unwrap();
+            let c = checked_context(&st, cid, principal)?;
+            if !client.supports_kv_pin {
+                if matches!(method, "ctx.pin" | "ctx.unpin") {
+                    return Err(RpcError::new(-32601, "physical KV leasing unavailable"));
+                }
+                return Ok(json!({
+                    "ok": true,
+                    "ctx_id": cid,
+                    "applied": false,
+                    "tier": "cold",
+                    "reason": "physical tier migration not implemented; no residency change reported"
+                }));
+            }
+            if method == "ctx.pin" {
+                if p["tier"].as_str().is_some_and(|s| s != "l1") {
+                    return Err(RpcError::new(
+                        -32602,
+                        "only physical l1 retention is implemented",
+                    ));
+                }
+                let now = now_ms();
+                let used = st
+                    .contexts
+                    .iter()
+                    .filter(|(key, x)| {
+                        key.as_str() != cid && x.owner == principal.id && x.pinned_until > now
+                    })
+                    .map(|(_, x)| x.token_count)
+                    .sum::<usize>();
+                if used + c.token_count > principal.max_pinned_tokens {
+                    return Err(RpcError::new(-32003, "max_pinned_tokens exceeded"));
+                }
+            }
+            (
+                c.messages,
+                c.tools,
+                c.token_count,
+                c.pinned_until > now_ms(),
+            )
+        };
+
+        match method {
+            "ctx.pin" => {
+                let ttl_ms = p["ttl_ms"].as_u64().unwrap_or(60_000).clamp(1, 600_000);
+                let resp = client
+                    .pin_kv(cid, &principal.id, &self.epoch, &messages, &tools, ttl_ms)
+                    .await
+                    .map_err(|e| RpcError::new(-32603, format!("SGLang kv pin: {e}")))?;
+                if resp["ok"].as_bool() == Some(false) {
+                    let msg = resp["error"].as_str().unwrap_or("sglang_kv_pin_rejected");
+                    let code = if msg == "pin_quota_exceeded" {
+                        -32003
+                    } else {
+                        -32602
+                    };
+                    return Err(RpcError::new(code, msg));
+                }
+                let until = resp["pinned_until_ms"]
+                    .as_u64()
+                    .unwrap_or_else(|| now_ms() + ttl_ms);
+                let pinned_tokens = resp["pinned_tokens"].as_u64().unwrap_or(token_count as u64);
+                let mut st = self.store.lock().unwrap();
+                if let Some(ctx) = st.contexts.get_mut(cid) {
+                    ctx.pinned_until = until;
+                }
+                Ok(json!({
+                    "ok": true,
+                    "ctx_id": cid,
+                    "tier": "l1",
+                    "pinned_until_ms": until,
+                    "pinned_tokens": pinned_tokens
+                }))
+            }
+            "ctx.unpin" => {
+                client
+                    .unpin_kv(cid, &principal.id, &self.epoch)
+                    .await
+                    .map_err(|e| RpcError::new(-32603, format!("SGLang kv unpin: {e}")))?;
+                let mut st = self.store.lock().unwrap();
+                if let Some(ctx) = st.contexts.get_mut(cid) {
+                    ctx.pinned_until = 0;
+                }
+                Ok(json!({"ok": true, "ctx_id": cid}))
+            }
+            "ctx.hint" => {
+                let wants_pin = matches!(
+                    p["hint"].as_str().or_else(|| p["action"].as_str()),
+                    Some("tool_wait" | "pin" | "keep_warm")
+                ) || p["keep_warm"].as_bool() == Some(true)
+                    || p["tier"].as_str() == Some("l1");
+                if !wants_pin {
+                    return Ok(json!({
+                        "ok": true,
+                        "ctx_id": cid,
+                        "applied": false,
+                        "tier": if already_pinned { "l1" } else { "cold" },
+                        "reason": "hint does not request l1 retention"
+                    }));
+                }
+                let ttl_ms = p["ttl_ms"].as_u64().unwrap_or(30_000).clamp(1, 120_000);
+                let resp = client
+                    .pin_kv(cid, &principal.id, &self.epoch, &messages, &tools, ttl_ms)
+                    .await
+                    .map_err(|e| RpcError::new(-32603, format!("SGLang kv hint pin: {e}")))?;
+                if resp["ok"].as_bool() == Some(false) {
+                    return Ok(json!({
+                        "ok": true,
+                        "ctx_id": cid,
+                        "applied": false,
+                        "tier": if already_pinned { "l1" } else { "cold" },
+                        "reason": resp["error"].as_str().unwrap_or("sglang_kv_pin_rejected")
+                    }));
+                }
+                let until = resp["pinned_until_ms"]
+                    .as_u64()
+                    .unwrap_or_else(|| now_ms() + ttl_ms);
+                let mut st = self.store.lock().unwrap();
+                if let Some(ctx) = st.contexts.get_mut(cid) {
+                    ctx.pinned_until = until;
+                }
+                Ok(json!({
+                    "ok": true,
+                    "ctx_id": cid,
+                    "applied": true,
+                    "tier": "l1",
+                    "pinned_until_ms": until,
+                    "reason": "kv_prefix_pinned_via_sglang"
+                }))
+            }
+            _ => unreachable!(),
+        }
+    }
+
     pub(super) async fn remote_fork(
         &self,
         client: &Sglang,

@@ -11,6 +11,7 @@ pub struct Sglang {
     origin: Url,
     model: String,
     pub context_limit: usize,
+    pub supports_kv_pin: bool,
 }
 
 pub struct Completion {
@@ -62,12 +63,78 @@ impl Sglang {
             .as_u64()
             .filter(|x| *x > 0)
             .map_or(limit, |n| limit.min(n as usize));
+        let supports_kv_pin = http
+            .get(origin.join("internal/kv/pin_stats")?)
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success());
         Ok(Self {
             http,
             origin,
             model: model.into(),
             context_limit,
+            supports_kv_pin,
         })
+    }
+
+    fn cache_salt(&self, epoch: &str, principal: &str) -> Result<String> {
+        Ok(format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&(epoch, principal, &self.model))?)
+        ))
+    }
+
+    pub async fn pin_kv(
+        &self,
+        ctx_id: &str,
+        principal: &str,
+        epoch: &str,
+        messages: &[Value],
+        tools: &[Value],
+        ttl_ms: u64,
+    ) -> Result<Value> {
+        let salt = self.cache_salt(epoch, principal)?;
+        let mut body = json!({
+            "model": self.model,
+            "ctx_id": ctx_id,
+            "cache_salt": salt,
+            "messages": messages,
+            "ttl_ms": ttl_ms,
+        });
+        if !tools.is_empty() {
+            body["tools"] = json!(tools);
+        }
+        let resp: Value = self
+            .http
+            .post(self.origin.join("internal/kv/pin")?)
+            .json(&body)
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        Ok(resp)
+    }
+
+    pub async fn unpin_kv(&self, ctx_id: &str, principal: &str, epoch: &str) -> Result<Value> {
+        let salt = self.cache_salt(epoch, principal)?;
+        let resp: Value = self
+            .http
+            .post(self.origin.join("internal/kv/unpin")?)
+            .json(&json!({
+                "model": self.model,
+                "ctx_id": ctx_id,
+                "cache_salt": salt,
+            }))
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        Ok(resp)
     }
 
     pub async fn count(&self, messages: &[Value], tools: &[Value]) -> Result<usize> {
@@ -113,10 +180,7 @@ impl Sglang {
     ) -> Result<Completion> {
         // One opaque namespace per gateway epoch, principal and model. Never use
         // a caller-provided request ID or namespace to route cancellation or KV.
-        let salt = format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&(epoch, principal, &self.model))?)
-        );
+        let salt = self.cache_salt(epoch, principal)?;
         let tools = crate::tools::declarations(&generation["tools"])?;
         let mut calls = crate::tools::Calls::default();
         let mut body = json!({"model":self.model,"rid":rid,"cache_salt":salt,

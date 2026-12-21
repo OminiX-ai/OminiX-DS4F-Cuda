@@ -15,7 +15,7 @@ def phase1_shapes(max_tokens):
     # At a break in the 9b0ad08 SM120 graph, the C2 compressor sees live
     # rows but the cache locations have bucket size. Keep measured workloads
     # on exact shapes. Include full prompts as well as Radix suffix lengths.
-    fixed={6,12,17,37,40,52,92,96,133,142,174,193,256,338,340,389,398,430,449}
+    fixed={1,6,12,17,37,40,52,92,96,133,142,174,193,256,338,340,389,398,430,449}
     return sorted(fixed | set(range(256,max_tokens+1,256)))
 
 
@@ -32,13 +32,21 @@ def main():
     parser.add_argument("--dp-lm-head", action="store_true")
     parser.add_argument("--engram-lookup", choices=("auto", "all_reduce", "all_to_all", "reduce_scatter"),
                         default="auto", help="CPU per-node Engram diagnostic. auto preserves upstream dispatch.")
-    parser.add_argument("--static-memory", type=float, choices=[0.7,0.75,0.8])
+    parser.add_argument("--engram-replication", choices=("per_node", "per_numa_vmm"),
+                        default=None, help="CPU Engram replication mode (per_numa_vmm uses 2MB HOST_NUMA VMM + POSIX FD)")
+    parser.add_argument("--sm120-opt-profile", action="store_true",
+                        help="opt-in verified SM120 optimization bundle (opt engine only; keeps baseline untouched)")
+    parser.add_argument("--static-memory", type=float, choices=[0.7,0.75,0.8,0.82,0.85,0.88,0.9,0.92])
+    parser.add_argument("--dev-4gpu", action="store_true",
+                        help="non-submission 4-GPU dev mode (TP4/EP4 on intact NUMA-0 GPU 0..3; default stays TP8/EP8)")
     parser.add_argument("--running", type=int, choices=[128,256,512])
     parser.add_argument("--decode-bs", type=int, choices=[32,64,128])
     parser.add_argument("--max-prefill-tokens", type=int)
     parser.add_argument("--interleave", type=int)
     parser.add_argument("--interleave-min-bs", type=int, default=0)
-    parser.add_argument("--p2p-level", choices=["auto","PXB","PHB","SYS"], default="SYS")
+    parser.add_argument("--p2p-level", choices=["auto","NODE","PXB","PHB","SYS"], default="NODE")
+    parser.add_argument("--allow-unsafe-sys-p2p", action="store_true",
+                        help="override SM120 dual-socket PCIe hard-reboot guard for --p2p-level SYS")
     parser.add_argument("--model-id", default=common.SERVED)
     parser.add_argument("--port", type=int)
     parser.add_argument("--model-path", default=os.environ.get("DEEPSEEK_MODEL_PATH"))
@@ -64,7 +72,14 @@ def main():
     flags["--context-length"] = str(args.context)
     flags["--enable-cache-report"] = None
     flags["--language-model-only"] = None
-    if flags["--tp"]!="8" or flags["--ep-size"]!="8":
+    if args.dev_4gpu:
+        flags["--tp"] = "4"
+        flags["--ep-size"] = "4"
+        if args.attention_dp > 4:
+            parser.error("--dev-4gpu supports --attention-dp up to 4")
+        if args.static_memory is None:
+            flags["--mem-fraction-static"] = "0.92"
+    elif flags["--tp"]!="8" or flags["--ep-size"]!="8":
         parser.error("DS4F-1214 requires TP8/EP8")
     if args.chunk:
         flags["--chunked-prefill-size"]=str(args.chunk)
@@ -83,9 +98,14 @@ def main():
         parser.error("DSpark with Attention DP requires --dp-lm-head")
     if args.engram_lookup in ("all_to_all", "reduce_scatter") and args.attention_dp==1:
         parser.error("this Engram lookup requires Attention DP on CUDA")
-    if args.engram_lookup != "auto":
+    if args.engram_lookup != "auto" or args.engram_replication or args.sm120_opt_profile:
         config = json.loads(flags["--engram-config"])
-        config["lookup"] = args.engram_lookup
+        if args.engram_lookup != "auto":
+            config["lookup"] = args.engram_lookup
+        if args.engram_replication:
+            config["replication"] = args.engram_replication
+        elif args.sm120_opt_profile:
+            config["replication"] = "per_numa_vmm"
         flags["--engram-config"] = json.dumps(config)
     if args.attention_dp>1:
         flags["--attn-dp-size"]=str(args.attention_dp)
@@ -115,11 +135,17 @@ def main():
     flags.update({"--port": str(port), "--host": "127.0.0.1"})
     env = os.environ.copy()
     env.update(common.BASELINE_ENV)
+    env["NCCL_IB_DISABLE"] = "1"
+    env.pop("NCCL_IB_HCA", None)
+    if args.p2p_level=="SYS" and not args.allow_unsafe_sys_p2p:
+        parser.error("NCCL_P2P_LEVEL=SYS triggers host hard-reboot on SM120 dual-socket PCIe during CG capture; use NODE or pass --allow-unsafe-sys-p2p")
     if args.p2p_level=="auto":
         env.pop("NCCL_P2P_LEVEL",None)
     else:
         env["NCCL_P2P_LEVEL"]=args.p2p_level
     env["PYTHONPATH"] = str(engine / "python")
+    if args.dev_4gpu and os.environ.get("OMX_EXTRA_PYTHONPATH"):
+        env["PYTHONPATH"] += os.pathsep + os.environ["OMX_EXTRA_PYTHONPATH"]
     if args.engine == "cross":
         work = common.ROOT.parent / ".phase1"
         deps = work/"run/crossdeps"
@@ -129,8 +155,35 @@ def main():
             parser.error("cross requires an isolated orjson import")
         env["PYTHONPATH"] += os.pathsep + str(deps)
     env.pop("OMINIX_PACKED_GATE",None)
-    if args.engine == "base" and (args.packed_gate or args.ipc or args.p2p_read):
+    if args.engine == "base" and (args.packed_gate or args.ipc or args.p2p_read or args.sm120_opt_profile or args.engram_replication == "per_numa_vmm"):
         parser.error("B0 cannot load candidate options")
+    # Clear opt-in SM120 env flags so trials never inherit stale shell overrides.
+    for name in (
+        "SGLANG_ENABLE_MAXQ_SERVER_CONFIG_FALLBACK",
+        "SGLANG_OPT_SM120_MHC_BF16X3",
+        "SGLANG_OPT_SM120_MHC_BF16X3_MIN_TOKENS",
+        "SGLANG_OPT_SM120_WOA_TRITON_MXFP8",
+        "SGLANG_OPT_SM120_TARGET_LM_HEAD_MXFP8",
+        "SGLANG_ENABLE_SM120_ROUTED_MXFP8_GATHER",
+        "SGLANG_SM120_ROUTED_MXFP8_FUSED_PACK",
+        "SGLANG_SHARED_EXPERT_TP1",
+        "SGLANG_DP_SHARED_EXPERT_LOCAL",
+        "SGLANG_ENABLE_OASP_KV_PIN",
+    ):
+        env.pop(name, None)
+    if args.sm120_opt_profile:
+        env["SGLANG_ENABLE_MAXQ_SERVER_CONFIG_FALLBACK"] = "1"
+        env["SGLANG_OPT_SM120_MHC_BF16X3"] = "1"
+        env["SGLANG_OPT_SM120_MHC_BF16X3_MIN_TOKENS"] = "1"
+        env["SGLANG_OPT_SM120_WOA_TRITON_MXFP8"] = "1"
+        env["SGLANG_ENABLE_OASP_KV_PIN"] = "1"
+        if args.attention_dp > 1:
+            # Tier 0 verified: DP8 full vocab lm_head (1.56x-2.90x) & routed MXFP8 gather (-48%, 2.1x)
+            env["SGLANG_OPT_SM120_TARGET_LM_HEAD_MXFP8"] = "1"
+            env["SGLANG_SHARED_EXPERT_TP1"] = "1"
+            env["SGLANG_DP_SHARED_EXPERT_LOCAL"] = "1"
+            env["SGLANG_ENABLE_SM120_ROUTED_MXFP8_GATHER"] = "1"
+            env["SGLANG_SM120_ROUTED_MXFP8_FUSED_PACK"] = "1"
     if args.packed_gate:
         kernels = common.ROOT.parent/"OminiX-Cuda/python"
         if not (kernels/"ominix_cuda/gate.py").is_file():

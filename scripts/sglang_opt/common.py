@@ -46,7 +46,8 @@ BASELINE_ARGS = {
     '--enable-metrics': None,
 }
 BASELINE_ENV = {
-    'NCCL_P2P_LEVEL': 'SYS',
+    'NCCL_P2P_LEVEL': 'NODE',
+    'NCCL_IB_DISABLE': '1',
     'NCCL_MIN_NCHANNELS': '16',
     'PYTORCH_CUDA_ALLOC_CONF': 'expandable_segments:True',
     'TOKENIZERS_PARALLELISM': 'false',

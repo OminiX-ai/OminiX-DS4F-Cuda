@@ -1739,6 +1739,77 @@ async def abort_request(obj: Annotated[AbortReq, Body()], request: Request):
         return _create_error_response(e)
 
 
+def _get_oasp_kv_pin_manager():
+    if not envs.SGLANG_ENABLE_OASP_KV_PIN.get():
+        return None
+    mgr = getattr(_global_state, "oasp_kv_pin_manager", None)
+    if mgr is None:
+        from sglang.srt.mem_cache.kv_pin_manager import KvPinManager
+
+        # Use RadixCache if exposed in-process, else a lightweight lease tracker
+        # bounded by max_req_input_len so HTTP gateway integration works cleanly.
+        tm = getattr(_global_state, "tokenizer_manager", None)
+        radix = getattr(tm, "radix_cache", None)
+        max_tokens = int(getattr(tm, "max_req_input_len", 32768) or 32768) * 4
+        mgr = KvPinManager(radix, max_pinned_tokens=max_tokens)
+        _global_state.oasp_kv_pin_manager = mgr
+    return mgr
+
+
+@app.get("/internal/kv/pin_stats")
+async def internal_kv_pin_stats():
+    mgr = _get_oasp_kv_pin_manager()
+    if mgr is None:
+        return Response(status_code=HTTPStatus.NOT_FOUND)
+    return ORJSONResponse(mgr.stats())
+
+
+@app.post("/internal/kv/pin")
+async def internal_kv_pin(request: Request):
+    mgr = _get_oasp_kv_pin_manager()
+    if mgr is None:
+        return Response(status_code=HTTPStatus.NOT_FOUND)
+    body = await request.json()
+    ctx_id = str(body.get("ctx_id", ""))
+    salt = str(body.get("cache_salt", ""))
+    ttl_ms = body.get("ttl_ms")
+    token_ids = body.get("token_ids")
+    if token_ids is None:
+        tm = getattr(_global_state, "tokenizer_manager", None)
+        tokenizer = getattr(tm, "tokenizer", None)
+        messages = body.get("messages") or []
+        if tokenizer is not None and messages:
+            try:
+                text = tokenizer.apply_chat_template(
+                    messages, tokenize=False, add_generation_prompt=False
+                )
+                token_ids = tokenizer.encode(text)
+            except Exception:
+                token_ids = []
+        else:
+            token_ids = []
+    pin_key = f"{salt}:{ctx_id}" if salt else ctx_id
+    if mgr._cache is None:
+        return ORJSONResponse(
+            {"ok": False, "error": "radix_cache_unavailable_in_http_process", "ctx_id": ctx_id},
+            status_code=HTTPStatus.SERVICE_UNAVAILABLE,
+        )
+    res = mgr.pin(pin_key, token_ids, principal=salt, ctx_id=ctx_id, ttl_ms=ttl_ms)
+    return ORJSONResponse(res)
+
+
+@app.post("/internal/kv/unpin")
+async def internal_kv_unpin(request: Request):
+    mgr = _get_oasp_kv_pin_manager()
+    if mgr is None:
+        return Response(status_code=HTTPStatus.NOT_FOUND)
+    body = await request.json()
+    ctx_id = str(body.get("ctx_id", ""))
+    salt = str(body.get("cache_salt", ""))
+    pin_key = f"{salt}:{ctx_id}" if salt else ctx_id
+    return ORJSONResponse(mgr.unpin(pin_key))
+
+
 @app.post("/parse_function_call")
 async def parse_function_call_request(
     obj: Annotated[ParseFunctionCallReq, Body()], request: Request

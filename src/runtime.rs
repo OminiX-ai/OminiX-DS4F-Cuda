@@ -492,7 +492,7 @@ impl Runtime {
             "ctx.fork" | "ctx.create" => self.fork(p, principal).await,
             "task.submit" => self.submit(p, principal),
             "ctx.inspect" | "ctx.pin" | "ctx.unpin" | "ctx.hint" | "ctx.drop" => {
-                self.context_method(method, p, principal)
+                self.context_method(method, p, principal).await
             }
             "task.cancel" | "task.reprioritize" => {
                 let mut st = self.store.lock().unwrap();
@@ -722,7 +722,12 @@ impl Runtime {
         rx.await
             .map_err(|_| RpcError::new(-32603, "worker_stopped"))?
     }
-    fn context_method(&self, method: &str, p: &Value, principal: &Principal) -> RpcResult {
+    async fn context_method(&self, method: &str, p: &Value, principal: &Principal) -> RpcResult {
+        if let Executor::Sglang(client) = self.executor.as_ref() {
+            if matches!(method, "ctx.pin" | "ctx.unpin" | "ctx.hint") {
+                return self.remote_kv_control(client, method, p, principal).await;
+            }
+        }
         let cid = p["ctx_id"].as_str().unwrap_or("");
         let mut st = self.store.lock().unwrap();
         let c = checked_context(&st, cid, principal)?;
@@ -731,12 +736,10 @@ impl Runtime {
         if let Some(snapshot) = &c.snapshot {
             snapshot.bind_for_drop()?;
         }
-        if self.is_remote() && matches!(method, "ctx.pin" | "ctx.unpin") {
-            return Err(RpcError::new(-32601, "physical KV leasing unavailable"));
-        }
+        let is_l1 = c.snapshot.is_some() || (self.is_remote() && c.pinned_until > now_ms());
         match method {
             "ctx.inspect" => Ok(
-                json!({"ctx_id":cid,"parent_ctx_id":c.parent,"owner_principal_id":c.owner,"model":self.settings.model_id,"token_count":c.token_count,"cached_tokens":c.snapshot.as_ref().map_or(0,|s|s.tokens.len()),"tier":if c.snapshot.is_some(){"l1"}else{"cold"},"replica_id":if self.is_remote(){"sglang"}else{"cuda-0"},"pinned_until_ms":c.pinned_until,"children_count":st.contexts.values().filter(|x|x.parent.as_deref()==Some(cid)).count()}),
+                json!({"ctx_id":cid,"parent_ctx_id":c.parent,"owner_principal_id":c.owner,"model":self.settings.model_id,"token_count":c.token_count,"cached_tokens":c.snapshot.as_ref().map_or(0,|s|s.tokens.len()),"tier":if is_l1{"l1"}else{"cold"},"replica_id":if self.is_remote(){"sglang"}else{"cuda-0"},"pinned_until_ms":c.pinned_until,"children_count":st.contexts.values().filter(|x|x.parent.as_deref()==Some(cid)).count()}),
             ),
             "ctx.pin" => {
                 if c.snapshot.is_none() {

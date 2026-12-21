@@ -93,10 +93,18 @@ def _resolve_engram_config(server_args: ServerArgs) -> None:
                 f"--engram-config: lookup 'all_to_all' needs the {columns} hash "
                 f"columns to divide over --tp-size {cfg.tp_size}."
             )
-    # One mapping per TP group, which its ranks open through /proc.
-    if config.replication == EngramReplication.PER_NODE and cfg.nnodes > 1:
+    # One mapping per TP group (or NUMA island), which its ranks open through /proc or POSIX FD.
+    if (
+        config.replication
+        in (
+            EngramReplication.PER_NODE,
+            EngramReplication.PER_NUMA,
+            EngramReplication.PER_NUMA_VMM,
+        )
+        and cfg.nnodes > 1
+    ):
         raise ValueError(
-            "--engram-config: replication 'per_node' needs the TP group on one node."
+            f"--engram-config: replication {config.replication!r} needs the TP group on one node."
         )
     if config.replication == EngramReplication.GROUP_SHARDS:
         if config.group_size < cfg.tp_size:

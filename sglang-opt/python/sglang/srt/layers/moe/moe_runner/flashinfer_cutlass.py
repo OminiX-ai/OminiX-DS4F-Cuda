@@ -491,7 +491,12 @@ def _fused_experts_flashinfer_mxfp4_cutlass(
 
     x = dispatch_output.hidden_states
     if x.shape[0] == 0:
-        return StandardCombineInput(hidden_states=x)
+        out_empty = (
+            x
+            if x.dtype == torch.bfloat16
+            else torch.empty((0, x.shape[-1]), dtype=torch.bfloat16, device=x.device)
+        )
+        return StandardCombineInput(hidden_states=out_empty)
 
     flashinfer_cutlass_fused_moe, ActivationType = _flashinfer_cutlass_fused_moe()
 
@@ -540,13 +545,26 @@ def _fused_experts_flashinfer_mxfp4_cutlass(
     fc1_expert_weights = quant_info.w13_weight
     fc2_expert_weights = quant_info.w2_weight
     if weight_global_scale is not None:
-        from flashinfer import mxfp8_quantize
+        pre_sf = dispatch_output.hidden_states_scale
+        if (
+            not do_pad
+            and pre_sf is not None
+            and x.dtype == torch.float8_e4m3fn
+        ):
+            if pre_sf.ndim == 1:
+                input_sf = pre_sf.view(torch.uint8)
+            else:
+                from flashinfer import block_scale_interleave
 
-        x, input_sf = mxfp8_quantize(
-            x,
-            is_sf_swizzled_layout=True,
-            alignment=32,
-        )
+                input_sf = block_scale_interleave(pre_sf.view(torch.uint8))
+        else:
+            from flashinfer import mxfp8_quantize
+
+            x, input_sf = mxfp8_quantize(
+                x,
+                is_sf_swizzled_layout=True,
+                alignment=32,
+            )
         fc1_expert_weights = fc1_expert_weights.view(torch.int64)
         fc2_expert_weights = fc2_expert_weights.view(torch.int64)
         quant_scales = [

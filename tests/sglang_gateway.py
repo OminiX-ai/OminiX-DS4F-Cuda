@@ -35,11 +35,31 @@ class Engine(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(value).encode())
 
     def do_GET(self):
+        if self.path == "/internal/kv/pin_stats":
+            if getattr(self.server, "pin_enabled", False):
+                self.reply({"ok": True, "active_pins": len(self.server.pins), "pinned_tokens": 0})
+            else:
+                self.send_error(404)
+            return
         assert self.path == "/v1/models"
         self.reply({"data": [{"id": MODEL, "max_model_len": 4096}]})
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/internal/kv/pin":
+            assert getattr(self.server, "pin_enabled", False)
+            cid = body["ctx_id"]
+            ttl_ms = int(body.get("ttl_ms", 60000))
+            until = int(time.time() * 1000) + ttl_ms
+            self.server.pins[cid] = dict(body, pinned_until_ms=until)
+            self.reply({"ok": True, "ctx_id": cid, "pinned_tokens": 7, "pinned_until_ms": until})
+            return
+        if self.path == "/internal/kv/unpin":
+            assert getattr(self.server, "pin_enabled", False)
+            cid = body["ctx_id"]
+            existed = self.server.pins.pop(cid, None) is not None
+            self.reply({"ok": True, "ctx_id": cid, "released": existed})
+            return
         cls = {"/abort_request": AbortRequest, "/tokenize": OpenAiTokenizeRequest,
                "/v1/chat/completions": OpenAiChatCompletionRequest}[self.path]
         decoded = cls.from_json_value(body).to_json_value()
@@ -365,6 +385,64 @@ class Gateway(unittest.TestCase):
         r = subprocess.run(self.cmd + ["--model-id","missing"],env=self.env,capture_output=True,timeout=5)
         self.assertNotEqual(r.returncode,0)
         self.assertIn(b"not advertised", r.stderr)
+
+    def test_kv_pin_hint_unpin_when_backend_supports_pin(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            engine = ThreadingHTTPServer(("127.0.0.1", 0), Engine)
+            engine.pin_enabled = True
+            engine.pins = {}
+            engine.calls, engine.aborts = [], []
+            engine.hold = threading.Event()
+            threading.Thread(target=engine.serve_forever, daemon=True).start()
+            self.addCleanup(engine.server_close)
+            self.addCleanup(engine.shutdown)
+
+            p = Path(tmp)
+            auth = p / "auth.json"
+            auth.write_text(json.dumps([dict(token="alice", principal="alice", max_priority=200, max_pinned_tokens=10)]))
+            uds = str(p / "pin.sock")
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                addr = "127.0.0.1:" + str(s.getsockname()[1])
+            proc = subprocess.Popen(
+                [str(BINARY), "--sglang-url", f"http://127.0.0.1:{engine.server_port}",
+                 "--auth-config", str(auth), "--listen", addr, "--uds", uds],
+                env=self.env,
+            )
+            self.addCleanup(lambda: (proc.terminate(), proc.wait(timeout=4)) if proc.poll() is None else None)
+            for _ in range(200):
+                if Path(uds).exists():
+                    break
+                time.sleep(0.02)
+            ws = connect("ws://" + addr + "/v1/oasp/ws",
+                         additional_headers={"Authorization": "Bearer alice"}, proxy=None)
+            self.addCleanup(ws.close)
+            a = Rpc(ws.send, lambda: ws.recv(timeout=4))
+
+            c1 = a.call("ctx.fork", items="prefix-a")["ctx_id"]
+            c2 = a.call("ctx.fork", items="prefix-b")["ctx_id"]
+            pin_res = a.call("ctx.pin", ctx_id=c1, tier="l1", ttl_ms=15000)
+            self.assertTrue(pin_res["ok"])
+            self.assertEqual(pin_res["tier"], "l1")
+            self.assertEqual(pin_res["pinned_tokens"], 7)
+            self.assertIn(c1, engine.pins)
+            insp = a.call("ctx.inspect", ctx_id=c1)
+            self.assertEqual(insp["tier"], "l1")
+            self.assertGreater(insp["pinned_until_ms"], 0)
+
+            # Second pin exceeds principal max_pinned_tokens (7 + 7 > 10)
+            a.call("ctx.pin", ctx_id=c2, tier="l1", ttl_ms=15000, expect=-32003)
+
+            # ctx.hint(tool_wait) applies real l1 pin
+            hint_res = a.call("ctx.hint", ctx_id=c1, hint="tool_wait", ttl_ms=25000)
+            self.assertTrue(hint_res["applied"])
+            self.assertEqual(hint_res["tier"], "l1")
+
+            # Unpin releases lease on backend and drops tier back to cold
+            unpin_res = a.call("ctx.unpin", ctx_id=c1)
+            self.assertTrue(unpin_res["ok"])
+            self.assertNotIn(c1, engine.pins)
+            self.assertEqual(a.call("ctx.inspect", ctx_id=c1)["tier"], "cold")
 
 
 if __name__ == "__main__":
