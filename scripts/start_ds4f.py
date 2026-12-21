@@ -34,6 +34,8 @@ def main():
                         default="auto", help="CPU per-node Engram diagnostic. auto preserves upstream dispatch.")
     parser.add_argument("--engram-replication", choices=("per_node", "per_numa_vmm"),
                         default=None, help="CPU Engram replication mode (per_numa_vmm uses 2MB HOST_NUMA VMM + POSIX FD)")
+    parser.add_argument("--no-woa-mxfp8", action="store_true",
+                        help="ablation toggle: keep BF16 bmm for wo_a inside --sm120-opt-profile")
     parser.add_argument("--sm120-opt-profile", action="store_true",
                         help="opt-in verified SM120 optimization bundle (opt engine only; keeps baseline untouched)")
     parser.add_argument("--oasp-kv-pin", action="store_true",
@@ -182,7 +184,8 @@ def main():
         env["SGLANG_ENABLE_MAXQ_SERVER_CONFIG_FALLBACK"] = "1"
         env["SGLANG_OPT_SM120_MHC_BF16X3"] = "1"
         env["SGLANG_OPT_SM120_MHC_BF16X3_MIN_TOKENS"] = "1"
-        env["SGLANG_OPT_SM120_WOA_TRITON_MXFP8"] = "1"
+        if args.attention_dp > 1 and not args.no_woa_mxfp8:
+            env["SGLANG_OPT_SM120_WOA_TRITON_MXFP8"] = "1"
         env["SGLANG_ENABLE_OASP_KV_PIN"] = "1"
         if args.attention_dp > 1:
             # Tier 0 verified: DP8 full vocab lm_head (1.56x-2.90x) & routed MXFP8 gather (-48%, 2.1x)
@@ -197,7 +200,7 @@ def main():
             parser.error("missing sibling OminiX-Cuda/python")
         env["OMINIX_PACKED_GATE"]="1"
         env["PYTHONPATH"] += os.pathsep + str(kernels)
-    for name, single in [("SGLANG_ENABLE_PCIE_IPC_ALLREDUCE",args.ipc),("NCCL_P2P_READ_ENABLE",args.p2p_read)]:
+    for name, single in [("SGLANG_ENABLE_PCIE_IPC_ALLREDUCE",args.ipc),("NCCL_P2P_READ_ENABLE",args.p2p_read or args.sm120_opt_profile)]:
         if args.a05 or single:
             env[name] = "1"
         else:
