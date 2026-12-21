@@ -43,6 +43,7 @@ from sglang.srt.models.deepseek_common.sm120_routed_mxfp8_gather import (
     gather_sm120_routed_mxfp8_varlen,
     sm120_routed_mxfp8_gather_applies,
 )
+from sglang.srt.environ import envs
 from sglang.srt.runtime_context import get_forward, get_parallel
 from sglang.srt.utils import get_bool_env_var, is_hip
 

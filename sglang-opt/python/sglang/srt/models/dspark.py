@@ -92,13 +92,13 @@ def ensure_mxfp8_lm_head_cache(lm_head: nn.Module):
     return cache
 
 
-def mxfp8_lm_head_matmul(hidden: torch.Tensor, lm_head: nn.Module) -> torch.Tensor:
+def mxfp8_lm_head_matmul(hidden: torch.Tensor, lm_head: nn.Module, out: Optional[torch.Tensor] = None) -> torch.Tensor:
     if get_platform().is_sm120:
         ensure_mxfp8_lm_head_cache(lm_head)
-    return _mxfp8_lm_head_matmul(hidden, lm_head)
+    return _mxfp8_lm_head_matmul(hidden, lm_head, out=out)
 
 
-def _mxfp8_lm_head_matmul(hidden: torch.Tensor, lm_head: nn.Module) -> torch.Tensor:
+def _mxfp8_lm_head_matmul(hidden: torch.Tensor, lm_head: nn.Module, out: Optional[torch.Tensor] = None) -> torch.Tensor:
     from flashinfer import block_scale_interleave, mm_mxfp8, mxfp8_quantize
 
     from sglang.srt.layers.quantization.batch_invariant_quant import (
@@ -129,10 +129,14 @@ def _mxfp8_lm_head_matmul(hidden: torch.Tensor, lm_head: nn.Module) -> torch.Ten
         cache[0].t(),
         h_sf,
         cache[1],
-        backend="auto" if batch_invariant else "cute-dsl",
+        backend="auto" if (batch_invariant or get_platform().is_sm120) else "cute-dsl",
         batch_invariant=batch_invariant,
     )
-    return logits if logits.dtype == hidden.dtype else logits.to(hidden.dtype)
+    res = logits if logits.dtype == hidden.dtype else logits.to(hidden.dtype)
+    if out is not None:
+        out.copy_(res)
+        return out
+    return res
 
 
 def _is_pow2(n: int) -> bool:

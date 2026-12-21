@@ -2841,6 +2841,7 @@ class OaspKvPinReqInput(BaseReq, kw_only=True):
     principal: str = "default"
     ttl_ms: Optional[int] = None
     now_ms: Optional[int] = None
+    target_dp_rank: Optional[int] = None
 
 
 class OaspKvPinReqOutput(BaseReq, kw_only=True):

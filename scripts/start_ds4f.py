@@ -200,7 +200,7 @@ def main():
             parser.error("missing sibling OminiX-Cuda/python")
         env["OMINIX_PACKED_GATE"]="1"
         env["PYTHONPATH"] += os.pathsep + str(kernels)
-    for name, single in [("SGLANG_ENABLE_PCIE_IPC_ALLREDUCE",args.ipc),("NCCL_P2P_READ_ENABLE",args.p2p_read or args.sm120_opt_profile)]:
+    for name, single in [("SGLANG_ENABLE_PCIE_IPC_ALLREDUCE",args.ipc or (args.sm120_opt_profile and args.attention_dp == 1)),("NCCL_P2P_READ_ENABLE",args.p2p_read or args.sm120_opt_profile)]:
         if args.a05 or single:
             env[name] = "1"
         else:

@@ -7390,6 +7390,14 @@ class Scheduler(
             self._oasp_kv_pin_manager = mgr
 
         dp_rank = int(getattr(self, "dp_rank", 0) or 0)
+        if (
+            recv_req.action in ("pin", "unpin")
+            and recv_req.target_dp_rank is not None
+            and dp_rank != int(recv_req.target_dp_rank)
+        ):
+            return OaspKvPinReqOutput(
+                result={"ok": True, "skipped_other_dp": True, "dp_idx": dp_rank}
+            )
         try:
             if recv_req.action == "pin":
                 res = mgr.pin(

@@ -1789,6 +1789,23 @@ async def abort_request(obj: Annotated[AbortReq, Body()], request: Request):
         return _create_error_response(e)
 
 
+def _oasp_target_dp_rank(tm, salt: str) -> Optional[int]:
+    sa = getattr(tm, "server_args", None)
+    dp_size = int(getattr(sa, "dp_size", 1) or 1)
+    if dp_size <= 1 or not salt:
+        return None
+    import hashlib
+    digest = hashlib.sha256(str(salt).encode("utf-8")).digest()
+    return int.from_bytes(digest[:8], "little") % dp_size
+
+
+def _pick_oasp_reply(replies: list[dict]) -> dict:
+    for r in replies or []:
+        if not r.get("skipped_other_dp"):
+            return r
+    return replies[0] if replies else {}
+
+
 def _oasp_kv_pin_enabled() -> bool:
     return bool(envs.SGLANG_ENABLE_OASP_KV_PIN.get())
 
@@ -1902,6 +1919,7 @@ async def internal_kv_pin_stats():
 
 
 @app.post("/internal/kv/pin")
+@app.post("/v1/oasp/pin")
 async def internal_kv_pin(request: Request):
     if not _oasp_kv_pin_enabled():
         return Response(status_code=HTTPStatus.NOT_FOUND)
@@ -1920,9 +1938,11 @@ async def internal_kv_pin(request: Request):
             status_code=HTTPStatus.SERVICE_UNAVAILABLE,
         )
     now_ms = int(time.time() * 1000)
+    target_dp = _oasp_target_dp_rank(tm, salt)
     replies = await tm.oasp_kv_pin(
         OaspKvPinReqInput(
             action="pin",
+            target_dp_rank=target_dp,
             pin_key=pin_key,
             token_ids=token_ids,
             cache_salt=salt or None,
@@ -1969,9 +1989,11 @@ async def internal_kv_warm(request: Request):
     # Fast-path: if the full prefix (within 128-tok page boundary) is already cached,
     # pin directly with zero GPU prefill or decode!
     if pin_ttl_ms is not None and int(pin_ttl_ms) > 0:
+        target_dp = _oasp_target_dp_rank(tm, salt)
         fast_replies = await tm.oasp_kv_pin(
             OaspKvPinReqInput(
                 action="pin",
+                target_dp_rank=target_dp,
                 pin_key=pin_key,
                 token_ids=token_ids,
                 cache_salt=salt,
@@ -1981,7 +2003,7 @@ async def internal_kv_warm(request: Request):
                 now_ms=now_ms,
             )
         )
-        r0 = fast_replies[0] if fast_replies else {}
+        r0 = _pick_oasp_reply(fast_replies)
         if r0.get("ok") and int(r0.get("pinned_tokens", 0) or 0) >= max(1, len(token_ids) - 128):
             return ORJSONResponse(
                 {
@@ -2039,6 +2061,7 @@ async def internal_kv_warm(request: Request):
         pin_replies = await tm.oasp_kv_pin(
             OaspKvPinReqInput(
                 action="pin",
+                target_dp_rank=_oasp_target_dp_rank(tm, salt),
                 pin_key=pin_key,
                 token_ids=token_ids,
                 cache_salt=salt,
@@ -2048,7 +2071,7 @@ async def internal_kv_warm(request: Request):
                 now_ms=int(time.time() * 1000),
             )
         )
-        r1 = pin_replies[0] if pin_replies else {}
+        r1 = _pick_oasp_reply(pin_replies)
         if r1.get("ok"):
             pinned = True
             pinned_tokens = int(r1.get("pinned_tokens", 0) or 0)
@@ -2069,6 +2092,7 @@ async def internal_kv_warm(request: Request):
 
 
 @app.post("/internal/kv/unpin")
+@app.post("/v1/oasp/unpin")
 async def internal_kv_unpin(request: Request):
     if not _oasp_kv_pin_enabled():
         return Response(status_code=HTTPStatus.NOT_FOUND)

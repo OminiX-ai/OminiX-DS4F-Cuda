@@ -260,6 +260,7 @@ def run_oasp_p2_live_probe(sglang_url: str) -> dict:
                 "cold_warm_ms": cold_ms,
                 "cold_warm_fast_path": r1.get("warm_fast_path"),
                 "cold_pinned_tokens": st1.get("pinned_tokens"),
+                "cold_replicas_pinned": [(r.get("dp_idx"), r.get("pinned_contexts"), r.get("pinned_tokens")) for r in (st1.get("replicas") or []) if r.get("pinned_contexts")],
                 "post_drop1_pins": st_drop1.get("active_pins"),
                 "repeat_warm_ms": fast_ms,
                 "repeat_warm_fast_path": r2.get("warm_fast_path"),
@@ -284,6 +285,8 @@ def main() -> None:
     ap.add_argument("--no-woa-mxfp8", action="store_true")
     ap.add_argument("--verify-oasp-p2", action="store_true")
     ap.add_argument("--p2p-read", action="store_true")
+    ap.add_argument("--ipc", action="store_true")
+    ap.add_argument("--attention-dp", type=int, default=1)
     ap.add_argument("--extra-env", action="append", default=[], help="KEY=VAL passed to SGLang")
     ap.add_argument("--engram-replication", choices=("per_node", "per_numa_vmm"), default=None)
     ap.add_argument("--chunk", type=int, default=8192)
@@ -313,6 +316,10 @@ def main() -> None:
         cmd.append("--no-woa-mxfp8")
     if args.p2p_read:
         cmd.append("--p2p-read")
+    if args.ipc:
+        cmd.append("--ipc")
+    if args.attention_dp > 1:
+        cmd.extend(["--attention-dp", str(args.attention_dp), "--dp-lm-head"])
     if args.engram_replication:
         cmd.extend(["--engram-replication", args.engram_replication])
 

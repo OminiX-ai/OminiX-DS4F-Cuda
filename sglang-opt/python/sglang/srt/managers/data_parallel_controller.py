@@ -953,6 +953,17 @@ class DataParallelController:
             logger.debug(f"Direct routing to DP rank {rank}")
             sock_send(self.workers[rank], req)
             return True
+        if envs.SGLANG_ENABLE_OASP_KV_PIN.get():
+            salt = getattr(req, "cache_salt", None)
+            if salt:
+                active = self._routable_workers()
+                if active:
+                    import hashlib
+                    digest = hashlib.sha256(str(salt).encode("utf-8")).digest()
+                    slot = active[int.from_bytes(digest[:8], "little") % len(active)]
+                    logger.debug("OASP sticky cache_salt routing to DP rank %d", slot)
+                    sock_send(self.workers[slot], req)
+                    return True
         return False
 
     def round_robin_scheduler(self, req: Req):
