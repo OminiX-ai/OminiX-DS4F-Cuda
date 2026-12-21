@@ -21,3 +21,5 @@ reports/*.pid
 
 !configs/models/
 !configs/models/1214.json
+
+._*

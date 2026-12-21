@@ -1,0 +1,108 @@
+{
+  "name": "opt_no_woa_p2p",
+  "engine": "opt",
+  "sm120_opt_profile": true,
+  "boot_s": 343.1,
+  "loaded_mems_mib": [
+    78140,
+    78142,
+    78142,
+    78142,
+    78142,
+    78142,
+    78142,
+    78140
+  ],
+  "kv_tokens": 10716160,
+  "parity": [
+    {
+      "idx": 0,
+      "text": "```python\ndef quicksort(arr):\n    if len(arr) <= 1:\n        return arr\n    pivot = arr[len(arr) // 2]\n    left = [x for x in arr if x < pivot]\n    mid = [x for x in arr if x == pivot]\n    right = [x for x in arr if x > pivot]\n    return quicksort(left) + mid + quicksort(right)\n```\n\n- **Average case \u2014 O(n log n):** With a reasonably balanced pivot (e.g., median or random), each partition splits the array roughly in half, giving log n levels",
+      "ttft_ms": 59.72,
+      "tpot_ms": 2.81,
+      "out": 128
+    },
+    {
+      "idx": 1,
+      "text": "Let's go step by step.\n\n---\n\n**Step 1: Understand the given data**\n\n- Server processes **48 requests/sec**.\n- Average output per request = **256 tokens**.\n- There are **8 GPUs**.\n\n---\n\n**Step 2: Find aggregate output token throughput**\n\nAggregate throughput means total tokens per second across all requests.\n\n\\[\n\\text{Aggregate tokens/sec} = 48 \\text{ requests/sec} \\times 256 \\text{ tokens/request}\n\\]\n\n\\[\n48 \\times 256 = 12{,}288\n\\]\n\nSo aggregate output token throughput = **12,288 tokens/sec**.\n\n",
+      "ttft_ms": 53.23,
+      "tpot_ms": 3.11,
+      "out": 128
+    },
+    {
+      "idx": 2,
+      "text": "Here are 4 architectural differences between Multi-Head Attention (MHA) and Multi-Head Latent Attention (MLA) in DeepSeek models:\n\n1. **KV Cache Compression via Low-Rank Projection**: In standard MHA, each head maintains its own full-dimensional Key (K) and Value (V) matrices, so the KV cache scales with the number of heads \u00d7 head dimension. MLA instead projects K and V down into a shared low-rank latent vector (a compressed representation) before caching, dramatically reducing KV cache size while still reconstructing per-head K/V at attention time.\n\n2. **Decoupled RoPE Handling",
+      "ttft_ms": 52.63,
+      "tpot_ms": 4.04,
+      "out": 128
+    },
+    {
+      "idx": 3,
+      "text": "NCCL_P2P_LEVEL controls which PCIe/NVLink peers NCCL is allowed to use for direct GPU-to-GPU transfers, with SYS permitting any topology-visible peer and NODE restricting to GPUs under the same NUMA node. On dual-NUMA servers, cross-socket PCIe P2P requires traffic to traverse the CPU interconnect (UPI/Infinity Fabric), where some chipsets and BIOS configurations do not reliably support peer-to-peer MMIO transactions, causing hangs or silent data corruption. Setting NODE forces NCCL to treat cross-socket GPUs as non-P2P peers and",
+      "ttft_ms": 53.04,
+      "tpot_ms": 5.55,
+      "out": 128
+    }
+  ],
+  "bs1": {
+    "label": "bs1_256in_128out",
+    "concurrency": 1,
+    "wall_s": 0.454,
+    "total_prompt_tokens": 256,
+    "total_cached_tokens": 0,
+    "cache_hit_pct": 0.0,
+    "total_output_tokens": 128,
+    "output_tok_s": 282.0,
+    "total_tok_s": 846.01,
+    "ttft_p50_ms": 53.48,
+    "ttft_p95_ms": 53.48,
+    "tpot_p50_ms": 3.14
+  },
+  "prefix_prime": {
+    "lcp": 512,
+    "prompt_tokens": 768,
+    "ttft_ms": 89.18
+  },
+  "bs8": {
+    "label": "bs8_cold_2048in",
+    "concurrency": 8,
+    "wall_s": 1.264,
+    "total_prompt_tokens": 2048,
+    "total_cached_tokens": 0,
+    "cache_hit_pct": 0.0,
+    "total_output_tokens": 1024,
+    "output_tok_s": 810.28,
+    "total_tok_s": 2430.85,
+    "ttft_p50_ms": 230.02,
+    "ttft_p95_ms": 230.27,
+    "tpot_p50_ms": 5.72
+  },
+  "bs16": {
+    "label": "bs16_shared_prefix",
+    "concurrency": 16,
+    "wall_s": 2.501,
+    "total_prompt_tokens": 12288,
+    "total_cached_tokens": 8192,
+    "cache_hit_pct": 66.67,
+    "total_output_tokens": 2048,
+    "output_tok_s": 818.76,
+    "total_tok_s": 5731.35,
+    "ttft_p50_ms": 981.27,
+    "ttft_p95_ms": 981.92,
+    "tpot_p50_ms": 11.06
+  },
+  "bs4_long": {
+    "label": "bs4_long_8192in",
+    "concurrency": 4,
+    "wall_s": 4.294,
+    "total_prompt_tokens": 9024,
+    "total_cached_tokens": 0,
+    "cache_hit_pct": 0.0,
+    "total_output_tokens": 105,
+    "output_tok_s": 24.45,
+    "total_tok_s": 2125.97,
+    "ttft_p50_ms": 4098.22,
+    "ttft_p95_ms": 4098.71,
+    "tpot_p50_ms": 7.55
+  }
+}

@@ -1,0 +1,13 @@
+Loading checkpoint shards:   0%|          | 0/3 [00:00<?, ?it/s]Loading checkpoint shards: 100%|██████████| 3/3 [00:00<00:00, 110.66it/s]
+int4 0 72.42
+int8 0 63.27
+dynamic 0 24.54
+chunk4 0 58.86
+chunk8 0 44.71
+explicit 0 34.09
+explicit 1 34.1
+dynamic 1 24.49
+int8 1 64.56
+chunk8 1 45.46
+chunk4 1 59.56
+int4 1 74.88

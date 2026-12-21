@@ -1,0 +1,38 @@
+{
+ "world": 8,
+ "env": {
+  "NCCL_P2P_READ_ENABLE": "1",
+  "NCCL_P2P_LEVEL": "SYS",
+  "NCCL_MIN_NCHANNELS": "16"
+ },
+ "rows": [
+  {
+   "tokens": 1024,
+   "bytes": 10485760,
+   "nccl_eager_us": 525.3875,
+   "custom_eager_us": 448.1011,
+   "custom_max_rel_err": 0.0121
+  },
+  {
+   "tokens": 2048,
+   "bytes": 20971520,
+   "nccl_eager_us": 1024.8615,
+   "custom_eager_us": 857.7593,
+   "custom_max_rel_err": 0.0136
+  },
+  {
+   "tokens": 4096,
+   "bytes": 41943040,
+   "nccl_eager_us": 2054.5178,
+   "custom_eager_us": 1692.3277,
+   "custom_max_rel_err": 0.0123
+  },
+  {
+   "tokens": 8192,
+   "bytes": 83886080,
+   "nccl_eager_us": 4178.9465,
+   "custom_eager_us": 3398.7698,
+   "custom_max_rel_err": 0.0124
+  }
+ ]
+}
