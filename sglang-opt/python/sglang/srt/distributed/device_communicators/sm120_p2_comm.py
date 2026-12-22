@@ -1321,9 +1321,10 @@ class Sm120HierarchicalReduceScatter:
             ext,
             self._pair_group,
             island_idx=self.island_idx,
-            local_rank=self.local_rank,
+            pair_id=self.local_rank,
+            numa_node=self.island_idx,
             device=device,
-            max_half_bytes=self.max_chunk_rows * self.hidden_bf16 * 2,
+            max_shard_bytes=self.max_chunk_rows * self.hidden_bf16 * 2,
         )
         # Static CUDA-Graph-safe Stage 1 -> Stage 2 intermediate buffer.
         self._stage1_buf = torch.empty(

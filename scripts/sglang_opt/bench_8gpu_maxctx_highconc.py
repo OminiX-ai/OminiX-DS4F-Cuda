@@ -56,6 +56,53 @@ def assert_all_8gpus_idle(label: str, max_mib: int = 512, max_util: int = 5) -> 
     print(f"[GPU {label}] 8/8 GPUs idle (max {max(r[1] for r in rows)} MiB, max {max(r[2] for r in rows)}% util)", flush=True)
 
 
+
+def _tokenize_len(base_url: str, messages: list[dict]) -> int:
+    body = json.dumps({
+        "model": MODEL_ID,
+        "messages": messages,
+        "chat_template_kwargs": {"enable_thinking": False},
+    }).encode("utf-8")
+    req = urllib.request.Request(f"{base_url}/tokenize", data=body, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return int(json.loads(r.read().decode())["count"])
+
+
+def _align_exact(base_url: str, messages: list[dict], target_live: int, prefix_tokens: int = 0) -> list[dict]:
+    msgs = [dict(m) for m in messages]
+    cur = _tokenize_len(base_url, msgs) - prefix_tokens
+    if cur < target_live:
+        msgs[-1]["content"] += " " + " ".join(["ok"] * (target_live - cur))
+    while True:
+        cur = _tokenize_len(base_url, msgs) - prefix_tokens
+        if cur == target_live:
+            return msgs
+        if cur < target_live:
+            msgs[-1]["content"] += " ok"
+        else:
+            words = msgs[-1]["content"].split()
+            msgs[-1]["content"] = " ".join(words[:-max(1, cur - target_live)])
+
+
+def _shared_prefix_len(base_url: str, sys_text: str) -> int:
+    def _toks(u: str) -> list[int]:
+        body = json.dumps({
+            "model": MODEL_ID,
+            "messages": [{"role": "system", "content": sys_text}, {"role": "user", "content": u}],
+            "chat_template_kwargs": {"enable_thinking": False},
+        }).encode("utf-8")
+        req = urllib.request.Request(f"{base_url}/tokenize", data=body, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read().decode())["tokens"]
+    a, b = _toks("ALPHA_ONE"), _toks("BETA_TWO")
+    n = 0
+    for x, y in zip(a, b):
+        if x == y:
+            n += 1
+        else:
+            break
+    return n
+
 def _chat_stream(base_url: str, messages: list[dict], max_tokens: int = 128, timeout: float = 300.0) -> dict:
     body = json.dumps({
         "model": MODEL_ID,
@@ -191,6 +238,7 @@ def main() -> None:
         "--model-path", "/models/DeepSeek-V4.1-Flash-1214",
         "--python", "/opt/sglang/bin/python3",
         "--seed", "1214",
+        "--phase1-graphs",
     ]
     if args.sm120_opt_profile:
         cmd.append("--sm120-opt-profile")
@@ -234,28 +282,46 @@ def main() -> None:
             kv_cap = int(m_kv.group(1)) if m_kv else None
             print(f"[{args.name}] READY in {boot_s}s | VRAM={loaded_mems} MiB | kv_tokens={kv_cap}", flush=True)
 
-            # Warmup + prime shared prefix
-            _chat_stream(base_url, [{"role": "user", "content": "Say OK."}], max_tokens=8)
-            _chat_stream(
+            # Exact bucket-aligned warmup + shared 512-tok prefix prime (safe for upstream B0 breakable CG)
+            _chat_stream(base_url, _align_exact(base_url, [{"role": "user", "content": "Say OK."}], target_live=12), max_tokens=8)
+            sys_prefix = SHARED_SYSTEM_PREFIX
+            for _ in range(300):
+                lcp = _shared_prefix_len(base_url, sys_prefix)
+                if lcp >= 512:
+                    break
+                sys_prefix += " ok"
+            lcp = _shared_prefix_len(base_url, sys_prefix)
+            prime_msg = _align_exact(
                 base_url,
-                [{"role": "system", "content": SHARED_SYSTEM_PREFIX}, {"role": "user", "content": "Prime prefix."}],
-                max_tokens=8,
+                [{"role": "system", "content": sys_prefix}, {"role": "user", "content": "Prime shared prefix."}],
+                target_live=256,
+                prefix_tokens=lcp,
             )
+            # Prime 8 times if DP8 so every DP replica has the shared prefix warm
+            for _ in range(args.attention_dp):
+                _chat_stream(base_url, prime_msg, max_tokens=8)
 
             results = {}
             for bs in [int(x) for x in args.batches.split(",") if x.strip()]:
+                # Exact 256-tok suffix per request (divisible by chunk=8192 & exact prefill graph bucket!)
                 reqs = [
-                    [
-                        {"role": "system", "content": SHARED_SYSTEM_PREFIX},
-                        {"role": "user", "content": f"[HC_BS{bs}_REQ{i}] Analyze SM120 bottleneck #{i} for batch size {bs} concisely in 4 bullet points."},
-                    ]
+                    _align_exact(
+                        base_url,
+                        [
+                            {"role": "system", "content": sys_prefix},
+                            {"role": "user", "content": f"[HC_BS{bs}_REQ{i}] Analyze SM120 bottleneck #{i} for batch size {bs} concisely."},
+                        ],
+                        target_live=256,
+                        prefix_tokens=lcp,
+                    )
                     for i in range(bs)
                 ]
                 results[f"bs{bs}"] = _run_batch(base_url, reqs, args.max_tokens, f"bs{bs}_shared")
 
-            # Also test 16K long-context single request to verify max_context=262144 health
-            long16k = "DeepSeek-V4.1-Flash-1214 262K context window stress block. " * 1400
-            r16k = _chat_stream(base_url, [{"role": "user", "content": f"{long16k}\nSummarize in 1 sentence."}], max_tokens=32)
+            # Exact 16384-tok long-context request (2 x 8192 exact chunks) to verify 262K max context health
+            long_seed = " ".join(f"ctx_block_{k:04d}_sm120" for k in range(2500))
+            m16k = _align_exact(base_url, [{"role": "user", "content": f"{long_seed} Summarize in one sentence."}], target_live=16384)
+            r16k = _chat_stream(base_url, m16k, max_tokens=32)
             print(f"  [long_16k] prompt={r16k['prompt_tokens']} TTFT={r16k['ttft_ms']:.1f}ms TPOT={r16k['tpot_ms']:.2f}ms", flush=True)
 
             report = {

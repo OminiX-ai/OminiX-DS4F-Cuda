@@ -1,0 +1,77 @@
+{
+  "hardware": "8x RTX PRO 6000 (NCCL_P2P_LEVEL=NODE, NCCL_P2P_READ_ENABLE=1)",
+  "results": {
+    "8": {
+      "rows_per_rank": 8,
+      "total_rows": 64,
+      "nccl_us": 109.84,
+      "sm120_hier_rs_us": 70.34,
+      "speedup_x": 1.56,
+      "cos_vs_nccl": 0.999994,
+      "max_abs_vs_nccl": 0.01562,
+      "max_abs_hier_vs_fp32": 0.01172,
+      "max_abs_nccl_vs_fp32": 0.01562,
+      "cg_50x_exact": null
+    },
+    "16": {
+      "rows_per_rank": 16,
+      "total_rows": 128,
+      "nccl_us": 163.06,
+      "sm120_hier_rs_us": 72.45,
+      "speedup_x": 2.25,
+      "cos_vs_nccl": 0.999995,
+      "max_abs_vs_nccl": 0.01562,
+      "max_abs_hier_vs_fp32": 0.01074,
+      "max_abs_nccl_vs_fp32": 0.01367,
+      "cg_50x_exact": null
+    },
+    "32": {
+      "rows_per_rank": 32,
+      "total_rows": 256,
+      "nccl_us": 154.56,
+      "sm120_hier_rs_us": 99.38,
+      "speedup_x": 1.56,
+      "cos_vs_nccl": 0.999994,
+      "max_abs_vs_nccl": 0.01562,
+      "max_abs_hier_vs_fp32": 0.01367,
+      "max_abs_nccl_vs_fp32": 0.01367,
+      "cg_50x_exact": null
+    },
+    "64": {
+      "rows_per_rank": 64,
+      "total_rows": 512,
+      "nccl_us": 201.95,
+      "sm120_hier_rs_us": 138.38,
+      "speedup_x": 1.46,
+      "cos_vs_nccl": 0.999995,
+      "max_abs_vs_nccl": 0.01562,
+      "max_abs_hier_vs_fp32": 0.01038,
+      "max_abs_nccl_vs_fp32": 0.01367,
+      "cg_50x_exact": true
+    },
+    "128": {
+      "rows_per_rank": 128,
+      "total_rows": 1024,
+      "nccl_us": 334.27,
+      "sm120_hier_rs_us": 259.49,
+      "speedup_x": 1.29,
+      "cos_vs_nccl": 0.999994,
+      "max_abs_vs_nccl": 0.03125,
+      "max_abs_hier_vs_fp32": 0.01221,
+      "max_abs_nccl_vs_fp32": 0.01904,
+      "cg_50x_exact": null
+    },
+    "256": {
+      "rows_per_rank": 256,
+      "total_rows": 2048,
+      "nccl_us": 599.57,
+      "sm120_hier_rs_us": 510.64,
+      "speedup_x": 1.17,
+      "cos_vs_nccl": 0.999994,
+      "max_abs_vs_nccl": 0.02344,
+      "max_abs_hier_vs_fp32": 0.0127,
+      "max_abs_nccl_vs_fp32": 0.01758,
+      "cg_50x_exact": null
+    }
+  }
+}

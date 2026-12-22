@@ -1,0 +1,105 @@
+{
+  "name": "opt_maxctx_dp8",
+  "engine": "opt",
+  "sm120_opt_profile": true,
+  "attention_dp": 8,
+  "config": {
+    "context_length": 262144,
+    "chunked_prefill_size": 8192,
+    "max_running_requests": 128,
+    "cuda_graph_max_bs_decode": 128,
+    "dspark_block_size": 5
+  },
+  "boot_s": 327.1,
+  "loaded_mems_mib": [
+    71978,
+    71978,
+    71978,
+    71978,
+    71978,
+    71978,
+    71978,
+    71978
+  ],
+  "kv_tokens": 11317760,
+  "batches": {
+    "bs1": {
+      "label": "bs1_shared",
+      "concurrency": 1,
+      "wall_s": 1.481,
+      "total_prompt_tokens": 731,
+      "total_cached_tokens": 0,
+      "cache_hit_pct": 0.0,
+      "total_output_tokens": 128,
+      "output_tok_s": 86.42,
+      "ttft_p50_ms": 230.5,
+      "ttft_p95_ms": 230.5,
+      "tpot_p50_ms": 9.83,
+      "tpot_p95_ms": 9.83
+    },
+    "bs16": {
+      "label": "bs16_shared",
+      "concurrency": 16,
+      "wall_s": 2.176,
+      "total_prompt_tokens": 11696,
+      "total_cached_tokens": 2048,
+      "cache_hit_pct": 17.51,
+      "total_output_tokens": 2048,
+      "output_tok_s": 941.35,
+      "ttft_p50_ms": 546.05,
+      "ttft_p95_ms": 551.82,
+      "tpot_p50_ms": 12.66,
+      "tpot_p95_ms": 14.41
+    },
+    "bs32": {
+      "label": "bs32_shared",
+      "concurrency": 32,
+      "wall_s": 2.678,
+      "total_prompt_tokens": 23392,
+      "total_cached_tokens": 16384,
+      "cache_hit_pct": 70.04,
+      "total_output_tokens": 4096,
+      "output_tok_s": 1529.61,
+      "ttft_p50_ms": 670.27,
+      "ttft_p95_ms": 678.21,
+      "tpot_p50_ms": 14.91,
+      "tpot_p95_ms": 17.0
+    },
+    "bs64": {
+      "label": "bs64_shared",
+      "concurrency": 64,
+      "wall_s": 3.551,
+      "total_prompt_tokens": 46784,
+      "total_cached_tokens": 32768,
+      "cache_hit_pct": 70.04,
+      "total_output_tokens": 8192,
+      "output_tok_s": 2307.24,
+      "ttft_p50_ms": 566.0,
+      "ttft_p95_ms": 771.04,
+      "tpot_p50_ms": 21.16,
+      "tpot_p95_ms": 24.3
+    },
+    "bs128": {
+      "label": "bs128_shared",
+      "concurrency": 128,
+      "wall_s": 6.567,
+      "total_prompt_tokens": 93568,
+      "total_cached_tokens": 65536,
+      "cache_hit_pct": 70.04,
+      "total_output_tokens": 16384,
+      "output_tok_s": 2494.85,
+      "ttft_p50_ms": 816.42,
+      "ttft_p95_ms": 4283.04,
+      "tpot_p50_ms": 32.86,
+      "tpot_p95_ms": 38.32
+    }
+  },
+  "long_16k": {
+    "wall_s": 17.27,
+    "ttft_ms": 16998.62,
+    "tpot_ms": 11.7,
+    "prompt_tokens": 28012,
+    "cached_tokens": 0,
+    "completion_tokens": 24
+  }
+}

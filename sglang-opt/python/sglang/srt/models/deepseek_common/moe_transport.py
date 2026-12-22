@@ -248,8 +248,10 @@ class MoeRowTransport(ComputeTransport):
                         or getattr(moe, "num_experts", None)
                         or moe.gate.weight.shape[0]
                     )
-                    ep_size = max(1, int(getattr(moe.experts, "ep_size", parallel.ep_size)))
-                    ep_rank = int(getattr(moe.experts, "ep_rank", parallel.ep_rank))
+                    _ep_sz = getattr(moe.experts, "ep_size", None)
+                    ep_size = max(1, int(_ep_sz if _ep_sz is not None else parallel.moe_ep_size))
+                    _ep_rk = getattr(moe.experts, "ep_rank", None)
+                    ep_rank = int(_ep_rk if _ep_rk is not None else parallel.moe_ep_rank)
                     per_ep = n_exp // ep_size
                     _sm120_ep_bounds = (ep_rank * per_ep, (ep_rank + 1) * per_ep)
                 else:
@@ -326,22 +328,25 @@ class MoeRowTransport(ComputeTransport):
         elif _use_tp_moe_gather:
             dp_return = self.dp_return
             if (
-                dp_return is dp_reduce_scatter
-                and not _is_hip
+                not _is_hip
                 and hidden_states.is_cuda
                 and envs.SGLANG_ENABLE_SM120_P2_COMM_RS.get()
-                and self._sm120_routed_topk_ids is not None
-                and self._sm120_ep_bounds is not None
             ):
                 from sglang.srt.distributed.device_communicators.sm120_p2_comm import (
                     Sm120HierarchicalReduceScatter,
                 )
 
+                # Always pre-build during non-capturing warmup so subsequent CUDA Graph capture hits cache.
                 hier = Sm120HierarchicalReduceScatter.try_get(
                     tp_group=get_parallel().tp_group,
                     hidden_bf16=hidden_states.shape[-1],
                 )
-                if hier is not None:
+                if (
+                    hier is not None
+                    and dp_return is dp_reduce_scatter
+                    and self._sm120_routed_topk_ids is not None
+                    and self._sm120_ep_bounds is not None
+                ):
                     topk_ids = self._sm120_routed_topk_ids
                     ep_start, ep_end = self._sm120_ep_bounds
 
