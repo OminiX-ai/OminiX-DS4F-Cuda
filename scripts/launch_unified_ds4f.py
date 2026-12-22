@@ -247,8 +247,8 @@ def build_engine_spec(args: argparse.Namespace) -> tuple[list[str], dict[str, st
                 "--enable-hierarchical-cache",
                 "--hicache-write-policy",
                 args.hicache_write_policy,
-                "--hicache-size",
-                str(args.hicache_size_gb),
+                "--hicache-ratio",
+                str(args.hicache_ratio),
             ]
         )
 
@@ -284,10 +284,10 @@ def main() -> int:
     p.add_argument("--force-fp8-block-gemv", action="store_true", help="ablation: enable PR #1 GEMV in dp8 mode")
     p.add_argument("--no-fp8-block-gemv", action="store_true", help="ablation: disable PR #1 GEMV in tp8 mode")
     p.add_argument("--fp8-block-gemv-max-m", type=int, default=16)
-    p.add_argument("--radix-eviction-policy", default=None)
+    p.add_argument("--radix-eviction-policy", default="priority", help="KV eviction policy (default: priority — 4.79x faster post-churn TTFT vs lru)")
     p.add_argument("--enable-hicache", action="store_true", help="enable pure-RAM L2 HiCache (never L3 NVMe)")
     p.add_argument("--hicache-write-policy", default="write_through_selective")
-    p.add_argument("--hicache-size-gb", type=int, default=256)
+    p.add_argument("--hicache-ratio", type=float, default=2.0, help="DeepSeek-V4 pure-RAM L2 host-to-device KV ratio (2.0 = 2x HBM KV in RAM)")
     p.add_argument("--with-router", action="store_true", help="also launch sgl-router on --router-port (dp8)")
     p.add_argument("--router-bin", default="/opt/sglang/bin/sgl-router")
     p.add_argument("--router-port", type=int, default=8000)
@@ -377,13 +377,17 @@ def main() -> int:
             str(gw_bin),
             "--sglang-url",
             f"http://{args.host}:{args.engine_port}",
-            "--auth-config",
-            args.auth_config,
+            "--model-id",
+            args.model_id,
+            "--context-limit",
+            str(args.context),
             "--listen",
             args.gateway_listen,
             "--uds",
             args.gateway_uds,
         ]
+        if args.auth_config and Path(args.auth_config).is_file():
+            gcmd.extend(["--auth-config", args.auth_config])
         gproc = subprocess.Popen(gcmd, start_new_session=True)
         procs.append(gproc)
         print(f"[unified] Launched Rust OASP L1 gateway pid={gproc.pid} on {args.gateway_listen}", flush=True)

@@ -202,8 +202,26 @@ export SGLANG_OPT_SM120_FP8_BLOCK_GEMV=0
 > - `#54707`（DSpark RMSNorm+MXFP8 融合）：源码 `register_op(..., spec.CUDA_SM10X)` 为 SM100/SM103（B200/GB200）专属插件内核，SM120 不可用，已明确排除；
 > - `#45729`（Prefill CP + Decode DP Colocate）：源码 `model_hook.py` 强制校验 `get_platform().is_sm90 and dp_size == attn_dp_size == 1`，仅支持 Hopper SM90 且与 DP8 互斥，已明确排除。
 
+### P3 高压 KV Cache 驱逐、SWA Gate、纯 RAM HiCache L2 与 OASP 物理锁 6 臂实测
+
+测试条件：将每卡 HBM KV 池受控限制在 `131,072` tokens（DP8 合计 `1.05M` tokens），先注入 8 路 VIP 长上下文（`148.5K` tokens，`priority=220`），再发起 **96 路冷背景冲刷波（`2.05M` tokens = `1.95×` HBM 溢出驱逐波，`priority=20`）**，随后并发恢复 8 路 VIP 会话并测非回归 `C=64` 吞吐与 `Greedy 5/5`（全部 6 臂均为 `Greedy 5/5 PASS`）：
+
+| P3 实验臂 | 核心策略（均含 `#60529/#59194/#56180` + `0002` SWA 计数） | 冷启时间 | VIP 恢复命中率 | VIP 恢复 `TTFT p50` | VIP 恢复 `TTFT p95` | VIP 恢复聚合吞吐 | Thinking (`low`) TTFT | 非回归 `C=64` | OASP 泄漏 | 裁定 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `p3_l1_lru_baseline` | HBM L1 默认 `lru` + `encoder_swa_bounded_replay` | 358.1 s | 0.00% | 3,476.2 ms | 4,024.8 ms | 109.4 tok/s | 182.6 ms | 1,541.8 tok/s | — | 基线（全失活） |
+| `p3_l1_joint_lru_swa` | HBM L1 `joint_lru` + `decoder_swa` + `tails=64` | 359.1 s | 0.00% | 3,420.3 ms | 3,970.6 ms | 112.2 tok/s | 160.6 ms | 1,587.4 tok/s | — | 忽略优先级（弃） |
+| **`p3_l1_priority`** | **HBM L1 `--radix-eviction-policy priority`（零额外内存）** | **351.1 s** | **74.43%** | **725.4 ms (`4.79×`)** | 2,513.8 ms | 165.8 tok/s (+52%) | 166.2 ms | 1,574.8 tok/s | — | **默认常开** |
+| `p3_l2_hicache_ram` | `priority` + 纯 RAM L2 HiCache (`--hicache-ratio 2.0`, `write_through_selective`, 无 L3 NVMe) | 381.1 s | 74.43% | 772.6 ms | 2,556.4 ms | 163.2 tok/s | 178.4 ms | **1,589.2 tok/s** | — | 可选大工作集开关 |
+| **`p3_l1_oasp_pin_only`** | **`priority` + OASP 物理 KV Pin (`147,456` tok) + 实跑 Rust 网关** | **351.1 s** | **99.24%** | **374.2 ms (`9.29×`)** | **376.3 ms (`10.69×`)** | **529.6 tok/s (`4.84×`)** | **165.9 ms** | 1,499.4 tok/s | 0 (`147,456` 释放) | **默认冠军标配** |
+| **`p3_l2_hicache_oasp_full`** | **`priority` + 纯 RAM L2 (`ratio=2.0`) + OASP 物理 Pin + Rust 网关** | 359.1 s | **99.24%** | **347.7 ms (`10.00×`)** | **351.0 ms (`11.47×`)** | **571.7 tok/s (`5.23×`)** | 169.0 ms | 1,451.1 tok/s | **0 泄漏** | **超大工作集满血档** |
+
+> **P3 核心工程发现**：
+> 1. **`--radix-eviction-policy priority` 零成本完胜 `lru`/`joint_lru`**：不占额外显存/内存，冷启反降至 **`351.1 s`**，仅靠 1 个标志即让高优 VIP 存活率 `0% → 74.43%`、`TTFT p50` 加速 **`4.79×`**；
+> 2. **OASP 物理 KV Pin 不可替代**：`write_through_selective` 仅将命中 ≥2 次的前缀写入 L2 RAM，单次预热 Agent 上下文仍依赖 **OASP 物理锁** 防驱逐；开启后 8 路 VIP 物理锁 tokens **100% 存活（总命中率 `99.24%`）**、恢复 TTFT 提速 **`9.29× – 10.00×`**、尾延迟 p95 压缩 **`10.69× – 11.47×`**、`#gate-lost-token = 0`、`leaked_pins = 0`；
+> 3. **DeepSeek-V4 HiCache 契约与安全边界**：DeepSeek-V4 HiCache 要求使用 `--hicache-ratio`（不支持 `--hicache-size`），在 `1.0 TiB` RAM（扣去 `per_numa_vmm` Engram 后余 `~600 GiB`）下 `--hicache-ratio 2.0 --hicache-write-policy write_through_selective` 稳定无 OOM；鉴于未限容 DP8 HBM 池本身已高达 `139.8M tokens`，默认启用 `priority + OASP 物理锁`，当活跃多租户工作集超过 HBM 容量时通过 `--enable-hicache` 一键叠加纯 RAM L2（严禁 L3 NVMe）。
+
 - [x] **P0（已完成并推送）**：3 仓合流 + 官方 `#53503/#55624` + DP8 OASP 物理 Pin 修复（`35.33×` / 0 漏）+ PR #1 消融 + `OminiX-Cuda-ops` 算子抽离。
 - [x] **P2（已完成并推送）**：合入 `#55118` + `#54412`，冷启降至 `354.1 s`、`C=128` 突破 **`2,028.9 tok/s`**、`C=64` 达 **`1,512.3 tok/s`**。
 - [x] **P1（已完成并推送）**：合入 `--enable-dynamic-chunking`，`18K C=32` 飙升至 **`1,066.3 tok/s`**（`+11.4%`）、DP8 `C=1` TPOT 压至 **`4.06 ms`**、`C=256` 达 **`2,307.8 tok/s`**，并实证锁定 `mem=0.80 / chunk=65536` 为 MoE CUTLASS 工作区防 OOM 边界。
-- [ ] **P3（进行中）**：合入 `#60529/#59194/#56180` + `0002` SWA 计数器，高压 2× HBM 驱逐基准实测 HBM L1 淘汰策略 + 纯 RAM L2 HiCache + OASP 物理 Pin 协同。
-- [ ] **Final**：最终冠军全量验收 + 13 项韧性测试 + 8/8 GPU 空闲核验 + 最终提交推送。
+- [x] **P3（已完成并推送）**：合入 `#60529/#59194/#56180` + `0002` SWA 计数器，6 臂高压驱逐实证：`priority` 淘汰单独提速 **`4.79×`**，叠加 OASP 物理锁 + 纯 RAM L2 HiCache + Rust 网关提速 **`9.29× – 10.00×`**（p95 **`11.47×`**、`99.24%` 命中、`#gate-lost-token = 0`、`0` 泄漏）。
+- [ ] **Final（进行中）**：最终冠军 262K 全量复测 + 13 项生产韧性验收（流式、工具调用、`reasoning_effort=low`、20 路流中断风暴、192 并发突发、0 泄漏）+ 8/8 GPU 空闲核验 + 最终提交推送。

@@ -134,6 +134,7 @@ class PrefillStats:
     log_storage_hit_tokens: int = 0
     num_pending_tokens: int = 0
     log_replay_tokens: int = 0
+    log_gate_lost_tokens: int = 0
 
     @classmethod
     def from_adder(
@@ -146,6 +147,7 @@ class PrefillStats:
         return cls(
             log_input_tokens=adder.log_input_tokens,
             log_replay_tokens=adder.log_replay_tokens,
+            log_gate_lost_tokens=getattr(adder, "log_gate_lost_tokens", 0),
             log_hit_tokens=adder.log_hit_tokens,
             reprocessed_log_input_tokens=adder.reprocessed_log_input_tokens,
             reprocessed_log_hit_tokens=adder.reprocessed_log_hit_tokens,
@@ -771,6 +773,8 @@ class SchedulerMetricsReporter:
 
         if prefill_stats.log_replay_tokens:
             msg += f"#replay-token: {prefill_stats.log_replay_tokens}, "
+        if prefill_stats.log_gate_lost_tokens:
+            msg += f"#gate-lost-token: {prefill_stats.log_gate_lost_tokens}, "
         if self.scheduler.disaggregation_mode == DisaggregationMode.PREFILL:
             msg += f"#bootstrap-req: {len(self.scheduler.disagg_prefill_bootstrap_queue.queue)}, "
             msg += (

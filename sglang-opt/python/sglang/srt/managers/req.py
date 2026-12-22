@@ -421,6 +421,9 @@ class Req(ReqDllmMixin):
         # Full-KV-derived boundary whose SWA window should be inserted after
         # the current prefill pass.
         self.swa_branching_seqlen: Optional[int] = None
+        # Full-KV prefix the last match found, whether or not every other
+        # component (e.g. the SWA window) let the request reuse it.
+        self.full_kv_hit_length: int = 0
 
         # for cross-encoder model
         self.token_type_ids = token_type_ids
@@ -1539,6 +1542,7 @@ class Req(ReqDllmMixin):
         self.external_hit_end = None
         self.lock = None
         self.swa_branching_seqlen = None
+        self.full_kv_hit_length = 0
         self.extend_end = None
         self.is_retracted = True
         self.retracted_stain = True
