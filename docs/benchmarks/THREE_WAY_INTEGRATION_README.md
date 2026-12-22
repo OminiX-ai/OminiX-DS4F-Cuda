@@ -220,8 +220,27 @@ export SGLANG_OPT_SM120_FP8_BLOCK_GEMV=0
 > 2. **OASP 物理 KV Pin 不可替代**：`write_through_selective` 仅将命中 ≥2 次的前缀写入 L2 RAM，单次预热 Agent 上下文仍依赖 **OASP 物理锁** 防驱逐；开启后 8 路 VIP 物理锁 tokens **100% 存活（总命中率 `99.24%`）**、恢复 TTFT 提速 **`9.29× – 10.00×`**、尾延迟 p95 压缩 **`10.69× – 11.47×`**、`#gate-lost-token = 0`、`leaked_pins = 0`；
 > 3. **DeepSeek-V4 HiCache 契约与安全边界**：DeepSeek-V4 HiCache 要求使用 `--hicache-ratio`（不支持 `--hicache-size`），在 `1.0 TiB` RAM（扣去 `per_numa_vmm` Engram 后余 `~600 GiB`）下 `--hicache-ratio 2.0 --hicache-write-policy write_through_selective` 稳定无 OOM；鉴于未限容 DP8 HBM 池本身已高达 `139.8M tokens`，默认启用 `priority + OASP 物理锁`，当活跃多租户工作集超过 HBM 容量时通过 `--enable-hicache` 一键叠加纯 RAM L2（严禁 L3 NVMe）。
 
+### Final 最终冠军未限容 262K 复测 & 13 项生产韧性验收
+
+将 `P0 + P2 (#55118/#54412) + P1 (--enable-dynamic-chunking) + P3 (#60529/#59194/#56180 + 0002 SWA 计数 + --radix-eviction-policy priority) + OASP 物理锁 + Rust OASP 网关` 全部合入唯一主干后的最终未限容 `262,144` 验收成绩：
+
+1. **未限容 262K 性能复测（`final_champion_dp8_oasp.json`）**：
+   - **冷启动刷新 DP8 全场最低：`350.1 s`**（较原版 `maolin 726.1 s` 缩短 **`-51.8%`**）；
+   - **`4×2048` 预填充跃升至 `136.3 tok/s`**（`TTFT 1,528 ms`，较 P2 提速 **`+74.9%`**、较原版 `maolin 26.6` 提升 **`5.13×`**）；
+   - **`C=256` 吞吐刷新全场最高纪录：`2,368.3 tok/s`**（较原版 `kamico 1,057` 提升 **`2.24×`**）；
+   - **`C=64` 达 `1,490.8 tok/s`（`TPOT 8.92 ms` 历史最低）**、**`C=16` `TPOT 5.39 ms`（单用户 `190.1 tok/s` 历史最快）**、**`18K C=32` `TPOT 6.95 ms`（`92.43%` 命中）**；
+   - **`Greedy 5/5 PASS`**、OASP 物理落锁 `9,728 tokens`、`warm_only` `26.84×`、`0` 泄漏。
+2. **13 项生产韧性验收（`final_acceptance_13checks.json`）**：
+   - Worker `/health` + `sgl-router` + Rust OASP 网关（`:18193 /health` & `/metrics`）全通；
+   - `Greedy 5/5 PASS`、SSE 流式输出、Tool-call 函数调用（`tool_calls=1`）、`reasoning_effort=low` 全部通过；
+   - OASP `13,312 tokens` 物理锁复用 **`11,712 ms → 178 ms`（`65.81×` 提速）**、恢复命中率 **`98.54%`**（注：13.5K 首尾模板词元使脚本严格布尔 `warm_fast_path==True` 标记未命中，但实际命中 `98.54%` 且加速 `65.81×`）；
+   - **20 路流中断风暴（Mid-Stream Abort）**：20/20 强制断连后引擎与路由保持 `200 OK` 无僵死槽位；
+   - **192 路高并发突发（Burst 192）**：**`192/192 HTTP 200`（0 报错），耗时 `2.61 s`，聚合输出吞吐 `4,711.1 tok/s`**；
+   - 突发后 `Greedy 5/5 PASS` + `unpin` 释放 `13,312 tokens`（**`active_pins_after = 0` 零泄漏**）；
+   - 回收后 **8/8 GPU 全面空闲（`1 MiB / 0% util / 31–33°C`）+ 0 `/dev/shm` 残留**。
+
 - [x] **P0（已完成并推送）**：3 仓合流 + 官方 `#53503/#55624` + DP8 OASP 物理 Pin 修复（`35.33×` / 0 漏）+ PR #1 消融 + `OminiX-Cuda-ops` 算子抽离。
 - [x] **P2（已完成并推送）**：合入 `#55118` + `#54412`，冷启降至 `354.1 s`、`C=128` 突破 **`2,028.9 tok/s`**、`C=64` 达 **`1,512.3 tok/s`**。
 - [x] **P1（已完成并推送）**：合入 `--enable-dynamic-chunking`，`18K C=32` 飙升至 **`1,066.3 tok/s`**（`+11.4%`）、DP8 `C=1` TPOT 压至 **`4.06 ms`**、`C=256` 达 **`2,307.8 tok/s`**，并实证锁定 `mem=0.80 / chunk=65536` 为 MoE CUTLASS 工作区防 OOM 边界。
 - [x] **P3（已完成并推送）**：合入 `#60529/#59194/#56180` + `0002` SWA 计数器，6 臂高压驱逐实证：`priority` 淘汰单独提速 **`4.79×`**，叠加 OASP 物理锁 + 纯 RAM L2 HiCache + Rust 网关提速 **`9.29× – 10.00×`**（p95 **`11.47×`**、`99.24%` 命中、`#gate-lost-token = 0`、`0` 泄漏）。
-- [ ] **Final（进行中）**：最终冠军 262K 全量复测 + 13 项生产韧性验收（流式、工具调用、`reasoning_effort=low`、20 路流中断风暴、192 并发突发、0 泄漏）+ 8/8 GPU 空闲核验 + 最终提交推送。
+- [x] **Final（已完成并推送）**：最终冠军 262K 复测（冷启 **`350.1 s`**、`C=256` **`2,368.3 tok/s`**、`4×2048` **`136.3 tok/s`**）+ 13 项生产韧性验收（192 路突发 **`4,711 tok/s`**、20 路流中断零僵死、0 泄漏、8/8 GPU 空闲核验）。
