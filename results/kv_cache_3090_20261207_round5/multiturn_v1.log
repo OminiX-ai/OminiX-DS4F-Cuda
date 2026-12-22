@@ -1,12 +1,0 @@
-Loading checkpoint shards:   0%|          | 0/3 [00:00<?, ?it/s]Loading checkpoint shards:  33%|███▎      | 1/3 [00:00<00:00,  2.61it/s]Loading checkpoint shards:  67%|██████▋   | 2/3 [00:00<00:00,  2.02it/s]Loading checkpoint shards: 100%|██████████| 3/3 [00:00<00:00,  3.09it/s]
-Traceback (most recent call last):
-  File "/home/ubuntu/data_1/chenxing/kv_cache_round5_20261207/multiturn_probe.py", line 39, in <module>
-    r=run(mode,code);report['rows'].append(r);Path(args.output).write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n');print(json.dumps(r),flush=True)
-      ^^^^^^^^^^^^^^
-  File "/home/ubuntu/data_1/chenxing/gaac_single_gpu_20261201/.venv/lib/python3.12/site-packages/torch/utils/_contextlib.py", line 120, in decorate_context
-    return func(*args, **kwargs)
-           ^^^^^^^^^^^^^^^^^^^^^
-  File "/home/ubuntu/data_1/chenxing/kv_cache_round5_20261207/multiturn_probe.py", line 20, in run
-    assert ids[:len(allids)]==allids, 'chat template changed consumed prefix'
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-AssertionError: chat template changed consumed prefix

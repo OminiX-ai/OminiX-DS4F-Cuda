@@ -233,7 +233,12 @@ def main():
         parser.error(f"missing model config in {model}")
     if env.get("SGLANG_API_KEY"):
         # Keep the key out of argv and the launch preview.
-        cmd = [args.python, str(common.ROOT / "ops/phase1/serve.py"), *server_args]
+        _serve_inline = (
+            "import os, runpy, sys; "
+            "sys.argv.extend(['--api-key', os.environ['SGLANG_API_KEY']]); "
+            "runpy.run_module('sglang.launch_server', run_name='__main__', alter_sys=True)"
+        )
+        cmd = [args.python, "-c", _serve_inline, *server_args]
     os.chdir(engine)
     os.execvpe(cmd[0], cmd, env)
 

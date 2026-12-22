@@ -1,1 +1,0 @@
-{"id": "smoke4a", "unit": "diag2", "start": 1797416408.3653734, "profile": "quick", "ok": false, "error": "RuntimeError: diag2 stopped, inspect .phase1/logs/diag2.log", "end": 1797416572.544694}

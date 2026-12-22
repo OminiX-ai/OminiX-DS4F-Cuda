@@ -1,7 +1,0 @@
-Loading checkpoint shards:   0%|          | 0/3 [00:00<?, ?it/s]Loading checkpoint shards:  33%|███▎      | 1/3 [00:00<00:00,  7.47it/s]Loading checkpoint shards:  67%|██████▋   | 2/3 [00:00<00:00,  4.46it/s]Loading checkpoint shards: 100%|██████████| 3/3 [00:00<00:00,  6.79it/s]
-QA completed (512, 0)
-QA completed (512, 0.5)
-QA completed (512, 1)
-QA completed (1024, 0)
-QA completed (1024, 0.5)
-QA completed (1024, 1)

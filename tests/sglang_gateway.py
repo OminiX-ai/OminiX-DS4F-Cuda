@@ -319,6 +319,8 @@ class Gateway(unittest.TestCase):
         self.assertNotEqual(self.engine.calls[-1]["cache_salt"],self.engine.calls[-2]["cache_salt"])
 
     def test_agent_sandbox_scenarios(self):
+        if not (ROOT / 'tests/phase1/tools/agent.py').is_file() or not (ROOT / 'ops/phase1/link.py').is_file():
+            self.skipTest('internal phase1 sandbox suite not present')
         from unittest.mock import patch
         sys.path.insert(0,str(ROOT/'tests/phase1/tools'))
         import agent

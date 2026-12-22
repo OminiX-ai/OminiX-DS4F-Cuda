@@ -1,7 +1,0 @@
-Loading checkpoint shards:   0%|          | 0/3 [00:00<?, ?it/s]Loading checkpoint shards: 100%|██████████| 3/3 [00:00<00:00, 75.82it/s]
-16 contiguous complete
-256 contiguous complete
-1024 contiguous complete
-4096 contiguous complete
-256 scattered complete
-1024 scattered complete

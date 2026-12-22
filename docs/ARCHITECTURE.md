@@ -3,10 +3,10 @@
 This document describes the system architecture, parallelism topology, SM120 (Blackwell Max-Q) kernel & communication stack, CPU Engram VMM memory design, and Rust OASP gateway of **`OminiX-ds4f-Cuda`** — the NVIDIA CUDA counterpart to [OminiX-ds4f-ascend](https://github.com/OminiX-ai/OminiX-ds4f-ascend) (8× Ascend 910B1) and [OminiX-ds4f-cluster](https://github.com/OminiX-ai/OminiX-ds4f-cluster) (Apple Silicon MLX/Metal).
 
 See also:
-- [Benchmark & Adaptation Status Report](benchmarks/CUDA_STATUS_AND_RESULTS.md)
+- [Benchmark & Adaptation Status Report](benchmarks/FINAL_OPTIMIZATION_REPORT.md)
 - [ADR-0001: SM120 Hardware Safety & P0 Correctness Fixes](adr/ADR-0001-sm120-hardware-safety-and-p0-fixes.md)
 - [ADR-0002: Card-Agnostic SM120 Kernels, Engram VMM & OASP Physical KV Pinning](adr/ADR-0002-card-agnostic-sm120-kernels-engram-vmm-and-oasp-kv-pin.md)
-- [SPEC.md](../SPEC.md) (execution contract and Tier 0 / Tier 1 / Tier 2 promotion gates)
+- [SPEC.md](../README.md) (execution contract and Tier 0 / Tier 1 / Tier 2 promotion gates)
 
 ---
 
