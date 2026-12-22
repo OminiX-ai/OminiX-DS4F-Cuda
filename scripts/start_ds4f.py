@@ -178,6 +178,7 @@ def main():
         "SGLANG_OPT_SM120_TARGET_LM_HEAD_MXFP8",
         "SGLANG_ENABLE_SM120_ROUTED_MXFP8_GATHER",
         "SGLANG_SM120_ROUTED_MXFP8_FUSED_PACK",
+        "SGLANG_ENABLE_SM120_P2_COMM_RS",
         "SGLANG_SHARED_EXPERT_TP1",
         "SGLANG_DP_SHARED_EXPERT_LOCAL",
         "SGLANG_ENABLE_OASP_KV_PIN",
@@ -199,6 +200,8 @@ def main():
             env["SGLANG_DP_SHARED_EXPERT_LOCAL"] = "1"
             env["SGLANG_ENABLE_SM120_ROUTED_MXFP8_GATHER"] = "1"
             env["SGLANG_SM120_ROUTED_MXFP8_FUSED_PACK"] = "1"
+            if args.attention_dp == 8 and not args.dev_4gpu:
+                env["SGLANG_ENABLE_SM120_P2_COMM_RS"] = "1"
     if args.packed_gate:
         kernels = common.ROOT.parent/"OminiX-Cuda/python"
         if not (kernels/"ominix_cuda/gate.py").is_file():

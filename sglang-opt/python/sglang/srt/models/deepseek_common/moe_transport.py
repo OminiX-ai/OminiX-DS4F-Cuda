@@ -24,6 +24,7 @@ from sglang.srt.layers.layer_boundary.exit import select_dp_return
 from sglang.srt.layers.layer_boundary.ops import (
     attn_cp_interleave_reduce_scatter,
     dp_gather,
+    dp_reduce_scatter,
     return_to_dp_local,
 )
 from sglang.srt.layers.layer_boundary.output import DeferredFinalize
@@ -172,6 +173,8 @@ class MoeRowTransport(ComputeTransport):
         # A replicated shared expert can run on local rows before the gather;
         # its output is added after returning the routed experts' local slice.
         _shared_local = None
+        _sm120_routed_topk_ids = None
+        _sm120_ep_bounds = None
         do_shared_local = _use_tp_moe_gather and shared_expert_runs_locally(moe)
         if _use_cp:
             moe_a2a_backend = get_moe_a2a_backend()
@@ -191,6 +194,8 @@ class MoeRowTransport(ComputeTransport):
         elif _use_tp_moe_gather:
             if do_shared_local and hidden_states.shape[0] > 0:
                 _shared_local = moe._forward_shared_experts(hidden_states)
+            _sm120_routed_topk_ids = None
+            _sm120_ep_bounds = None
             if _is_hip:
                 local_hidden_states = hidden_states
                 hidden_states = get_global_dp_buffer(get_parallel().tp_group)
@@ -215,28 +220,41 @@ class MoeRowTransport(ComputeTransport):
                     # Graph replay does not refresh pad rows; stale values can
                     # overflow the MoE and contaminate the combine output.
                     _mask_dp_pad_rows(local_hidden_states, forward_batch)
-                    if sm120_routed_mxfp8_gather_applies(
-                        moe,
-                        local_hidden_states,
-                        forward_batch,
-                        hidden_states.shape[0],
-                        do_shared_local,
-                    ):
-                        gather = (
-                            gather_sm120_routed_mxfp8
-                            if forward_batch.dp_padding_mode.is_max_len()
-                            else gather_sm120_routed_mxfp8_varlen
-                        )
-                        routed = gather(moe, local_hidden_states, forward_batch, input_ids)
-                        hidden_states = routed.hidden_q
-                        moe._routed_prequant = routed
-                    else:
-                        dp_gather_replicate(
-                            hidden_states, local_hidden_states, forward_batch
-                        )
+                    dp_gather_replicate(
+                        hidden_states, local_hidden_states, forward_batch
+                    )
             else:
-                # Attention TP has already reduced these rows; gather replicas.
-                hidden_states = dp_gather(hidden_states, forward_batch)
+                local_hidden_states = hidden_states
+                global_rows = get_global_dp_buffer_len()
+                if sm120_routed_mxfp8_gather_applies(
+                    moe,
+                    local_hidden_states,
+                    forward_batch,
+                    global_rows,
+                    do_shared_local,
+                ):
+                    _mask_dp_pad_rows(local_hidden_states, forward_batch)
+                    gather = (
+                        gather_sm120_routed_mxfp8
+                        if forward_batch.dp_padding_mode.is_max_len()
+                        else gather_sm120_routed_mxfp8_varlen
+                    )
+                    routed = gather(moe, local_hidden_states, forward_batch, input_ids)
+                    hidden_states = routed.hidden_q
+                    moe._routed_prequant = routed
+                    _sm120_routed_topk_ids = routed.topk_output.topk_ids
+                    n_exp = int(
+                        getattr(moe.experts, "num_experts", None)
+                        or getattr(moe, "num_experts", None)
+                        or moe.gate.weight.shape[0]
+                    )
+                    ep_size = max(1, int(getattr(moe.experts, "ep_size", parallel.ep_size)))
+                    ep_rank = int(getattr(moe.experts, "ep_rank", parallel.ep_rank))
+                    per_ep = n_exp // ep_size
+                    _sm120_ep_bounds = (ep_rank * per_ep, (ep_rank + 1) * per_ep)
+                else:
+                    # Attention TP has already reduced these rows; gather replicas.
+                    hidden_states = dp_gather(hidden_states, forward_batch)
         _a2a_scatter_chunks = None
         if _use_tp_attn_a2a_scatter:
             s, r = get_parallel().attn_tp_size, get_parallel().attn_tp_rank
@@ -265,6 +283,8 @@ class MoeRowTransport(ComputeTransport):
         self._shared_local = _shared_local
         self.do_shared_local = do_shared_local
         self._a2a_scatter_chunks = _a2a_scatter_chunks
+        self._sm120_routed_topk_ids = _sm120_routed_topk_ids
+        self._sm120_ep_bounds = _sm120_ep_bounds
         self.gathered_rows = gathered_rows
 
     def return_output(self, hidden_states):
@@ -304,8 +324,42 @@ class MoeRowTransport(ComputeTransport):
             else:
                 hidden_states = attn_cp_interleave_reduce_scatter(hidden_states)
         elif _use_tp_moe_gather:
+            dp_return = self.dp_return
+            if (
+                dp_return is dp_reduce_scatter
+                and not _is_hip
+                and hidden_states.is_cuda
+                and envs.SGLANG_ENABLE_SM120_P2_COMM_RS.get()
+                and self._sm120_routed_topk_ids is not None
+                and self._sm120_ep_bounds is not None
+            ):
+                from sglang.srt.distributed.device_communicators.sm120_p2_comm import (
+                    Sm120HierarchicalReduceScatter,
+                )
+
+                hier = Sm120HierarchicalReduceScatter.try_get(
+                    tp_group=get_parallel().tp_group,
+                    hidden_bf16=hidden_states.shape[-1],
+                )
+                if hier is not None:
+                    topk_ids = self._sm120_routed_topk_ids
+                    ep_start, ep_end = self._sm120_ep_bounds
+
+                    def _sm120_hier_rs(local_out, global_in, fb):
+                        if hier.supports(local_out, global_in, topk_ids):
+                            hier.reduce_scatter(
+                                local_out,
+                                global_in,
+                                topk_ids,
+                                ep_start=ep_start,
+                                ep_end=ep_end,
+                            )
+                        else:
+                            dp_reduce_scatter(local_out, global_in, fb)
+
+                    dp_return = _sm120_hier_rs
             hidden_states = return_to_dp_local(
-                hidden_states, forward_batch, self.dp_return
+                hidden_states, forward_batch, dp_return
             )
             if _shared_local is not None:
                 n = hidden_states.shape[0]
@@ -351,7 +405,7 @@ class MoeRowTransport(ComputeTransport):
         )
 
     def release(self):
-        self.input = self._shared_local = self._a2a_scatter_chunks = None
+        self.input = self._shared_local = self._a2a_scatter_chunks = self._sm120_routed_topk_ids = self._sm120_ep_bounds = None
 
 
 def _tbo_gather_moe_input(moe, local, batch, sub, do_shared_local):

@@ -1261,3 +1261,162 @@ class IntraNumaSparseIpcWorkspace:
                 self.ext.free_ipc_buffer(ptr)
             except Exception:
                 pass
+
+
+_HIER_RS_CACHE: dict[tuple[int, int, int], "Sm120HierarchicalReduceScatter"] = {}
+_HIER_RS_FAILED: set[tuple[int, int, int]] = set()
+
+
+class Sm120HierarchicalReduceScatter:
+    """8-GPU 2-stage Hierarchical Dual-NUMA Sparse ReduceScatter for SM120 DP8/EP8 MoE.
+
+    Stage 1 (Intra-NUMA 4-GPU direct PCIe CUDA IPC):
+        ``{0,1,2,3}`` and ``{4,5,6,7}`` reduce ``[8*L, D]`` (canonical ``[2, 4, L, D]``)
+        into ``[2*L, D]`` while skipping all exact-zero inactive & pad rows via ``topk_ids``.
+    Stage 2 (Cross-NUMA 2-GPU zero-copy pinned ``/dev/shm``):
+        Twin pairs ``{k, k+4}`` reduce ``[2*L, D]`` into this rank's final ``[L, D]`` slice
+        with strictly ZERO cross-UPI GPU P2P and ZERO ``mbind(2)``.
+    """
+
+    def __init__(
+        self,
+        *,
+        rank: int,
+        world_size: int,
+        device: torch.device,
+        max_chunk_rows: int,
+        hidden_bf16: int,
+        cpu_group: Any = None,
+    ) -> None:
+        if world_size != 8:
+            raise ValueError(f"Sm120HierarchicalReduceScatter requires world_size=8, got {world_size}")
+        self.rank = int(rank)
+        self.island_idx = self.rank // 4
+        self.local_rank = self.rank % 4
+        self.device = device
+        self.max_chunk_rows = int(max_chunk_rows)
+        self.hidden_bf16 = int(hidden_bf16)
+
+        # Build strictly scoped 4-GPU intra-NUMA and 2-GPU cross-NUMA Gloo/CPU rendezvous groups.
+        intra_groups = [
+            dist.new_group(ranks=[0, 1, 2, 3], backend="gloo"),
+            dist.new_group(ranks=[4, 5, 6, 7], backend="gloo"),
+        ]
+        pair_groups = [
+            dist.new_group(ranks=[k, k + 4], backend="gloo") for k in range(4)
+        ]
+        self._intra_group = intra_groups[self.island_idx]
+        self._pair_group = pair_groups[self.local_rank]
+
+        ext = load_sm120_p2_comm_ext(rank_in_group=self.rank, sync_group=cpu_group)
+        self.intra_ws = IntraNumaSparseIpcWorkspace(
+            ext,
+            self._intra_group,
+            local_rank=self.local_rank,
+            device=device,
+            max_chunk_rows=self.max_chunk_rows,
+            hidden_bf16=self.hidden_bf16,
+        )
+        self.pair_ws = PinnedShmPairWorkspace(
+            ext,
+            self._pair_group,
+            island_idx=self.island_idx,
+            local_rank=self.local_rank,
+            device=device,
+            max_half_bytes=self.max_chunk_rows * self.hidden_bf16 * 2,
+        )
+        # Static CUDA-Graph-safe Stage 1 -> Stage 2 intermediate buffer.
+        self._stage1_buf = torch.empty(
+            (2 * self.max_chunk_rows, self.hidden_bf16),
+            dtype=torch.bfloat16,
+            device=device,
+        )
+
+    def supports(self, out: torch.Tensor, inp: torch.Tensor, topk_ids: Optional[torch.Tensor]) -> bool:
+        if topk_ids is None:
+            return False
+        if not (inp.is_cuda and out.is_cuda and inp.dtype == torch.bfloat16 and out.dtype == torch.bfloat16):
+            return False
+        if not (inp.is_contiguous() and out.is_contiguous() and topk_ids.is_contiguous()):
+            return False
+        if inp.dim() != 2 or out.dim() != 2 or inp.shape[1] != self.hidden_bf16 or out.shape[1] != self.hidden_bf16:
+            return False
+        rows_per_rank = out.shape[0]
+        if rows_per_rank <= 0 or rows_per_rank > self.max_chunk_rows:
+            return False
+        if inp.shape[0] != 8 * rows_per_rank or topk_ids.shape[0] != 8 * rows_per_rank:
+            return False
+        return True
+
+    def reduce_scatter(
+        self,
+        out: torch.Tensor,
+        inp: torch.Tensor,
+        topk_ids: torch.Tensor,
+        *,
+        ep_start: int,
+        ep_end: int,
+    ) -> None:
+        rows_per_rank = out.shape[0]
+        mid = self._stage1_buf[: 2 * rows_per_rank]
+        self.intra_ws.reduce_scatter(
+            mid,
+            inp,
+            topk_ids,
+            ep_start=ep_start,
+            ep_end=ep_end,
+            variant=0,
+        )
+        self.pair_ws.reduce_scatter(out, mid, write_remote=True)
+
+    @classmethod
+    def try_get(
+        cls,
+        *,
+        tp_group: Any,
+        hidden_bf16: int,
+        max_chunk_rows: int = 1024,
+    ) -> Optional["Sm120HierarchicalReduceScatter"]:
+        if tp_group is None or getattr(tp_group, "world_size", 0) != 8:
+            return None
+        rank = int(getattr(tp_group, "rank_in_group", -1))
+        if rank < 0 or rank >= 8:
+            return None
+        dev = getattr(tp_group, "device", None)
+        if dev is None:
+            return None
+        device = torch.device(f"cuda:{dev}") if isinstance(dev, int) else dev
+        if device.type != "cuda":
+            return None
+        key = (rank, int(hidden_bf16), int(max_chunk_rows))
+        if key in _HIER_RS_CACHE:
+            return _HIER_RS_CACHE[key]
+        if key in _HIER_RS_FAILED:
+            return None
+        if torch.cuda.is_current_stream_capturing():
+            # Never perform Gloo rendezvous or cudaMalloc during CUDA Graph capture.
+            return None
+        try:
+            inst = cls(
+                rank=rank,
+                world_size=8,
+                device=device,
+                max_chunk_rows=max_chunk_rows,
+                hidden_bf16=hidden_bf16,
+                cpu_group=getattr(tp_group, "cpu_group", None),
+            )
+            _HIER_RS_CACHE[key] = inst
+            logger.info(
+                "Sm120HierarchicalReduceScatter enabled (rank=%d, hidden=%d, max_chunk_rows=%d)",
+                rank,
+                hidden_bf16,
+                max_chunk_rows,
+            )
+            return inst
+        except Exception as e:
+            logger.warning(
+                "Sm120HierarchicalReduceScatter init failed (%s); falling back to NCCL reduce_scatter",
+                e,
+            )
+            _HIER_RS_FAILED.add(key)
+            return None
