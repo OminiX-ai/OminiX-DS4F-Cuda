@@ -130,37 +130,93 @@ def build_engine_spec(args: argparse.Namespace) -> tuple[list[str], dict[str, st
     ]
 
     if args.mode == "dp8":
-        env["SGLANG_OPT_SM120_WOA_TRITON_MXFP8"] = "1"
-        env["SGLANG_OPT_SM120_TARGET_LM_HEAD_MXFP8"] = "1"
-        env["SGLANG_SHARED_EXPERT_TP1"] = "1"
-        env["SGLANG_DP_SHARED_EXPERT_LOCAL"] = "1"
-        env["SGLANG_ENABLE_SM120_ROUTED_MXFP8_GATHER"] = "1"
-        env["SGLANG_SM120_ROUTED_MXFP8_FUSED_PACK"] = "1"
-        env["SGLANG_ENABLE_SM120_P2_COMM_RS"] = "1"
-        env["SGLANG_ENABLE_HIERARCHICAL_NUMA_COMM"] = "1"
-        env["SGLANG_HIERARCHICAL_NUMA_COMM_DMA"] = "1"
-        env["SGLANG_HIERARCHICAL_NUMA_COMM_VARLEN_HIER_PREFILL"] = "1"
-        env["SGLANG_HIERARCHICAL_NUMA_COMM_OVERLAP_SHARED_EXPERT"] = "1"
-        env["SGLANG_OPT_SM120_FP8_BLOCK_GEMV"] = "1" if args.force_fp8_block_gemv else "0"
+        env.update(
+            {
+                "NCCL_MIN_NCHANNELS": "16",
+                "HF_HUB_OFFLINE": "1",
+                "SGLANG_DP_USE_REDUCE_SCATTER": "1",
+                "SGLANG_DP_USE_GATHERV": "1",
+                "SGLANG_SHARED_EXPERT_TP1": "1",
+                "SGLANG_DP_SHARED_EXPERT_LOCAL": "1",
+                "SGLANG_OPT_DSV41_ENGRAM_HOST_STAGING": "1",
+                "SGLANG_OPT_ENGRAM_EXTEND_HASH": "1",
+                "SGLANG_ENABLE_SM120_ROUTED_MXFP8_GATHER": "1",
+                "SGLANG_ENABLE_SM120_ROUTED_MXFP8_GATHER_PREFILL": "1",
+                "SGLANG_SM120_ROUTED_MXFP8_MIN_ROWS": "1",
+                "SGLANG_SM120_ROUTED_MXFP8_FUSED_PACK": "1",
+                "SGLANG_SM120_HIER_PREFILL_AG": "1",
+                "SGLANG_ENABLE_HIERARCHICAL_NUMA_DP_COMM": "1",
+                "SGLANG_HIERARCHICAL_NUMA_MIN_TOKENS": "1",
+                "SGLANG_HIERARCHICAL_NUMA_MAX_TOKENS": "512",
+                "SGLANG_HIERARCHICAL_NUMA_AG_FORCE_FLAT_PUSH": "1",
+                "SGLANG_SM120_HIER_SHM_PAIR": "1",
+                "SGLANG_SM120_HIER_SHM_WRITE_REMOTE": "0",
+                "SGLANG_SM120_SPARSE_IPC_RS": "1",
+                "SGLANG_SM120_SPARSE_IPC_RS_VARIANT": "flat",
+                "SGLANG_SM120_SPARSE_PREFILL_RS": "1",
+                "SGLANG_SM120_SPARSE_IPC_AG": "1",
+                "SGLANG_SM120_SPARSE_IPC_AG_MIN_ROWS": "128",
+                "SGLANG_SM120_PIPELINED_PREFILL_RS": "1",
+                "SGLANG_SM120_PREFILL_DMA_SHM": "1",
+                "SGLANG_SM120_VARLEN_HIER_PREFILL": "1",
+                "SGLANG_SM120_OVERLAP_SHARED_EXPERT": "1",
+                "SGLANG_SM120_SKIP_DEAD_INPUT_IDS_GATHER": "1",
+                "SGLANG_OPT_SM120_WOA_TRITON_MXFP8": "1",
+                "SGLANG_OPT_SM120_TARGET_LM_HEAD_MXFP8": "1",
+                "SGLANG_OPT_SM120_MHC_BF16X3": "1",
+                "SGLANG_OPT_SM120_MHC_BF16X3_MIN_TOKENS": "1",
+                "SGLANG_OPT_SM120_MHC_DP_PREFILL_FUSION": "1",
+                "SGLANG_OPT_DSV41_DECODE_CANDIDATE_ONLY_SCORES": "1",
+                "SGLANG_OPT_DSV41_DECODE_DEEPGEMM_CANDIDATE_SOURCE": "1",
+                "SGLANG_OPT_DSV41_VERIFY_INDEXER_BF16_K_REUSE": "1",
+                "SGLANG_RAGGED_VERIFY_MODE": "compact",
+                "SGLANG_DSPARK_ONLINE_SPS": "1",
+                "SGLANG_OPT_DSV41_DP_STATIC_EPILOGUE": "1",
+                "SGLANG_FLASHINFER_MOE_FUSED_FINALIZE": "1",
+                "SGLANG_OPT_SCHEDULER_SHM_SYNC": "1",
+                "SGLANG_OPT_FREEZE_ENV_READS": "1",
+                "SGLANG_OPT_CUDA_GRAPH_FILL_FAST_PATH": "1",
+                "SGLANG_OPT_SMALL_FIELD_COPY_VECTORIZED": "1",
+                "SGLANG_OPT_DSV41_DSPARK_PREPARE_INPUTS_ONCE": "1",
+                "SGLANG_OPT_DSV41_DSPARK_MID_FOLD": "1",
+                "SGLANG_OPT_DSV41_DSPARK_SKIP_PREFILLED_INPUTS": "1",
+                "SGLANG_OPT_SKIP_GLUED_REPLAY_VIEW": "1",
+                "SGLANG_OPT_SM120_WOA_BMM_MXFP8": "0",
+                "SGLANG_OPT_SM120_DSV41_PREFILL_TBO": "0",
+                "SGLANG_OPT_SM120_FP8_BLOCK_GEMV": "1" if args.force_fp8_block_gemv else "0",
+            }
+        )
         if args.force_fp8_block_gemv:
             env["SGLANG_OPT_SM120_FP8_BLOCK_GEMV_MAX_M"] = str(args.fp8_block_gemv_max_m)
 
+        chunk_sz = str(args.chunk if args.chunk is not None else 65536)
         cmd.extend(
             [
                 "--attn-dp-size",
                 "8",
                 "--enable-dp-lm-head",
                 "--enable-dp-attention-local-control-broadcast",
+                "--enable-encoder-swa-bounded-replay",
+                "--speculative-dspark-lm-head-dtype",
+                "mxfp8",
+                "--speculative-dspark-align-verify-tokens-to-graph-tier",
                 "--mem-fraction-static",
                 str(args.mem_fraction if args.mem_fraction is not None else 0.80),
                 "--chunked-prefill-size",
-                str(args.chunk if args.chunk is not None else 32768),
+                chunk_sz,
+                "--max-prefill-tokens",
+                chunk_sz,
+                "--enable-dynamic-chunking",
                 "--max-running-requests",
                 "512",
-                "--cuda-graph-max-bs-prefill",
-                "4096",
                 "--cuda-graph-max-bs-decode",
                 "64",
+                "--kv-events-config",
+                '{"publisher": "zmq", "endpoint": "tcp://*:5557", "replay_endpoint": "tcp://*:5570"}',
+                "--load-publish-endpoint",
+                "auto",
+                "--load-snapshot-publish-interval",
+                "4",
             ]
         )
     else:
@@ -282,20 +338,30 @@ def main() -> int:
     if args.with_router and args.mode == "dp8":
         rcmd = [
             args.router_bin,
+            "--model-id",
+            args.model_id,
+            "--tokenizer-path",
+            f"{args.model_path}/tokenizer.json",
+            "--disable-input-ids-forwarding",
             "--worker-urls",
             f"http://{args.host}:{args.engine_port}",
+            "--policy",
+            "cache_aware",
+            "--dp-aware",
+            "--dp-rank-policy",
+            "least_tokens",
+            "--cache-prefix-provider",
+            "radix_tree",
+            "--cache-pending-prefix-ttl-ms",
+            "180000",
+            "--cache-pending-prefix-consult-below",
+            "0.5",
+            "--shutdown-drain-secs",
+            "0",
             "--host",
             args.host,
             "--port",
             str(args.router_port),
-            "--model-id",
-            args.model_id,
-            "--tokenizer-path",
-            args.model_path,
-            "--policy",
-            "least_tokens",
-            "--load-publish-endpoint",
-            "auto",
         ]
         rproc = subprocess.Popen(rcmd, start_new_session=True)
         procs.append(rproc)
