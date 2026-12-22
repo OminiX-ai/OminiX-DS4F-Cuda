@@ -37,13 +37,19 @@ The NVIDIA CUDA counterpart to [OminiX-ds4f-ascend](https://github.com/OminiX-ai
 
 ### 1. Official 3-Pair Alternating 8-GPU Engine Acceptance (`B0 9b0ad089` vs `opt --sm120-opt-profile`, `TP8/EP8`)
 
-| Workload | `B0` Median (`tok/s` / `TTFT` / `TPOT`) | **`opt --sm120-opt-profile` Median** | **Throughput Gain (3 Pairs)** | **Latency Ratio (`opt/B0`)** | Gate |
+| Workload | `B0` Median (Peak) | **`opt --sm120-opt-profile` Median (Peak)** | **Throughput Gain (3 Pairs)** | **Latency Ratio (`opt/B0`)** | Gate |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **`bs=1` (`256in/128out`)** | `321.47 t/s` · `54.62 ms` · `2.69 ms` | **`390.55 t/s` · `48.54 ms` · `2.19 ms`** | **`+21.57%`** (`+22.1 / +21.3 / +21.6%`) | TTFT `88.5%` · TPOT `81.4%` | **PASS** |
-| **`bs=8` cold (`2048in/128out`)** | `827.28 t/s` · `243.59 ms` · `5.93 ms` | **`958.22 t/s` · `219.61 ms` · `4.89 ms`** | **`+15.83%`** (`+14.8 / +15.8 / +16.7%`) | TTFT `90.1%` · TPOT `82.5%` | **PASS** |
-| **`bs=16` shared (`66.7%` hit)** | `1,019.36 t/s` · `355.82 ms` · `11.93 ms` | **`1,493.44 t/s` · `324.29 ms` · `7.51 ms`** | **`+43.79%`** (`+43.5 / +43.8 / +46.8%`) | TTFT `91.7%` · TPOT `62.7%` | **PASS** |
-| **`prefix_prime` (`768` cold)** | `96.13 ms` TTFT | **`86.55 ms` TTFT** | **`-10.2%` TTFT** | TTFT `89.8%` | **PASS** |
+| **`bs=1` (`256in/128out`)** | `321.47 t/s` (`321.84`) · `54.62 ms` · `2.69 ms` | **`390.55 t/s` (`390.81`) · `48.54 ms` · `2.19 ms`** | **`+21.57%`** (`+22.1 / +21.3 / +21.6%`) | TTFT `88.5%` · TPOT `81.4%` (`-18.6%`) | **PASS** |
+| **`bs=8` cold (`2048in/128out`)** | `827.28 t/s` (`832.93`) · `243.59 ms` · `5.93 ms` | **`958.22 t/s` (`958.82`) · `219.61 ms` · `4.89 ms`** | **`+15.83%`** (`+14.8 / +15.8 / +16.7%`) | TTFT `90.1%` · TPOT `82.5%` (`-17.5%`) | **PASS** |
+| **`bs=16` shared (`66.7%` hit)** | `1,019.36 t/s` (`1,038.62`) · `355.82 ms` · `11.93 ms` | **`1,493.44 t/s` (`1,502.11`) · `324.29 ms` · `7.51 ms`** | **`+43.79%`** (`+43.5 / +43.8 / +46.8%`) | TTFT `91.7%` · TPOT `62.7%` (`-37.3%`) | **PASS** |
+| **`prefix_prime` (`768` cold)** | `96.13 ms` TTFT | **`86.55 ms` (`86.08 ms`) TTFT** | **`-10.2%` TTFT** | TTFT `89.8%` | **PASS** |
 | **`bs=4×2048` (`8192in`)** | Crashes (`c1/c2/fp4_indexer` bug) | **`395–499 ms` TTFT · `156.5 t/s`** | **Bug fixed (3/3 pass)** | — | **PASS** |
+| **Cold Boot Time** | `447.1 s` (`425–449 s`) | **`381.1 s` (`367–385 s`)** | **`-66.0 s` (`-14.8%`)** | — | **PASS** |
+
+> **Active Path Audit & Next Pure-Engine Headroom** (full breakdown in [FINAL_OPTIMIZATION_REPORT.md](docs/benchmarks/FINAL_OPTIMIZATION_REPORT.md)):
+> - **Active in `TP8/EP8`:** FlashInfer 4+4 PCIe-IPC AllReduce (`SGLANG_ENABLE_PCIE_IPC_ALLREDUCE=1`) + `NCCL_P2P_READ_ENABLE=1` + `per_numa_vmm` (`+15.1%` at `bs=1`, `+34.1%` at `bs=16`), plus `MAXQ_SERVER_CONFIG_FALLBACK` & `MHC_BF16X3 (MIN_TOKENS=32)` adding another `+5.8%..+6.1%` and `-23.8%` long-prefill TTFT.
+> - **Not active in `TP8/EP8` (and why):** `sm120_wo_a_mxfp8` (regresses `+0.62 ms/step` at `G=4`, gated to `DP>1`), `sm120_routed_mxfp8_gather` & `lm_head MXFP8` (`DP>1` only), and `sm120_p2_comm.py` (`PinnedShmPairWorkspace` / `IntraNumaSparseIpcWorkspace`, not yet wired into EP8 MoE dispatch/combine — still on NCCL).
+> - **Next Pure-Engine Roadmap (Phase 6, aligned at DS4F max `--context 262144`):** (1) Wire `sm120_p2_comm` into 8-GPU EP8 MoE communication; (2) Benchmark high concurrency (`bs=32/64/128`) & `TP8` vs `DP8` crossover at max `262144` context; (3) Full 8-GPU Torch/CUDA profiler breakdown.
 
 ### 2. 8-GPU Native OASP vs. Stateless OpenAI HTTP (Both `reasoning_effort="low"` Thinking-ON & `none` Thinking-OFF)
 
