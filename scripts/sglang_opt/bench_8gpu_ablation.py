@@ -294,6 +294,7 @@ def main() -> None:
     ap.add_argument("--chunk", type=int, default=8192)
     ap.add_argument("--port", type=int, default=31020)
     ap.add_argument("--startup-timeout", type=int, default=1200)
+    ap.add_argument("--cooldown-s", type=float, default=15.0)
     ap.add_argument("--log", required=True)
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
@@ -454,6 +455,9 @@ def main() -> None:
                     break
                 time.sleep(1.0)
             assert_all_8gpus_idle(f"{args.name} post-teardown")
+            if args.cooldown_s > 0:
+                print(f"[GPU {args.name}] cooling down {args.cooldown_s:.0f}s...", flush=True)
+                time.sleep(args.cooldown_s)
 
 
 if __name__ == "__main__":

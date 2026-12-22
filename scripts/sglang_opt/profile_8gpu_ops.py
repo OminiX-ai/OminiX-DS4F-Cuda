@@ -108,6 +108,7 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=31035)
     ap.add_argument("--context", type=int, default=262144)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--cooldown-s", type=float, default=15.0)
     args = ap.parse_args()
 
     assert_all_8gpus_idle("profiler pre-start")
@@ -209,6 +210,9 @@ def main() -> None:
                     break
                 time.sleep(1.0)
             assert_all_8gpus_idle("profiler post-teardown")
+            if args.cooldown_s > 0:
+                print(f"[GPU profiler] cooling down {args.cooldown_s:.0f}s...", flush=True)
+                time.sleep(args.cooldown_s)
 
 
 if __name__ == "__main__":

@@ -219,6 +219,7 @@ def main() -> None:
     ap.add_argument("--max-tokens", type=int, default=128)
     ap.add_argument("--port", type=int, default=31030)
     ap.add_argument("--startup-timeout", type=int, default=1200)
+    ap.add_argument("--cooldown-s", type=float, default=15.0, help="mandatory thermal/PCIe cooldown after 8-GPU teardown")
     ap.add_argument("--log", required=True)
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
@@ -353,6 +354,9 @@ def main() -> None:
                     break
                 time.sleep(1.0)
             assert_all_8gpus_idle(f"{args.name} post-teardown")
+            if args.cooldown_s > 0:
+                print(f"[GPU {args.name}] cooling down {args.cooldown_s:.0f}s before next 8-GPU launch...", flush=True)
+                time.sleep(args.cooldown_s)
 
 
 if __name__ == "__main__":

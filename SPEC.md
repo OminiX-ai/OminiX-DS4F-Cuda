@@ -8,6 +8,7 @@
 - **唯一目标模型**：`deepseek-ai/DeepSeek-V4.1-Flash-1214`（修订 `1589ebaad349c28fa53ee02584ff0b48c1728522`，见 [1214.json](configs/models/1214.json)）。
 - **前台原子执行**：使用 [atomic_run.sh](ops/phase1/atomic_run.sh) 在前台受控运行单轮任务（硬超时 + `trap` 清理进程组并核实八卡空闲），**不再使用 90 秒 TTY `continue` 心跳**；未经明确授权不启后台守护/tmux 队列。
 - **单 GPU 租约持有者**：同一时刻只允许主控 Agent 操作 G1 八卡；任何子 Agent 严禁连接 `ssh-gpu1` 或启动引擎。
+- **重型 8 卡任务冷却间隔（强制）**：每次 8 卡整机/重型任务结束并确认 `8/8` GPU 归零后，强制执行 **15 秒热/供电冷却间隔（`10–15s`）**再启动下一轮 8 卡任务，降低连续峰值瞬态功耗触发双路 PCIe 链路（尤其 `GPU6 0000:AB:00.0` / `GPU7`）掉卡风险。
 - **三仓职责**：`OminiX-Cuda`（SM120 通用算子与通信）· `OminiX-ds4f-Cuda`（1214 引擎、调度、OASP 网关与评测）· `OminiX-ds4f-SGLang-base`（纯上游 B0 锁 `main-99420f1a.json`）。
 
 ## 2. 正确性门禁与常开特性
