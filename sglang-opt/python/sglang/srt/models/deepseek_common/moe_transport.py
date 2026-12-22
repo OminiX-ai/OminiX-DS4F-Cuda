@@ -24,7 +24,6 @@ from sglang.srt.layers.layer_boundary.exit import select_dp_return
 from sglang.srt.layers.layer_boundary.ops import (
     attn_cp_interleave_reduce_scatter,
     dp_gather,
-    dp_reduce_scatter,
     return_to_dp_local,
 )
 from sglang.srt.layers.layer_boundary.output import DeferredFinalize
@@ -34,6 +33,7 @@ from sglang.srt.layers.moe import (
     get_moe_ascend_ops_config,
     should_use_dp_reduce_scatterv,
 )
+from sglang.srt.environ import envs
 from sglang.srt.models.deepseek_common.amd.routed_mxfp8_gather import (
     gather_routed_mxfp8,
     gather_routed_mxfp8_varlen,
@@ -44,12 +44,32 @@ from sglang.srt.models.deepseek_common.sm120_routed_mxfp8_gather import (
     gather_sm120_routed_mxfp8_varlen,
     sm120_routed_mxfp8_gather_applies,
 )
-from sglang.srt.environ import envs
 from sglang.srt.runtime_context import get_forward, get_parallel
 from sglang.srt.utils import get_bool_env_var, is_hip
 
 _is_hip = is_hip()
 SHARED_EXPERT_LOCAL = get_bool_env_var("SGLANG_DP_SHARED_EXPERT_LOCAL")
+
+
+_SM120_SE_STREAMS: dict[int, torch.cuda.Stream] = {}
+
+
+def _is_flashinfer_autotune_active() -> bool:
+    try:
+        from flashinfer.autotuner import AutoTuner
+
+        return bool(AutoTuner.get().is_tuning_mode)
+    except Exception:
+        return False
+
+
+def _get_sm120_se_stream(device: torch.device) -> torch.cuda.Stream:
+    idx = device.index if device.index is not None else torch.cuda.current_device()
+    s = _SM120_SE_STREAMS.get(idx)
+    if s is None:
+        s = torch.cuda.Stream(device=device)
+        _SM120_SE_STREAMS[idx] = s
+    return s
 
 
 def shared_expert_runs_locally(moe):
@@ -117,6 +137,36 @@ def _attn_tp_all_gather_chunks(
     )
 
 
+def _extract_sparse_rs_hint(moe, routed):
+    """Return ``(topk_ids, ep_start, ep_end)`` when routed experts are EP-sharded
+    with zero fused shared experts (so inactive rows are guaranteed exact 0.0)."""
+    if routed is None or routed.topk_output is None:
+        return None
+    if int(getattr(moe, "num_fused_shared_experts", 0) or 0) != 0:
+        return None
+    experts = getattr(moe, "experts", None)
+    if experts is None:
+        return None
+    ep_size = int(getattr(experts, "moe_ep_size", 1) or 1)
+    ep_rank = int(getattr(experts, "moe_ep_rank", 0) or 0)
+    num_local = int(getattr(experts, "num_local_experts", 0) or 0)
+    num_total = int(getattr(experts, "num_experts", 0) or 0)
+    tp_size = int(getattr(get_parallel(), "tp_size", 0) or 0)
+    if (
+        ep_size <= 1
+        or num_local <= 0
+        or ep_size * num_local != num_total
+        or ep_size != tp_size
+        or not (0 <= ep_rank < ep_size)
+    ):
+        return None
+    topk_ids = getattr(routed.topk_output, "topk_ids", None)
+    if topk_ids is None:
+        return None
+    ep_start = ep_rank * num_local
+    return (topk_ids, ep_start, ep_start + num_local)
+
+
 class MoeRowTransport(ComputeTransport):
     def __init__(
         self,
@@ -173,8 +223,9 @@ class MoeRowTransport(ComputeTransport):
         # A replicated shared expert can run on local rows before the gather;
         # its output is added after returning the routed experts' local slice.
         _shared_local = None
-        _sm120_routed_topk_ids = None
-        _sm120_ep_bounds = None
+        _shared_stream = None
+        _shared_input_ref = None
+        _sparse_rs_hint = None
         do_shared_local = _use_tp_moe_gather and shared_expert_runs_locally(moe)
         if _use_cp:
             moe_a2a_backend = get_moe_a2a_backend()
@@ -192,11 +243,9 @@ class MoeRowTransport(ComputeTransport):
                     f"got {moe_a2a_backend.value!r}."
                 )
         elif _use_tp_moe_gather:
-            if do_shared_local and hidden_states.shape[0] > 0:
-                _shared_local = moe._forward_shared_experts(hidden_states)
-            _sm120_routed_topk_ids = None
-            _sm120_ep_bounds = None
             if _is_hip:
+                if do_shared_local and hidden_states.shape[0] > 0:
+                    _shared_local = moe._forward_shared_experts(hidden_states)
                 local_hidden_states = hidden_states
                 hidden_states = get_global_dp_buffer(get_parallel().tp_group)
                 if routed_mxfp8_gather_applies(
@@ -214,6 +263,7 @@ class MoeRowTransport(ComputeTransport):
                     routed = gather(moe, local_hidden_states, forward_batch, input_ids)
                     hidden_states = routed.hidden_q
                     moe._routed_prequant = routed
+                    _sparse_rs_hint = _extract_sparse_rs_hint(moe, routed)
                 elif not dp_gather_replicate_zero_pad(
                     hidden_states, local_hidden_states, forward_batch
                 ):
@@ -226,14 +276,40 @@ class MoeRowTransport(ComputeTransport):
             else:
                 local_hidden_states = hidden_states
                 global_rows = get_global_dp_buffer_len()
-                if sm120_routed_mxfp8_gather_applies(
+                use_sm120_routed = sm120_routed_mxfp8_gather_applies(
                     moe,
                     local_hidden_states,
                     forward_batch,
                     global_rows,
                     do_shared_local,
-                ):
-                    _mask_dp_pad_rows(local_hidden_states, forward_batch)
+                )
+                # Only fork shared_experts onto a side stream inside CUDA Graph
+                # capture (decode/verify): graph capture shares one unified
+                # mempool with zero CachingAllocator stream-pool fragmentation
+                # and hides ~95% of shared_experts behind routed-MXFP8 AG.
+                # Eager prefill (up to 8192 rows) saturates all SMs already and
+                # would split PyTorch's CachingAllocator pool across streams.
+                overlap_se = (
+                    do_shared_local
+                    and local_hidden_states.shape[0] > 0
+                    and use_sm120_routed
+                    and bool(envs.SGLANG_SM120_OVERLAP_SHARED_EXPERT.get())
+                    and torch.cuda.is_current_stream_capturing()
+                    and not _is_flashinfer_autotune_active()
+                )
+                if overlap_se:
+                    cur_s = torch.cuda.current_stream()
+                    se_s = getattr(moe, "alt_stream", None) or _get_sm120_se_stream(
+                        local_hidden_states.device
+                    )
+                    se_s.wait_stream(cur_s)
+                    with torch.cuda.stream(se_s):
+                        _shared_local = moe._forward_shared_experts(local_hidden_states)
+                    _shared_stream = se_s
+                    _shared_input_ref = local_hidden_states
+                elif do_shared_local and local_hidden_states.shape[0] > 0:
+                    _shared_local = moe._forward_shared_experts(local_hidden_states)
+                if use_sm120_routed:
                     gather = (
                         gather_sm120_routed_mxfp8
                         if forward_batch.dp_padding_mode.is_max_len()
@@ -242,18 +318,7 @@ class MoeRowTransport(ComputeTransport):
                     routed = gather(moe, local_hidden_states, forward_batch, input_ids)
                     hidden_states = routed.hidden_q
                     moe._routed_prequant = routed
-                    _sm120_routed_topk_ids = routed.topk_output.topk_ids
-                    n_exp = int(
-                        getattr(moe.experts, "num_experts", None)
-                        or getattr(moe, "num_experts", None)
-                        or moe.gate.weight.shape[0]
-                    )
-                    _ep_sz = getattr(moe.experts, "ep_size", None)
-                    ep_size = max(1, int(_ep_sz if _ep_sz is not None else parallel.moe_ep_size))
-                    _ep_rk = getattr(moe.experts, "ep_rank", None)
-                    ep_rank = int(_ep_rk if _ep_rk is not None else parallel.moe_ep_rank)
-                    per_ep = n_exp // ep_size
-                    _sm120_ep_bounds = (ep_rank * per_ep, (ep_rank + 1) * per_ep)
+                    _sparse_rs_hint = _extract_sparse_rs_hint(moe, routed)
                 else:
                     # Attention TP has already reduced these rows; gather replicas.
                     hidden_states = dp_gather(hidden_states, forward_batch)
@@ -283,10 +348,11 @@ class MoeRowTransport(ComputeTransport):
         self.dp_return = dp_return
         self.mlp_reduce_scatter = mlp_reduce_scatter
         self._shared_local = _shared_local
+        self._shared_stream = _shared_stream
+        self._shared_input_ref = _shared_input_ref
+        self._sparse_rs_hint = _sparse_rs_hint
         self.do_shared_local = do_shared_local
         self._a2a_scatter_chunks = _a2a_scatter_chunks
-        self._sm120_routed_topk_ids = _sm120_routed_topk_ids
-        self._sm120_ep_bounds = _sm120_ep_bounds
         self.gathered_rows = gathered_rows
 
     def return_output(self, hidden_states):
@@ -326,46 +392,35 @@ class MoeRowTransport(ComputeTransport):
             else:
                 hidden_states = attn_cp_interleave_reduce_scatter(hidden_states)
         elif _use_tp_moe_gather:
-            dp_return = self.dp_return
-            if (
-                not _is_hip
-                and hidden_states.is_cuda
-                and envs.SGLANG_ENABLE_SM120_P2_COMM_RS.get()
-            ):
-                from sglang.srt.distributed.device_communicators.sm120_p2_comm import (
-                    Sm120HierarchicalReduceScatter,
-                )
-
-                # Always pre-build during non-capturing warmup so subsequent CUDA Graph capture hits cache.
-                hier = Sm120HierarchicalReduceScatter.try_get(
-                    tp_group=get_parallel().tp_group,
-                    hidden_bf16=hidden_states.shape[-1],
-                )
-                if (
-                    hier is not None
-                    and dp_return is dp_reduce_scatter
-                    and self._sm120_routed_topk_ids is not None
-                    and self._sm120_ep_bounds is not None
-                ):
-                    topk_ids = self._sm120_routed_topk_ids
-                    ep_start, ep_end = self._sm120_ep_bounds
-
-                    def _sm120_hier_rs(local_out, global_in, fb):
-                        if hier.supports(local_out, global_in, topk_ids):
-                            hier.reduce_scatter(
-                                local_out,
-                                global_in,
-                                topk_ids,
-                                ep_start=ep_start,
-                                ep_end=ep_end,
-                            )
-                        else:
-                            dp_reduce_scatter(local_out, global_in, fb)
-
-                    dp_return = _sm120_hier_rs
-            hidden_states = return_to_dp_local(
-                hidden_states, forward_batch, dp_return
+            hint = self._sparse_rs_hint
+            self._sparse_rs_hint = None
+            hier_comm = getattr(
+                getattr(get_parallel(), "tp_group", None),
+                "hierarchical_numa_comm",
+                None,
             )
+            hint_ctx = (
+                hier_comm.sparse_rs_hint(*hint)
+                if (
+                    hint is not None
+                    and hier_comm is not None
+                    and not getattr(hier_comm, "disabled", True)
+                    and hasattr(hier_comm, "sparse_rs_hint")
+                )
+                else nullcontext()
+            )
+            with hint_ctx:
+                hidden_states = return_to_dp_local(
+                    hidden_states, forward_batch, self.dp_return
+                )
+            shared_stream = getattr(self, "_shared_stream", None)
+            if shared_stream is not None:
+                cur_s = torch.cuda.current_stream()
+                cur_s.wait_stream(shared_stream)
+                if _shared_local is not None and not torch.cuda.is_current_stream_capturing():
+                    _shared_local.record_stream(cur_s)
+                self._shared_stream = None
+                self._shared_input_ref = None
             if _shared_local is not None:
                 n = hidden_states.shape[0]
                 hidden_states = hidden_states + _shared_local[:n]
@@ -410,7 +465,11 @@ class MoeRowTransport(ComputeTransport):
         )
 
     def release(self):
-        self.input = self._shared_local = self._a2a_scatter_chunks = self._sm120_routed_topk_ids = self._sm120_ep_bounds = None
+        if getattr(self, "_shared_stream", None) is not None:
+            torch.cuda.current_stream().wait_stream(self._shared_stream)
+            self._shared_stream = None
+        self._shared_input_ref = None
+        self.input = self._shared_local = self._a2a_scatter_chunks = self._sparse_rs_hint = None
 
 
 def _tbo_gather_moe_input(moe, local, batch, sub, do_shared_local):

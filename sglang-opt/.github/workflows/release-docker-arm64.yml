@@ -56,15 +56,15 @@ jobs:
       - name: Build and Push
         run: |
           version=${{ steps.version.outputs.version }}
-          tag=v${version}-arm64
+          tag=v${version}-arm64-cpu
 
           docker build . -f docker/arm64.Dockerfile \
             --build-arg VER_SGLANG=v${version} \
-            -t lmsysorg/sglang-cpu:${tag} \
+            -t lmsysorg/sglang:${tag} \
             --no-cache
           docker run --rm \
             --entrypoint /opt/.venv/bin/python \
-            lmsysorg/sglang-cpu:${tag} \
+            lmsysorg/sglang:${tag} \
             -c 'import platform, torch, sgl_kernel; assert platform.machine() == "aarch64"; assert hasattr(torch.ops.sgl_kernel, "decode_attention_cpu"); print("Arm CPU kernel is available")'
 
-          docker push lmsysorg/sglang-cpu:${tag}
+          docker push lmsysorg/sglang:${tag}

@@ -74,49 +74,41 @@ def _fp8_lm_head_matmul(hidden: torch.Tensor, lm_head: nn.Module) -> torch.Tenso
     )
 
 
-def ensure_mxfp8_lm_head_cache(lm_head: nn.Module):
-    from flashinfer import block_scale_interleave, mxfp8_quantize
+def ensure_mxfp8_lm_head_cache(
+    lm_head: nn.Module,
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Quantize and cache lm_head.weight as 1D 128x4-swizzled MXFP8 (shared by
+    DSpark draft and opt-in SM120 target lm_head with zero duplicate VRAM)."""
+    from flashinfer import mxfp8_quantize
 
     weight = lm_head.weight
     cache = getattr(lm_head, "_mxfp8_weight_cache", None)
-    if cache is None or cache[0].shape != weight.shape:
-        n, k = weight.shape
+    if (
+        cache is None
+        or cache[0].shape != weight.shape
+        or cache[1].ndim != 1
+    ):
         w_q, w_sf = mxfp8_quantize(
-            weight.to(torch.bfloat16), is_sf_swizzled_layout=False
+            weight.to(torch.bfloat16), is_sf_swizzled_layout=True
         )
-        w_sf = block_scale_interleave(
-            w_sf.view(torch.uint8).reshape(n, k // 32).contiguous()
-        ).contiguous()
+        w_sf = w_sf.view(torch.uint8).reshape(-1).contiguous()
         cache = (w_q, w_sf)
         lm_head._mxfp8_weight_cache = cache
     return cache
 
 
-def mxfp8_lm_head_matmul(hidden: torch.Tensor, lm_head: nn.Module, out: Optional[torch.Tensor] = None) -> torch.Tensor:
-    if get_platform().is_sm120:
-        ensure_mxfp8_lm_head_cache(lm_head)
-    return _mxfp8_lm_head_matmul(hidden, lm_head, out=out)
-
-
-def _mxfp8_lm_head_matmul(hidden: torch.Tensor, lm_head: nn.Module, out: Optional[torch.Tensor] = None) -> torch.Tensor:
-    from flashinfer import block_scale_interleave, mm_mxfp8, mxfp8_quantize
+def _mxfp8_lm_head_matmul(
+    hidden: torch.Tensor,
+    lm_head: nn.Module,
+    out: Optional[torch.Tensor] = None,
+) -> torch.Tensor:
+    from flashinfer import mm_mxfp8, mxfp8_quantize
 
     from sglang.srt.layers.quantization.batch_invariant_quant import (
         use_flashinfer_bi_quantizers,
     )
 
-    weight = lm_head.weight
-    cache = getattr(lm_head, "_mxfp8_weight_cache", None)
-    if cache is None or cache[0].shape != weight.shape:
-        n, k = weight.shape
-        w_q, w_sf = mxfp8_quantize(
-            weight.to(torch.bfloat16), is_sf_swizzled_layout=False
-        )
-        w_sf = block_scale_interleave(
-            w_sf.view(torch.uint8).reshape(n, k // 32).contiguous()
-        ).contiguous()
-        cache = (w_q, w_sf)
-        lm_head._mxfp8_weight_cache = cache
+    cache = ensure_mxfp8_lm_head_cache(lm_head)
     hidden_bf16 = hidden.to(torch.bfloat16)
     # The deterministic mode runs the quantizer and the GEMM on FlashInfer's
     # batch-invariant kernels, which take the "auto" backend only.
@@ -124,19 +116,34 @@ def _mxfp8_lm_head_matmul(hidden: torch.Tensor, lm_head: nn.Module, out: Optiona
     h_q, h_sf = mxfp8_quantize(
         hidden_bf16, is_sf_swizzled_layout=True, batch_invariant=batch_invariant
     )
+    h_sf = h_sf.view(torch.uint8).reshape(-1)
+    mm_out = (
+        out
+        if (
+            out is not None
+            and out.dtype == torch.bfloat16
+            and out.is_contiguous()
+            and tuple(out.shape) == (hidden_bf16.shape[0], cache[0].shape[0])
+        )
+        else None
+    )
+    mm_kwargs = dict(
+        backend="auto" if (batch_invariant or get_platform().is_sm120) else "cute-dsl",
+        batch_invariant=batch_invariant,
+    )
+    if mm_out is not None:
+        mm_kwargs["out"] = mm_out
     logits = mm_mxfp8(
         h_q,
         cache[0].t(),
         h_sf,
         cache[1],
-        backend="auto" if (batch_invariant or get_platform().is_sm120) else "cute-dsl",
-        batch_invariant=batch_invariant,
+        **mm_kwargs,
     )
-    res = logits if logits.dtype == hidden.dtype else logits.to(hidden.dtype)
-    if out is not None:
-        out.copy_(res)
+    if out is not None and mm_out is None:
+        out.copy_(logits)
         return out
-    return res
+    return logits if logits.dtype == hidden.dtype else logits.to(hidden.dtype)
 
 
 def _is_pow2(n: int) -> bool:

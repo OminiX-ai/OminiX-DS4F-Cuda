@@ -95,22 +95,53 @@ def _warn_deterministic_wins() -> None:
     )
 
 
+def _tensors_overlap(a: torch.Tensor, b: torch.Tensor) -> bool:
+    """Whether two contiguous tensors overlap in device memory."""
+    a_start = a.data_ptr()
+    a_end = a_start + a.numel() * a.element_size()
+    b_start = b.data_ptr()
+    b_end = b_start + b.numel() * b.element_size()
+    return max(a_start, b_start) < min(a_end, b_end)
+
+
+def _ag_rs_tune_batches(max_rows: int) -> tuple[int, ...]:
+    """Row counts for AG/RS autotuning, covering powers of two and DSpark (6x) steps."""
+    candidates = (
+        1, 2, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512
+    )
+    rows = [r for r in candidates if r <= max_rows]
+    if max_rows >= 1 and max_rows not in rows:
+        rows.append(max_rows)
+    return tuple(rows)
+
+
+def _is_cuda_stream_capturing() -> bool:
+    try:
+        return bool(torch.cuda.is_current_stream_capturing())
+    except (RuntimeError, getattr(torch, "AcceleratorError", RuntimeError)):
+        return False
+
+
 def eligible_group(
     *, group_name: Optional[str], world_size: int, deterministic: bool
 ) -> bool:
     """Whether ``GroupCoordinator`` should build this backend for a group."""
+    ar_on = envs.SGLANG_ENABLE_PCIE_IPC_ALLREDUCE.get()
+    ag_on = envs.SGLANG_ENABLE_PCIE_IPC_ALLGATHER.get()
+    rs_on = envs.SGLANG_ENABLE_PCIE_IPC_REDUCE_SCATTER.get()
     if not (
-        envs.SGLANG_ENABLE_PCIE_IPC_ALLREDUCE.get()
+        (ar_on or ag_on or rs_on)
         and world_size > 1
         and group_name in _ELIGIBLE_GROUP_NAMES
     ):
         return False
-    # Tactic is chosen per shape, so the reduction order would follow the
-    # batch shape; disabling tuning alone does not help, the seed policy is
-    # per-shape too.
+    # Reduction tactics are chosen per shape, so AR/RS reduction order would
+    # follow the batch shape; all-gather moves opaque 16-byte packs and stays
+    # bitwise identical to NCCL.
     if deterministic:
-        _warn_deterministic_wins()
-        return False
+        if ar_on or rs_on:
+            _warn_deterministic_wins()
+        return bool(ag_on)
     return True
 
 
@@ -193,25 +224,64 @@ def _tune_batches(max_rows: int) -> tuple[int, ...]:
 
 
 class PcieIpcCommunicator:
-    """Adapter between ``GroupCoordinator`` and FlashInfer's PCIe-IPC all-reduce."""
+    """Adapter between ``GroupCoordinator`` and FlashInfer's PCIe-IPC collectives."""
+
+    # Class-level defaults keep __new__ test stubs backwards-compatible.
+    _ar_enabled: bool = True
+    _ag_enabled: bool = False
+    _rs_enabled: bool = False
+    ag_max_numel: int = 0
+    rs_max_numel: int = 0
+    _ag_workspace: Optional[Any] = None
+    _rs_workspace: Optional[Any] = None
+    _ag_bound_stream: Optional[torch.cuda.Stream] = None
+    _rs_bound_stream: Optional[torch.cuda.Stream] = None
+    _ag_workspace_cls: Optional[Any] = None
+    _rs_workspace_cls: Optional[Any] = None
+    _ag_build_failed: bool = False
+    _rs_build_failed: bool = False
 
     def __init__(
         self,
         group: ProcessGroup,
         device: torch.device | int,
         cpu_group: Optional[ProcessGroup] = None,
+        *,
+        deterministic: bool = False,
     ):
         self.disabled = True
         self.max_numel = 0
+        self.ag_max_numel = 0
+        self.rs_max_numel = 0
         self._workspace: Optional[Any] = None
+        self._ag_workspace: Optional[Any] = None
+        self._rs_workspace: Optional[Any] = None
         self._bound_stream: Optional[torch.cuda.Stream] = None
+        self._ag_bound_stream: Optional[torch.cuda.Stream] = None
+        self._rs_bound_stream: Optional[torch.cuda.Stream] = None
         self._cpu_group = cpu_group
         self._max_rows: Optional[int] = None
+        self._workspace_cls: Optional[Any] = None
+        self._ag_workspace_cls: Optional[Any] = None
+        self._rs_workspace_cls: Optional[Any] = None
+        self._build_failed = False
+        self._ag_build_failed = False
+        self._rs_build_failed = False
+
+        ar_env = envs.SGLANG_ENABLE_PCIE_IPC_ALLREDUCE.get()
+        ag_env = envs.SGLANG_ENABLE_PCIE_IPC_ALLGATHER.get()
+        rs_env = envs.SGLANG_ENABLE_PCIE_IPC_REDUCE_SCATTER.get()
+        if not (ar_env or ag_env or rs_env):
+            # Direct construction in tests with default env keeps legacy AR behavior.
+            ar_env = True
+        self._ar_enabled = bool(ar_env and not deterministic)
+        self._ag_enabled = bool(ag_env)
+        self._rs_enabled = bool(rs_env and not deterministic)
 
         world_size = dist.get_world_size(group=group)
         if world_size not in _SUPPORTED_WORLD_SIZES:
             logger.debug(
-                "FlashInfer PCIe-IPC all-reduce skipped: unsupported world size %d",
+                "FlashInfer PCIe-IPC skipped: unsupported world size %d",
                 world_size,
             )
             return
@@ -221,26 +291,64 @@ class PcieIpcCommunicator:
         if device.type != "cuda":
             return
 
-        try:
-            from flashinfer.comm import PcieIpcAllReduceWorkspace
-        except ImportError:
-            logger.warning(
-                "SGLANG_ENABLE_PCIE_IPC_ALLREDUCE is set but this FlashInfer build has "
-                "no pcie_ipc_comm; falling back to NCCL all-reduce."
-            )
+        if self._ar_enabled:
+            try:
+                from flashinfer.comm import PcieIpcAllReduceWorkspace
+
+                self._workspace_cls = PcieIpcAllReduceWorkspace
+            except ImportError:
+                logger.warning(
+                    "SGLANG_ENABLE_PCIE_IPC_ALLREDUCE is set but this FlashInfer "
+                    "build has no PcieIpcAllReduceWorkspace; falling back to NCCL."
+                )
+                self._ar_enabled = False
+
+        if self._ag_enabled:
+            try:
+                from flashinfer.comm import PcieIpcAllGatherWorkspace
+
+                self._ag_workspace_cls = PcieIpcAllGatherWorkspace
+            except ImportError:
+                logger.warning(
+                    "SGLANG_ENABLE_PCIE_IPC_ALLGATHER is set but this FlashInfer "
+                    "build has no PcieIpcAllGatherWorkspace; falling back to NCCL."
+                )
+                self._ag_enabled = False
+
+        if self._rs_enabled:
+            try:
+                from flashinfer.comm import PcieIpcReduceScatterWorkspace
+
+                self._rs_workspace_cls = PcieIpcReduceScatterWorkspace
+            except ImportError:
+                logger.warning(
+                    "SGLANG_ENABLE_PCIE_IPC_REDUCE_SCATTER is set but this FlashInfer "
+                    "build has no PcieIpcReduceScatterWorkspace; falling back to NCCL."
+                )
+                self._rs_enabled = False
+
+        if not (self._ar_enabled or self._ag_enabled or self._rs_enabled):
             return
 
-        # The workspace is built on the first eligible tensor: sizing it needs the
-        # hidden size, which the group does not know yet.
+        # Workspaces are built on prepare() or first eligible tensor: sizing
+        # needs the hidden size, which the group does not know yet.
         self._group = group
         self._device = device
         self._world_size = world_size
-        self._workspace_cls = PcieIpcAllReduceWorkspace
-        self._build_failed = False
         self.disabled = False
+        active = [
+            name
+            for name, on in (
+                ("all-reduce", self._ar_enabled),
+                ("all-gather", self._ag_enabled),
+                ("reduce-scatter", self._rs_enabled),
+            )
+            if on
+        ]
         logger.info(
-            "FlashInfer PCIe-IPC all-reduce enabled (world=%d, workspace sized on "
-            "first reduction)",
+            "FlashInfer PCIe-IPC enabled for %s (world=%d, workspace sized on "
+            "prepare or first collective)",
+            ", ".join(active),
             world_size,
         )
 
@@ -291,7 +399,8 @@ class PcieIpcCommunicator:
                 e,
             )
             self._build_failed = True
-            self.disabled = True
+            if not (self._ag_enabled or self._rs_enabled):
+                self.disabled = True
             return False
 
         self.max_numel = max_numel
@@ -304,20 +413,194 @@ class PcieIpcCommunicator:
         self._tune(hidden)
         return True
 
-    def prepare(self, *, hidden: int, max_rows: Optional[int] = None) -> None:
-        """Build and measure ahead of the first reduction.
+    def _resolve_max_numel(self, hidden: int) -> int:
+        override = envs.SGLANG_PCIE_IPC_MAX_NUMEL.get()
+        if override:
+            return override
+        width = self._max_rows if self._max_rows else _decode_width()
+        if width is None:
+            logger.warning(
+                "FlashInfer PCIe-IPC is sizing its workspace from the fixed "
+                "fallback width %d, not from this server's decode config; "
+                "set SGLANG_PCIE_IPC_MAX_NUMEL to override.",
+                _FALLBACK_DECODE_WIDTH,
+            )
+            width = _FALLBACK_DECODE_WIDTH
+        return width * hidden
 
-        Tuning runs here rather than on the first reduction, which may land
+    def _ensure_ag_workspace(self, shard: torch.Tensor) -> bool:
+        if self._ag_workspace is not None:
+            return True
+        if (
+            self._ag_build_failed
+            or not self._ag_enabled
+            or self._ag_workspace_cls is None
+        ):
+            return False
+        if _is_cuda_stream_capturing():
+            return False
+        hidden = shard.shape[-1]
+        max_numel = self._resolve_max_numel(hidden)
+        try:
+            self._ag_workspace = self._ag_workspace_cls(
+                group=self._group,
+                max_numel=max_numel,
+                dtype=torch.bfloat16,
+                tune_batches=_ag_rs_tune_batches(max_numel // hidden),
+            )
+        except Exception as e:
+            logger.warning(
+                "FlashInfer PCIe-IPC all-gather workspace (max_numel=%d) failed: %s; "
+                "all-gather stays on NCCL",
+                max_numel,
+                e,
+            )
+            self._ag_build_failed = True
+            return False
+        self.ag_max_numel = max_numel
+        logger.info(
+            "FlashInfer PCIe-IPC all-gather workspace built (world=%d, max_numel=%d, "
+            "hidden=%d, ordered_4plus4=%s)",
+            self._world_size,
+            max_numel,
+            hidden,
+            getattr(self._ag_workspace, "ordered_4plus4", None),
+        )
+        self._tune_collective(self._ag_workspace, "all-gather", hidden, max_numel)
+        return True
+
+    def _ensure_rs_workspace(self, shard: torch.Tensor) -> bool:
+        if self._rs_workspace is not None:
+            return True
+        if (
+            self._rs_build_failed
+            or not self._rs_enabled
+            or self._rs_workspace_cls is None
+        ):
+            return False
+        if _is_cuda_stream_capturing():
+            return False
+        hidden = shard.shape[-1]
+        max_numel = self._resolve_max_numel(hidden)
+        try:
+            self._rs_workspace = self._rs_workspace_cls(
+                group=self._group,
+                max_numel=max_numel,
+                dtype=torch.bfloat16,
+                tune_batches=_ag_rs_tune_batches(max_numel // hidden),
+            )
+        except Exception as e:
+            logger.warning(
+                "FlashInfer PCIe-IPC reduce-scatter workspace (max_numel=%d) failed: %s; "
+                "reduce-scatter stays on NCCL",
+                max_numel,
+                e,
+            )
+            self._rs_build_failed = True
+            return False
+        self.rs_max_numel = max_numel
+        logger.info(
+            "FlashInfer PCIe-IPC reduce-scatter workspace built (world=%d, max_numel=%d, "
+            "hidden=%d, ordered_4plus4=%s)",
+            self._world_size,
+            max_numel,
+            hidden,
+            getattr(self._rs_workspace, "ordered_4plus4", None),
+        )
+        self._tune_collective(self._rs_workspace, "reduce-scatter", hidden, max_numel)
+        return True
+
+    def _tune_collective(
+        self, workspace: Any, label: str, hidden: int, max_numel: int
+    ) -> None:
+        if _autotune_disabled():
+            logger.info(
+                "FlashInfer PCIe-IPC %s: --disable-flashinfer-autotune is set; "
+                "keeping FlashInfer's seed policy.",
+                label,
+            )
+            return
+        from flashinfer.autotuner import AutoTuner
+
+        if AutoTuner.get().is_tuning_mode:
+            logger.warning(
+                "FlashInfer PCIe-IPC %s reached its first call inside another "
+                "autotune context; skipping autotune and keeping the seed policy. "
+                "Call PcieIpcCommunicator.prepare() from warmup to tune.",
+                label,
+            )
+            return
+        if _is_cuda_stream_capturing():
+            logger.warning(
+                "FlashInfer PCIe-IPC %s reached its first call inside a graph "
+                "capture; skipping autotune and keeping the seed policy.",
+                label,
+            )
+            return
+        hiddens = [hidden]
+        if label == "all-gather" and hidden % 32 == 0:
+            # Also tune 16B-aligned MXFP8 packed bf16 widths when enabled so
+            # MXFP8 / routed-MXFP8 decode all-gather hits measured tactics.
+            extra_widths: list[int] = []
+            if (
+                hasattr(envs, "SGLANG_ENABLE_DP_GATHER_MXFP8")
+                and envs.SGLANG_ENABLE_DP_GATHER_MXFP8.get()
+            ):
+                extra_widths.append(((hidden + hidden // 32 + 15) // 16 * 16) // 2)
+            if (
+                hasattr(envs, "SGLANG_ENABLE_SM120_ROUTED_MXFP8_GATHER")
+                and envs.SGLANG_ENABLE_SM120_ROUTED_MXFP8_GATHER.get()
+            ):
+                # Default top-k=6 routed MXFP8 row width (5328B -> 2664 bf16 elems at H=5120).
+                extra_widths.append(((hidden + hidden // 32 + 48 + 15) // 16 * 16) // 2)
+            for w in extra_widths:
+                if w not in hiddens:
+                    hiddens.append(w)
+        try:
+            tuned = workspace.tune(hiddens)
+        except Exception as e:
+            logger.warning(
+                "FlashInfer PCIe-IPC %s autotune failed (%s); keeping the seed policy.",
+                label,
+                e,
+            )
+            return
+        if not tuned:
+            logger.warning(
+                "FlashInfer PCIe-IPC %s autotune covered no shapes for hidden=%d "
+                "(requested rows %s); keeping the seed policy.",
+                label,
+                hidden,
+                _ag_rs_tune_batches(max_numel // hidden),
+            )
+            return
+        logger.info(
+            "FlashInfer PCIe-IPC %s autotuned %d shape(s) (hidden=%d, rows=%s)",
+            label,
+            len(tuned),
+            hidden,
+            _ag_rs_tune_batches(max_numel // hidden),
+        )
+
+    def prepare(self, *, hidden: int, max_rows: Optional[int] = None) -> None:
+        """Build and measure ahead of the first collective.
+
+        Tuning runs here rather than on the first collective, which may land
         inside graph capture or another autotune pass; ``_tune`` declines in
         both, leaving the kernels on FlashInfer's seed policy.
 
-        ``max_rows`` is the widest decode reduction the runner will issue.
+        ``max_rows`` is the widest per-rank decode row count the runner will issue.
         """
-        if self.disabled or self._workspace is not None:
+        if self.disabled:
             return
         self._max_rows = max_rows
         probe = torch.empty((1, hidden), dtype=torch.bfloat16, device=self._device)
-        self._ensure_workspace(probe)
+        if self._ar_enabled and self._workspace is None:
+            self._ensure_workspace(probe)
+        if self._ag_enabled and self._ag_workspace is None:
+            self._ensure_ag_workspace(probe)
+        if self._rs_enabled and self._rs_workspace is None:
+            self._ensure_rs_workspace(probe)
 
     def _tune(self, hidden: int) -> None:
         """Measure the launch tactics for this workspace's shapes.
@@ -391,7 +674,12 @@ class PcieIpcCommunicator:
         whether they beat NCCL on it, so the size bound above is what keeps
         prefill-sized reductions on NCCL.
         """
-        if self.disabled or not inp.is_contiguous() or inp.dim() < 2:
+        if (
+            self.disabled
+            or not self._ar_enabled
+            or not inp.is_contiguous()
+            or inp.dim() < 2
+        ):
             return False
         # FlashInfer keys tuning results by dtype, and only bf16 is tuned here.
         if inp.dtype is not torch.bfloat16:
@@ -419,8 +707,97 @@ class PcieIpcCommunicator:
             self._bound_stream = stream
         return self._workspace.all_reduce(inp)
 
+    def should_pcie_ipc_ag(
+        self, output: torch.Tensor, inp: torch.Tensor
+    ) -> bool:
+        """Whether ``all_gather_into_tensor(output, inp)`` should use PCIe IPC."""
+        if (
+            self.disabled
+            or not self._ag_enabled
+            or not inp.is_contiguous()
+            or not output.is_contiguous()
+            or inp.dim() != 2
+            or output.dim() != 2
+            or inp.dtype is not torch.bfloat16
+            or output.dtype is not torch.bfloat16
+            or inp.numel() == 0
+            or output.shape != (inp.shape[0] * self._world_size, inp.shape[1])
+            or inp.data_ptr() % 16 != 0
+            or output.data_ptr() % 16 != 0
+            or _tensors_overlap(inp, output)
+        ):
+            return False
+        if not self._ensure_ag_workspace(inp):
+            return False
+        if inp.numel() > self.ag_max_numel:
+            return False
+        return bool(self._ag_workspace.supports(inp))
+
+    def pcie_ipc_all_gather(
+        self, output: torch.Tensor, inp: torch.Tensor
+    ) -> torch.Tensor:
+        stream = torch.cuda.current_stream()
+        prev = self._ag_bound_stream
+        if prev is None or stream != prev:
+            if (
+                prev is not None
+                and not _is_cuda_stream_capturing()
+                and hasattr(stream, "wait_stream")
+            ):
+                stream.wait_stream(prev)
+            self._ag_workspace.rebind_stream()
+            self._ag_bound_stream = stream
+        return self._ag_workspace.all_gather(inp, out=output)
+
+    def should_pcie_ipc_rs(
+        self, output: torch.Tensor, inp: torch.Tensor
+    ) -> bool:
+        """Whether ``reduce_scatter_tensor(output, inp)`` should use PCIe IPC."""
+        if (
+            self.disabled
+            or not self._rs_enabled
+            or not inp.is_contiguous()
+            or not output.is_contiguous()
+            or inp.dim() != 2
+            or output.dim() != 2
+            or inp.dtype is not torch.bfloat16
+            or output.dtype is not torch.bfloat16
+            or output.numel() == 0
+            or inp.shape != (output.shape[0] * self._world_size, output.shape[1])
+            or inp.data_ptr() % 16 != 0
+            or output.data_ptr() % 16 != 0
+            or _tensors_overlap(inp, output)
+        ):
+            return False
+        if not self._ensure_rs_workspace(output):
+            return False
+        if output.numel() > self.rs_max_numel:
+            return False
+        return bool(self._rs_workspace.supports(inp))
+
+    def pcie_ipc_reduce_scatter(
+        self, output: torch.Tensor, inp: torch.Tensor
+    ) -> torch.Tensor:
+        stream = torch.cuda.current_stream()
+        prev = self._rs_bound_stream
+        if prev is None or stream != prev:
+            if (
+                prev is not None
+                and not _is_cuda_stream_capturing()
+                and hasattr(stream, "wait_stream")
+            ):
+                stream.wait_stream(prev)
+            self._rs_workspace.rebind_stream()
+            self._rs_bound_stream = stream
+        return self._rs_workspace.reduce_scatter(inp, out=output)
+
     def destroy(self) -> None:
-        if self._workspace is not None:
-            self._workspace.destroy()
-            self._workspace = None
+        destroyed = False
+        for attr in ("_workspace", "_ag_workspace", "_rs_workspace"):
+            ws = getattr(self, attr, None)
+            if ws is not None:
+                setattr(self, attr, None)
+                destroyed = True
+                ws.destroy()
+        if destroyed:
             self.disabled = True

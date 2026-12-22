@@ -18,17 +18,8 @@ from sglang_simulator.simulation.sglang.kv_transfer import KVTransferEstimator
 # A Mooncake transfer queue's worker sends one chunk at a time.
 DEFAULT_MAX_INFLIGHT_WAVES = 1
 # SGLANG_DISAGGREGATION_QUEUE_SIZE: each prefill rank shards its sends over this
-# many queues by bootstrap room, so one decode instance can use every queue.
+# many queues by destination, so one decode instance always uses the same queue.
 DEFAULT_TRANSFER_QUEUES = 4
-_UINT64_MASK = (1 << 64) - 1
-
-
-def room_transfer_queue(room: int, transfer_queues: int) -> int:
-    """Mirror Mooncake's ``_mix_room_id(room) % len(transfer_queues)``."""
-    mixed = (room + 0x9E3779B97F4A7C15) & _UINT64_MASK
-    mixed = ((mixed ^ (mixed >> 30)) * 0xBF58476D1CE4E5B9) & _UINT64_MASK
-    mixed = ((mixed ^ (mixed >> 27)) * 0x94D049BB133111EB) & _UINT64_MASK
-    return (mixed ^ (mixed >> 31)) % transfer_queues
 
 
 @dataclass(frozen=True)
@@ -313,14 +304,13 @@ def plan_kv_transfers(
     kv_layouts: Sequence[Optional[dict]],
     config: dict,
     *,
-    rooms: Mapping[str, int],
     accelerator_bandwidth: Optional[float] = None,
 ) -> KVTransferPlan:
     """Schedule the KV waves of every routed request after the Prefill pass.
 
-    A request uses queue ``room_transfer_queue(rooms[req_id], transfer_queues)``
-    of its prefill instance. Queues share node bandwidth across decode instances,
-    so no single instance can compute its own transfers.
+    Decode instance ``j`` uses queue ``j % transfer_queues`` of its prefill
+    instance. Queues share node bandwidth across decode instances, so no single
+    instance can compute its own transfers.
     """
     transfer_queues = int(config.get("transfer_queues", DEFAULT_TRANSFER_QUEUES))
     if transfer_queues < 1:
@@ -353,8 +343,7 @@ def plan_kv_transfers(
             options=options[p_index],
         )
         if waves:
-            queue = room_transfer_queue(rooms[req_id], transfer_queues)
-            queues.setdefault((p_index, queue), []).append(
+            queues.setdefault((p_index, d_index % transfer_queues), []).append(
                 RequestWaves(
                     req_id=req_id,
                     waves=waves,

@@ -787,6 +787,15 @@ def _dp_gather_via_all_gather(
     use_world = world_dp_gather_enabled()
 
     if get_parallel().attn_tp_size == 1:
+        if (
+            _should_use_dp_gather_mxfp8(global_tokens, forward_batch)
+            and local_tokens.dtype == torch.bfloat16
+            and local_tokens.dim() == 2
+            and local_tokens.shape[1] == global_tokens.shape[1]
+            and local_tokens.shape[0] > 0
+        ):
+            _dp_gather_via_all_gather_mxfp8(global_tokens, local_tokens, use_world)
+            return
         if use_world:
             all_gather_single(
                 global_tokens,
@@ -1009,6 +1018,301 @@ def _dp_gather_via_all_gatherv_fp8(
     )
 
 
+_DP_GATHER_MXFP8_GROUP = 32
+_DP_GATHER_MXFP8_MAX_CACHED_BUFS = 16
+_DP_GATHER_MXFP8_MAX_PREQUANT_ENTRIES = 8
+_dp_gather_mxfp8_bufs: dict = {}
+_dp_gather_mxfp8_local_bufs: dict = {}
+_dp_gather_mxfp8_prequant: dict = {}
+_flashinfer_mxfp8_available: Optional[bool] = None
+
+
+def _has_flashinfer_mxfp8() -> bool:
+    global _flashinfer_mxfp8_available
+    if _flashinfer_mxfp8_available is None:
+        try:
+            from flashinfer import block_scale_interleave, mxfp8_quantize  # noqa: F401
+
+            _flashinfer_mxfp8_available = torch.cuda.is_available()
+        except Exception:
+            logger.warning(
+                "SGLANG_ENABLE_DP_GATHER_MXFP8 requested but flashinfer MXFP8 "
+                "kernels are unavailable; falling back to bf16 DP gather."
+            )
+            _flashinfer_mxfp8_available = False
+    return _flashinfer_mxfp8_available
+
+
+def _use_dp_gather_mxfp8() -> bool:
+    return envs.SGLANG_ENABLE_DP_GATHER_MXFP8.get() and _has_flashinfer_mxfp8()
+
+
+def _mxfp8_packed_cols(hidden: int) -> int:
+    return ((hidden + hidden // _DP_GATHER_MXFP8_GROUP + 15) // 16) * 16
+
+
+def _is_logits_gather_batch(forward_batch) -> bool:
+    return hasattr(forward_batch, "global_num_tokens_for_logprob_cpu") and not hasattr(
+        forward_batch, "global_num_tokens_cpu"
+    )
+
+
+def _should_use_dp_gather_mxfp8(
+    global_tokens: torch.Tensor,
+    forward_batch,
+) -> bool:
+    if not _use_dp_gather_mxfp8():
+        return False
+    if _is_logits_gather_batch(forward_batch):
+        return False
+    if (
+        not global_tokens.is_cuda
+        or not global_tokens.is_contiguous()
+        or global_tokens.dtype != torch.bfloat16
+        or global_tokens.dim() != 2
+        or global_tokens.shape[1] % _DP_GATHER_MXFP8_GROUP != 0
+    ):
+        return False
+    min_rows = envs.SGLANG_DP_GATHER_MXFP8_MIN_ROWS.get()
+    return global_tokens.shape[0] >= max(1, min_rows)
+
+
+def invalidate_dp_gather_mxfp8_prequant(global_tokens: torch.Tensor) -> None:
+    if _dp_gather_mxfp8_prequant and global_tokens.is_cuda:
+        _dp_gather_mxfp8_prequant.pop(
+            (global_tokens.device.index, global_tokens.data_ptr()), None
+        )
+
+
+def pop_dp_gather_mxfp8_prequant(
+    x: torch.Tensor,
+) -> Optional[tuple[torch.Tensor, torch.Tensor]]:
+    if not _dp_gather_mxfp8_prequant or not x.is_cuda:
+        return None
+    entry = _dp_gather_mxfp8_prequant.pop((x.device.index, x.data_ptr()), None)
+    if entry is None:
+        return None
+    rows, hidden, gq, gsf = entry
+    if x.dim() != 2 or x.shape[0] != rows or x.shape[1] != hidden:
+        return None
+    return gq, gsf
+
+
+def _is_cuda_stream_capturing() -> bool:
+    try:
+        return bool(torch.cuda.is_current_stream_capturing())
+    except (RuntimeError, getattr(torch, "AcceleratorError", RuntimeError)):
+        return False
+
+
+def _get_dp_gather_mxfp8_local_buf(
+    local_rows: int, packed_cols: int, global_tokens: torch.Tensor
+) -> torch.Tensor:
+    device = global_tokens.device
+    if _is_cuda_stream_capturing():
+        return torch.empty((local_rows, packed_cols), dtype=torch.uint8, device=device)
+    key = (device.index, global_tokens.data_ptr())
+    buf = _dp_gather_mxfp8_local_bufs.get(key)
+    if buf is None or buf.shape[0] < local_rows or buf.shape[1] != packed_cols:
+        if len(_dp_gather_mxfp8_local_bufs) >= _DP_GATHER_MXFP8_MAX_CACHED_BUFS:
+            _dp_gather_mxfp8_local_bufs.pop(next(iter(_dp_gather_mxfp8_local_bufs)))
+        buf = torch.empty((local_rows, packed_cols), dtype=torch.uint8, device=device)
+        _dp_gather_mxfp8_local_bufs[key] = buf
+    return buf[:local_rows]
+
+
+def _get_dp_gather_mxfp8_global_bufs(
+    rows: int, hidden: int, packed_cols: int, global_tokens: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    device = global_tokens.device
+    sf_cols = hidden // _DP_GATHER_MXFP8_GROUP
+    if _is_cuda_stream_capturing():
+        return (
+            torch.empty((rows, packed_cols), dtype=torch.uint8, device=device),
+            torch.empty((rows, hidden), dtype=torch.uint8, device=device),
+            torch.empty((rows, sf_cols), dtype=torch.uint8, device=device),
+        )
+    key = (device.index, global_tokens.data_ptr())
+    bufs = _dp_gather_mxfp8_bufs.get(key)
+    if (
+        bufs is None
+        or bufs[0].shape[0] < rows
+        or bufs[0].shape[1] != packed_cols
+        or bufs[1].shape[1] != hidden
+    ):
+        if len(_dp_gather_mxfp8_bufs) >= _DP_GATHER_MXFP8_MAX_CACHED_BUFS:
+            _dp_gather_mxfp8_bufs.pop(next(iter(_dp_gather_mxfp8_bufs)))
+        bufs = (
+            torch.empty((rows, packed_cols), dtype=torch.uint8, device=device),
+            torch.empty((rows, hidden), dtype=torch.uint8, device=device),
+            torch.empty((rows, sf_cols), dtype=torch.uint8, device=device),
+        )
+        _dp_gather_mxfp8_bufs[key] = bufs
+    return bufs[0][:rows], bufs[1][:rows], bufs[2][:rows]
+
+
+@triton.jit
+def _pack_mxfp8_kernel(
+    q_ptr,
+    sf_ptr,
+    packed_ptr,
+    HIDDEN: tl.constexpr,
+    SF_COLS: tl.constexpr,
+    PACKED_COLS: tl.constexpr,
+    BLOCK: tl.constexpr,
+):
+    row = tl.program_id(0).to(tl.int64)
+    q_row = q_ptr + row * HIDDEN
+    sf_row = sf_ptr + row * SF_COLS
+    p_row = packed_ptr + row * PACKED_COLS
+    for start in tl.static_range(0, HIDDEN, BLOCK):
+        offs = start + tl.arange(0, BLOCK)
+        mask = offs < HIDDEN
+        tl.store(p_row + offs, tl.load(q_row + offs, mask=mask), mask=mask)
+    for start in tl.static_range(0, SF_COLS, BLOCK):
+        offs = start + tl.arange(0, BLOCK)
+        mask = offs < SF_COLS
+        tl.store(p_row + HIDDEN + offs, tl.load(sf_row + offs, mask=mask), mask=mask)
+
+
+@triton.jit
+def _unpack_dequant_mxfp8_kernel(
+    packed_ptr,
+    out_bf16_ptr,
+    out_q_ptr,
+    out_sf_ptr,
+    HIDDEN: tl.constexpr,
+    SF_COLS: tl.constexpr,
+    PACKED_COLS: tl.constexpr,
+    BLOCK: tl.constexpr,
+):
+    row = tl.program_id(0).to(tl.int64)
+    p_row = packed_ptr + row * PACKED_COLS
+    out_row = out_bf16_ptr + row * HIDDEN
+    q_row = out_q_ptr + row * HIDDEN
+    sf_row = out_sf_ptr + row * SF_COLS
+
+    for start in tl.static_range(0, SF_COLS, BLOCK):
+        offs = start + tl.arange(0, BLOCK)
+        mask = offs < SF_COLS
+        s_u8 = tl.load(p_row + HIDDEN + offs, mask=mask, other=0)
+        tl.store(sf_row + offs, s_u8, mask=mask)
+
+    for start in tl.static_range(0, HIDDEN, BLOCK):
+        offs = start + tl.arange(0, BLOCK)
+        mask = offs < HIDDEN
+        q_u8 = tl.load(p_row + offs, mask=mask, other=0)
+        tl.store(q_row + offs, q_u8, mask=mask)
+        q_f32 = q_u8.to(tl.float8e4nv, bitcast=True).to(tl.float32)
+        s_u8 = tl.load(p_row + HIDDEN + (offs // 32), mask=mask, other=0).to(tl.int32)
+        s_bits = tl.where(s_u8 == 0, 0x00400000, s_u8 << 23)
+        s_f32 = s_bits.to(tl.float32, bitcast=True)
+        tl.store(out_row + offs, (q_f32 * s_f32).to(tl.bfloat16), mask=mask)
+
+
+def _pack_local_mxfp8(
+    local_tokens: torch.Tensor, global_tokens: torch.Tensor
+) -> torch.Tensor:
+    local_rows, hidden = local_tokens.shape
+    sf_cols = hidden // _DP_GATHER_MXFP8_GROUP
+    packed_cols = _mxfp8_packed_cols(hidden)
+    local_packed = _get_dp_gather_mxfp8_local_buf(local_rows, packed_cols, global_tokens)
+    if local_rows > 0:
+        from flashinfer import mxfp8_quantize
+
+        from sglang.srt.layers.quantization.batch_invariant_quant import (
+            use_flashinfer_bi_quantizers,
+        )
+
+        q_local, sf_local = mxfp8_quantize(
+            local_tokens.contiguous(),
+            is_sf_swizzled_layout=False,
+            alignment=32,
+            batch_invariant=use_flashinfer_bi_quantizers(local_tokens.device),
+        )
+        _pack_mxfp8_kernel[(local_rows,)](
+            q_local.view(torch.uint8),
+            sf_local,
+            local_packed,
+            HIDDEN=hidden,
+            SF_COLS=sf_cols,
+            PACKED_COLS=packed_cols,
+            BLOCK=2048,
+        )
+    return local_packed
+
+
+def _unpack_and_publish_mxfp8(
+    global_packed: torch.Tensor,
+    global_tokens: torch.Tensor,
+    out_q: torch.Tensor,
+    out_sf: torch.Tensor,
+) -> None:
+    rows, hidden = global_tokens.shape
+    sf_cols = hidden // _DP_GATHER_MXFP8_GROUP
+    packed_cols = _mxfp8_packed_cols(hidden)
+    if rows > 0:
+        _unpack_dequant_mxfp8_kernel[(rows,)](
+            global_packed,
+            global_tokens,
+            out_q,
+            out_sf,
+            HIDDEN=hidden,
+            SF_COLS=sf_cols,
+            PACKED_COLS=packed_cols,
+            BLOCK=2048,
+        )
+    key = (global_tokens.device.index, global_tokens.data_ptr())
+    _dp_gather_mxfp8_prequant.pop(key, None)
+    while len(_dp_gather_mxfp8_prequant) >= _DP_GATHER_MXFP8_MAX_PREQUANT_ENTRIES:
+        _dp_gather_mxfp8_prequant.pop(next(iter(_dp_gather_mxfp8_prequant)))
+    _dp_gather_mxfp8_prequant[key] = (
+        rows,
+        hidden,
+        out_q.view(torch.float8_e4m3fn),
+        out_sf,
+    )
+
+
+def _dp_gather_via_all_gatherv_mxfp8(
+    global_tokens: torch.Tensor,
+    local_real: torch.Tensor,
+    sizes: List[int],
+):
+    rows, hidden = global_tokens.shape
+    packed_cols = _mxfp8_packed_cols(hidden)
+    local_packed = _pack_local_mxfp8(local_real, global_tokens)
+    global_packed, out_q, out_sf = _get_dp_gather_mxfp8_global_bufs(
+        rows, hidden, packed_cols, global_tokens
+    )
+    get_parallel().tp_group.all_gatherv(local_packed, sizes=sizes, output=global_packed)
+    _unpack_and_publish_mxfp8(global_packed, global_tokens, out_q, out_sf)
+
+
+def _dp_gather_via_all_gather_mxfp8(
+    global_tokens: torch.Tensor,
+    local_tokens: torch.Tensor,
+    use_world: bool,
+):
+    rows, hidden = global_tokens.shape
+    packed_cols = _mxfp8_packed_cols(hidden)
+    local_packed = _pack_local_mxfp8(local_tokens, global_tokens)
+    global_packed, out_q, out_sf = _get_dp_gather_mxfp8_global_bufs(
+        rows, hidden, packed_cols, global_tokens
+    )
+    global_wire = global_packed.view(torch.bfloat16)
+    local_wire = local_packed.view(torch.bfloat16)
+    if use_world:
+        all_gather_single(
+            global_wire,
+            local_wire,
+            group=torch.distributed.group.WORLD,
+        )
+    else:
+        get_parallel().tp_group.all_gather_into_tensor(global_wire, local_wire)
+    _unpack_and_publish_mxfp8(global_packed, global_tokens, out_q, out_sf)
+
+
 def is_dp_gatherv_active() -> bool:
     """Variable-length DP-MoE gather/scatter (all_gatherv + reduce_scatterv) is
     enabled and applicable to the CURRENT forward. Requires:
@@ -1087,6 +1391,9 @@ def _dp_gather_via_all_gatherv(
     # be extend/idle-mixed within one global forward).  Prefill-only is
     # already structural: the gatherv path runs only under SUM_LEN padding,
     # which decode-only steps and CUDA-graph capture never select.
+    if _should_use_dp_gather_mxfp8(global_tokens, forward_batch):
+        _dp_gather_via_all_gatherv_mxfp8(global_tokens, local_real, sizes)
+        return
     if (
         _use_dp_gather_fp8()
         and global_tokens.dtype == torch.bfloat16
@@ -1136,6 +1443,7 @@ def _dp_gather(
     passes the counts, or restores the full rows on every CP rank first.
     """
     _note_dp_gather_in_prefill_graph()
+    invalidate_dp_gather_mxfp8_prequant(global_tokens)
     if get_parallel().attn_cp_size > 1:
         # Under CP the rows are placed before a sum: an all-gather takes a block
         # from every rank of the TP group, CP ranks included.
@@ -1326,9 +1634,25 @@ def dp_reduce_scatter_tensor(output: torch.Tensor, input: torch.Tensor):
     if get_parallel().tp_size == get_parallel().attn_dp_size:
         get_parallel().tp_group.reduce_scatter_tensor(output, input)
     else:
-        scattered_local_tokens = input.tensor_split(get_parallel().tp_size)[
-            get_parallel().tp_rank
-        ]
+        tp_size = get_parallel().tp_size
+        if (
+            (
+                envs.SGLANG_ENABLE_PCIE_IPC_REDUCE_SCATTER.get()
+                or (
+                    envs.SGLANG_ENABLE_HIERARCHICAL_NUMA_DP_COMM.get()
+                    and envs.SGLANG_HIERARCHICAL_NUMA_RS.get()
+                )
+            )
+            and input.shape[0] % tp_size == 0
+        ):
+            # FlashInfer PCIe-IPC reduce-scatter requires non-overlapping buffers.
+            scattered_local_tokens = output.new_empty(
+                (input.shape[0] // tp_size, *input.shape[1:])
+            )
+        else:
+            scattered_local_tokens = input.tensor_split(tp_size)[
+                get_parallel().tp_rank
+            ]
         get_parallel().tp_group.reduce_scatter_tensor(scattered_local_tokens, input)
         if parallel.attn_cp_size > 1:
             # TP reduce-scatter splits each DP slot over CP x attention TP.
@@ -1591,28 +1915,46 @@ def require_mlp_tp_gather(*, moe_a2a_backend=None):
                 return True
         if (
             get_parallel().moe_dense_tp_size is None
-            or not get_parallel().enable_dp_lm_head
-            or moe_a2a_backend.is_none()
-        ):
+        ):  # TODO(ch-wan): some MoE models do not have dense layers
             return True
-
-        # These paths use DP token counts for a uniform decode graph bucket,
-        # even when expert inputs stay local (#30242, #30432). FlashInfer and
-        # MORI EPv2 require fixed buffer geometry, MegaMoE shares capacity
-        # profiles, and bounded MORI sizes its receive buffer for peer fan-in.
-        # The LM head's captured row exchange also needs matching buckets.
-        if (
-            moe_a2a_backend.is_flashinfer()
-            or moe_a2a_backend.is_mori_epv2()
-            or moe_a2a_backend.is_flashinfer_megamoe()
-            or (moe_a2a_backend.is_mori() and envs.SGLANG_MORI_RECV_BOUND.get())
-            or lm_head_vp_spans_replicas()
-        ):
+        elif not get_parallel().enable_dp_lm_head:
             return True
-        return (
-            get_parallel().moe_dense_tp_size
-            > get_parallel().tp_size // get_parallel().num_dp_ranks
-        )
+        elif moe_a2a_backend.is_none():
+            return True
+        elif moe_a2a_backend.is_flashinfer() or moe_a2a_backend.is_mori_epv2():
+            # FlashInfer/MORI EPv2 A2A need a rank-invariant, DP-synchronized per-rank
+            # token count: MoeAlltoAll uses fixed-geometry buffers and the decode
+            # cuda-graph bucket must be identical across EP ranks, otherwise ranks
+            # replay different-sized graphs -> geometry mismatch -> illegal memory
+            # access (issue #30242). No literal MLP TP-gather happens here -- the
+            # MoE stays SCATTERED and the a2a op owns dispatch/combine -- but we
+            # reuse this flag's DP-sync bookkeeping (uniform global_num_tokens +
+            # max-based graph bucket). See #30432 re: the misleading flag name.
+            return True
+        elif moe_a2a_backend.is_flashinfer_megamoe():
+            # MegaMoE's capacity profiles require the same decode graph
+            # bucket on every EP rank. As for FlashInfer A2A above, this only
+            # enables DP-count bookkeeping; expert inputs remain local.
+            return True
+        elif moe_a2a_backend.is_mori() and envs.SGLANG_MORI_RECV_BOUND.get():
+            # Same bookkeeping, for the same reason. Bounding mori's receive
+            # buffer means baking a fan-in size into a captured graph, and the
+            # fan-in depends on what the *peers* send. Without a DP-synchronized
+            # bucket every rank buckets its own batch, so a rank on a narrow tier
+            # can be handed rows by a peer on a wider one; the only bound valid
+            # under that is the widest tier's, which is 4-16x looser than the
+            # batch actually being run and costs more in expert-GEMM tiles than
+            # the trim saves. With uniform buckets the per-tier fan-in is exact.
+            # Scoped to the opt-in gate so the default path is untouched.
+            return True
+        elif lm_head_vp_spans_replicas():
+            # The LM head's captured row exchange needs the same bucket on every replica.
+            return True
+        else:
+            return (
+                get_parallel().moe_dense_tp_size
+                > get_parallel().tp_size // get_parallel().num_dp_ranks
+            )
     else:
         return False
 
@@ -1661,7 +2003,10 @@ def get_cuda_graph_batch_size_alignment(
     if gathered_buffer_required is None:
         gathered_buffer_required = require_gathered_buffer()
     alignment = 1
-    if get_exec().overlap.enable_two_batch_overlap:
+    if (
+        get_exec().overlap.enable_two_batch_overlap
+        and not envs.SGLANG_OPT_SM120_DSV41_PREFILL_TBO.get()
+    ):
         alignment *= 2
     if gathered_buffer_required:
         alignment *= get_parallel().attn_tp_size

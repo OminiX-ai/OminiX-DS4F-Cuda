@@ -331,17 +331,13 @@ class NpuEngramOffloadBackend:
     """Full-table A3/A5 lookup through the process-wide MemFabric pool."""
 
     def __init__(
-        self,
-        layout: EngramLayout,
-        dim: int,
-        layer_id: int,
-        weight_dtype: torch.dtype = torch.float8_e4m3fn,
+        self, layout: EngramLayout, dim: int, layer_id: int, storage: dict | None = None
     ):
         layer_hash_index = layout.layer_ids.index(layer_id)
         self._layer_hash_index = layer_hash_index
         self._dim = dim
         self._n_hash_cols = (layout.max_ngram_size - 1) * layout.n_heads
-        self._code_dtype = weight_dtype
+        self._code_dtype = torch.int8 if storage is not None else torch.float8_e4m3fn
         self._packed = is_npu_arch22()
         self._manager = get_engram_offload_manager(layout)
         self._table = self._manager.table(layer_hash_index)

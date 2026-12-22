@@ -345,7 +345,6 @@ async fn decode_dp_rank_policy_is_separate_from_the_prefill_policy() {
             num_tokens,
             max_total_num_tokens: 1_000,
             native_cache: None,
-            telemetry: None,
         };
         load.set(&decode.url, rank, stat, Instant::now());
     }
@@ -394,7 +393,6 @@ async fn least_tokens_sends_decode_to_the_rank_expected_to_hold_the_fewest_kv_to
             num_tokens,
             max_total_num_tokens: 1_000,
             native_cache: None,
-            telemetry: None,
         };
         load.set(&decode.url, rank, stat, Instant::now());
     };
@@ -441,7 +439,6 @@ async fn least_tokens_charges_in_flight_requests_to_their_rank() {
             num_tokens,
             max_total_num_tokens: 1_000,
             native_cache: None,
-            telemetry: None,
         };
         load.set(&decode.url, rank, stat, Instant::now());
     }

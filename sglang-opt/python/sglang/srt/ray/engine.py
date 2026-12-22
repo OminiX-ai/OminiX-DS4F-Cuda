@@ -36,12 +36,7 @@ from sglang.srt.ray.scheduler_actor import SchedulerActor
 from sglang.srt.runtime_context import (
     get_parallel,
 )
-from sglang.srt.server_args import (
-    PortArgs,
-    ServerArgs,
-    compute_world_size,
-    translate_renamed_kwargs,
-)
+from sglang.srt.server_args import PortArgs, ServerArgs, compute_world_size
 
 logger = logging.getLogger(__name__)
 
@@ -248,7 +243,6 @@ class RayEngine(Engine):
             from sglang.srt.observability.ray_wrappers import build_ray_stat_loggers
 
             kwargs["stat_loggers"] = build_ray_stat_loggers()
-        translate_renamed_kwargs(kwargs)
         super().__init__(server_args=ServerArgs(**kwargs))
 
     def shutdown(self):

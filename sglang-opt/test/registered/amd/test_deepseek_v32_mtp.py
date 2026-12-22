@@ -1,16 +1,20 @@
 import unittest
+from types import SimpleNamespace
 
 import requests
 
 from sglang.srt.utils import kill_process_tree
-from sglang.test.amd.few_shot import check_decode_speed, check_gsm8k
 from sglang.test.ci.ci_register import register_amd_ci
+from sglang.test.few_shot_gsm8k import run_eval as run_eval_few_shot_gsm8k
+from sglang.test.send_one import BenchArgs, send_one_prompt
 from sglang.test.test_utils import (
     DEFAULT_TIMEOUT_FOR_SERVER_LAUNCH,
     DEFAULT_URL_FOR_TEST,
     CustomTestCase,
     is_in_amd_ci,
+    is_in_ci,
     popen_launch_server,
+    write_github_step_summary,
 )
 
 register_amd_ci(
@@ -65,25 +69,56 @@ class TestDeepseekV32DPMTP(CustomTestCase):
     def tearDownClass(cls):
         kill_process_tree(cls.process.pid)
 
-    def test_a_gsm8k(self):
+    def test_a_gsm8k(
+        self,
+    ):  # Append an "a" to make this test run first (alphabetically) to warm up the server
         requests.get(self.base_url + "/flush_cache")
-        check_gsm8k(
-            self,
-            "deepseek-v32 mtp",
+
+        args = SimpleNamespace(
             num_shots=20,
+            data_path=None,
             num_questions=1400,
-            min_accuracy=0.94,
-            min_accept_length=2.7,
+            parallel=1400,
+            max_new_tokens=512,
+            host="127.0.0.1",
+            port=int(self.base_url.split(":")[-1]),
         )
+        metrics = run_eval_few_shot_gsm8k(args)
+        print(f"{metrics=}")
+
+        server_info = requests.get(self.base_url + "/server_info")
+        avg_spec_accept_length = server_info.json()["internal_states"][0][
+            "avg_spec_accept_length"
+        ]
+        print(f"{avg_spec_accept_length=}")
+
+        if is_in_ci():
+            write_github_step_summary(
+                f"### test_gsm8k (deepseek-v32 mtp)\n"
+                f'{metrics["accuracy"]=:.3f}\n'
+                f"{avg_spec_accept_length=:.2f}\n"
+            )
+            self.assertGreater(metrics["accuracy"], 0.94)
+            self.assertGreater(avg_spec_accept_length, 2.7)
 
     def test_bs_1_speed(self):
-        check_decode_speed(
-            self,
-            "deepseek-v32 mtp",
-            min_accept_length=2.7,
-            amd_min_speed=35,
-            min_speed=75,
-        )
+        args = BenchArgs(port=int(self.base_url.split(":")[-1]), max_new_tokens=2048)
+        acc_length, speed = send_one_prompt(args)
+
+        print(f"{acc_length=:.2f} {speed=:.2f}")
+
+        if is_in_ci():
+            write_github_step_summary(
+                f"### test_bs_1_speed (deepseek-v32 mtp)\n"
+                f"{acc_length=:.2f}\n"
+                f"{speed=:.2f} token/s\n"
+            )
+
+            self.assertGreater(acc_length, 2.7)
+            if is_in_amd_ci():
+                self.assertGreater(speed, 35)
+            else:
+                self.assertGreater(speed, 75)
 
 
 class TestDeepseekV32TPMTP(CustomTestCase):
@@ -126,25 +161,56 @@ class TestDeepseekV32TPMTP(CustomTestCase):
     def tearDownClass(cls):
         kill_process_tree(cls.process.pid)
 
-    def test_a_gsm8k(self):
+    def test_a_gsm8k(
+        self,
+    ):  # Append an "a" to make this test run first (alphabetically) to warm up the server
         requests.get(self.base_url + "/flush_cache")
-        check_gsm8k(
-            self,
-            "deepseek-v32 mtp",
+
+        args = SimpleNamespace(
             num_shots=20,
+            data_path=None,
             num_questions=1400,
-            min_accuracy=0.94,
-            min_accept_length=2.7,
+            parallel=1400,
+            max_new_tokens=512,
+            host="127.0.0.1",
+            port=int(self.base_url.split(":")[-1]),
         )
+        metrics = run_eval_few_shot_gsm8k(args)
+        print(f"{metrics=}")
+
+        server_info = requests.get(self.base_url + "/server_info")
+        avg_spec_accept_length = server_info.json()["internal_states"][0][
+            "avg_spec_accept_length"
+        ]
+        print(f"{avg_spec_accept_length=}")
+
+        if is_in_ci():
+            write_github_step_summary(
+                f"### test_gsm8k (deepseek-v32 mtp)\n"
+                f'{metrics["accuracy"]=:.3f}\n'
+                f"{avg_spec_accept_length=:.2f}\n"
+            )
+            self.assertGreater(metrics["accuracy"], 0.94)
+            self.assertGreater(avg_spec_accept_length, 2.7)
 
     def test_bs_1_speed(self):
-        check_decode_speed(
-            self,
-            "deepseek-v32 mtp",
-            min_accept_length=2.7,
-            amd_min_speed=55,
-            min_speed=130,
-        )
+        args = BenchArgs(port=int(self.base_url.split(":")[-1]), max_new_tokens=2048)
+        acc_length, speed = send_one_prompt(args)
+
+        print(f"{acc_length=:.2f} {speed=:.2f}")
+
+        if is_in_ci():
+            write_github_step_summary(
+                f"### test_bs_1_speed (deepseek-v32 mtp)\n"
+                f"{acc_length=:.2f}\n"
+                f"{speed=:.2f} token/s\n"
+            )
+
+            self.assertGreater(acc_length, 2.7)
+            if is_in_amd_ci():
+                self.assertGreater(speed, 55)
+            else:
+                self.assertGreater(speed, 130)
 
 
 if __name__ == "__main__":

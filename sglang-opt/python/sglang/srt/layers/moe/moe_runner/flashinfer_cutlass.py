@@ -21,6 +21,7 @@ from sglang.srt.environ import envs
 from sglang.srt.layers.dp_attention import (
     deployment_attn_dp_size,
     is_allocation_symmetric,
+    pop_dp_gather_mxfp8_prequant,
 )
 from sglang.srt.layers.moe.moe_runner.base import (
     MoeQuantInfo,
@@ -546,17 +547,29 @@ def _fused_experts_flashinfer_mxfp4_cutlass(
     fc2_expert_weights = quant_info.w2_weight
     if weight_global_scale is not None:
         pre_sf = dispatch_output.hidden_states_scale
+        pre_quant = (
+            pop_dp_gather_mxfp8_prequant(x)
+            if not do_pad and pre_sf is None and x.dtype == torch.bfloat16
+            else None
+        )
         if (
             not do_pad
             and pre_sf is not None
             and x.dtype == torch.float8_e4m3fn
         ):
             if pre_sf.ndim == 1:
+                # Already 128x4-swizzled by _unpack_and_swizzle_routed_rows_kernel
+                # (1D [M_pad * G_pad] uint8, matching mxfp8_quantize(..., is_sf_swizzled_layout=True)).
                 input_sf = pre_sf.view(torch.uint8)
             else:
                 from flashinfer import block_scale_interleave
 
                 input_sf = block_scale_interleave(pre_sf.view(torch.uint8))
+        elif pre_quant is not None:
+            from flashinfer import block_scale_interleave
+
+            x, sf_unswizzled = pre_quant
+            input_sf = block_scale_interleave(sf_unswizzled)
         else:
             from flashinfer import mxfp8_quantize
 

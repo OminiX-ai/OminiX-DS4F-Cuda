@@ -1022,6 +1022,8 @@ class DeepseekV2MoE(nn.Module):
                 or get_moe_a2a_backend().is_ascend_ops()
                 or should_use_flashinfer_cutlass_moe_fp4_allgather()
                 or envs.SGLANG_SHARED_EXPERT_TP1.get()
+                or envs.SGLANG_ENABLE_SM120_ROUTED_MXFP8_GATHER.get()
+                or envs.SGLANG_ENABLE_SM120_ROUTED_MXFP8_GATHER_PREFILL.get()
             )
             self.shared_experts = DeepseekV2MLP(
                 hidden_size=config.hidden_size,
@@ -1326,7 +1328,11 @@ class DeepseekV2MoE(nn.Module):
             routed.topk_output,
             pre_quant_input=GatheredMxfp8Scale(routed.scale),
         )
-        if not (_use_aiter and self.routed_scaling_factor_fused_in_topk):
+        if (
+            not _is_cuda
+            and not _is_musa
+            and not (_use_aiter and self.routed_scaling_factor_fused_in_topk)
+        ):
             final_hidden_states *= self.routed_scaling_factor
         if return_moe_output or leave_output_sum:
             return MoEOutput(

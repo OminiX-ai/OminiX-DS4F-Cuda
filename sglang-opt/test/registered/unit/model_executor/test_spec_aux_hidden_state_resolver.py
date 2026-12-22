@@ -104,7 +104,6 @@ class TestDSparkResolverStages(unittest.TestCase):
         target = SimpleNamespace(
             hf_config=SimpleNamespace(architectures=["DeepseekV4ForCausalLM"]),
             hf_text_config=SimpleNamespace(num_hidden_layers=43),
-            hidden_size=4096,
         )
         spec = SimpleNamespace(
             speculative_draft_model_path="/draft",

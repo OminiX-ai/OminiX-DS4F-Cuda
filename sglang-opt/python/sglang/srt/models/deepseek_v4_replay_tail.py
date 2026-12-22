@@ -78,6 +78,19 @@ _is_hip = is_hip()
 _in_replay_tail = False
 
 
+def _state_hidden_dtype(state: Optional[HcState], model) -> Optional[torch.dtype]:
+    """Resolve hidden dtype from HcState without asserting streams is a Tensor."""
+    if state is not None:
+        streams = state.streams
+        if isinstance(streams, torch.Tensor):
+            return streams.dtype
+        if isinstance(streams, HcPending):
+            return streams.residual.dtype
+    embed = getattr(model, "embed_tokens", None)
+    weight = getattr(embed, "weight", None)
+    return weight.dtype if isinstance(weight, torch.Tensor) else None
+
+
 def in_replay_tail_graph() -> bool:
     """True while the tail layers capture or replay a decoder tail graph."""
     return _in_replay_tail
@@ -343,6 +356,18 @@ class DecoderReplayTail:
         # Ranks in the DP layout the MoE sees: all of them when it gathers.
         layout = None if dp_rows is None else (len(dp_rows) if gather else 1)
         gather_ids = gather and self._model.late_layer_vl_routing
+        if (
+            gather_ids
+            and dp_rows
+            and hasattr(self._model, "_can_skip_dead_input_ids_global_gather")
+            and self._model._can_skip_dead_input_ids_global_gather(
+                forward_batch,
+                hidden_dtype=_state_hidden_dtype(state, self._model),
+                uniform_rows=max(dp_rows),
+                layer_start=self._model.late_layer_start,
+            )
+        ):
+            gather_ids = False
         if input_ids_global is None:
             input_ids_global = input_ids
         leaves, has_pre, rebuild = _flatten_state(state)
@@ -482,7 +507,18 @@ class DecoderReplayTail:
         if dp_rows is not None:
             saved_dp = enter_late_layer_dp(tail_batch, dp_rows)
         try:
-            if gather and self._model.late_layer_vl_routing:
+            skip_eager_ids = (
+                gather
+                and self._model.late_layer_vl_routing
+                and hasattr(self._model, "_can_skip_dead_input_ids_global_gather")
+                and self._model._can_skip_dead_input_ids_global_gather(
+                    tail_batch,
+                    hidden_dtype=_state_hidden_dtype(state, self._model),
+                    override_sizes=dp_rows,
+                    layer_start=self._model.late_layer_start,
+                )
+            )
+            if gather and self._model.late_layer_vl_routing and not skip_eager_ids:
                 gathered = input_ids.new_empty((sum(dp_rows), 1))
                 dp_gather_replicate(gathered, input_ids[:, None].clone(), tail_batch)
                 input_ids_global = gathered.squeeze(-1)

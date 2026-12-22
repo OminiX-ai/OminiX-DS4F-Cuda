@@ -127,7 +127,6 @@ class TestTransferStreamOrdering(unittest.TestCase):
         cache._fenced_write_acks = deque()
         cache._finish_write_through_ack = cache.ongoing_write_through.pop
         cache.metrics_collector = None
-        cache.queued_backups = {}
         # Warm up temporary allocations so cudaMalloc cannot hide a missing fence.
         operations = list(controller.write_queue)
         cache.writing_check(write_back=True)

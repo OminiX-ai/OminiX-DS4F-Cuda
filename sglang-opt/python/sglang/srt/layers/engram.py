@@ -6,6 +6,7 @@ sglang.kernels.ops.embeddings.engram_hash to produce identical hash ids.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import dataclasses
 import errno
@@ -15,7 +16,9 @@ import json
 import logging
 import mmap
 import os
+import platform
 import re
+import socket
 import time
 from typing import Optional, Protocol, Tuple
 
@@ -26,9 +29,6 @@ from torch import nn
 
 from sglang.kernels.ops.communication.engram_gather_peer import engram_gather_peer
 from sglang.kernels.ops.embeddings.engram_gate import fused_engram_gate
-_OMINIX_GATE = os.getenv("OMINIX_PACKED_GATE") == "1"
-if _OMINIX_GATE:
-    from ominix_cuda import pack_weights, residual_gate
 from sglang.kernels.ops.embeddings.engram_gather import (
     engram_gather,
     engram_rows_to_token_major,
@@ -91,7 +91,7 @@ from sglang.srt.runtime_context import (
     get_parallel,
     get_serving,
 )
-from sglang.srt.utils import is_cuda, is_gfx95_supported, is_hip
+from sglang.srt.utils import is_cuda, is_gfx95_supported, is_hip, is_npu
 
 logger = logging.getLogger(__name__)
 
@@ -101,24 +101,25 @@ _MILLER_RABIN_WITNESSES = (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37)
 _is_hip = is_hip()
 
 
-@functools.cache
-def _get_model_ops():
-    # EngramHasher is also used on its own; it doesn't need the DSV4 backend.
-    from sglang.srt.platforms import current_platform
-
-    return current_platform.get_dsv4_model_ops()
-
-
 def _cuda_kernels(t: torch.Tensor) -> bool:
     """True where the Triton kernels apply (CUDA and gfx950); other ROCm GPUs and CPU
     take the torch paths."""
     return t.is_cuda and (is_cuda() or is_gfx95_supported())
 
 
+def _needs_fp8_byte_view() -> bool:
+    """True on Ascend A5, whose index kernel implements no fp8 dtype: the engram
+    tables there are gathered through a uint8 view; elsewhere they index directly."""
+    from sglang.srt.hardware_backend.npu.utils import is_npu_arch35
+
+    return is_npu_arch35()
+
+
 def _e8m0_to_float(raw: torch.Tensor) -> torch.Tensor:
     """e8m0 bytes -> fp32 as 2**(e - 127), the arithmetic of torch's own cast.
 
-    Assemble the float bits directly, as in the fused gather kernel.
+    A5 implements no cast for this dtype either, so the float bits are assembled
+    from the exponent byte -- the same shift the GPU gather kernel applies.
     """
     exps = raw.to(torch.int32)
     # E == 0 is 2**-127, a subnormal, not what zero exponent bits bitcast to.
@@ -823,34 +824,212 @@ def _registered_device_ptr(host_ptr: int) -> int:
     return device_ptr.value
 
 
-def _gpu_numa_node() -> int:
-    """Return the host NUMA node for the current CUDA device (zero mbind)."""
-    dev = torch.cuda.current_device()
+_NR_MBIND = {"x86_64": 237, "aarch64": 235}
+_MPOL_BIND = 2
+_MPOL_MF_MOVE = 2
+_NUMA_SHARD_GROUP_CACHE: dict = {}
+
+
+def _host_replica_identity() -> tuple[str, int]:
+    """Stable (host_id, pid_ns_inode) identifying ranks that can share memfds via /proc."""
+    host_id = ""
+    for path in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+        try:
+            with open(path) as f:
+                host_id = f.read().strip()
+            if host_id:
+                break
+        except OSError:
+            continue
+    if not host_id:
+        host_id = socket.gethostname()
     try:
+        pid_ns = os.stat("/proc/self/ns/pid").st_ino
+    except OSError:
+        pid_ns = 0
+    return (host_id, pid_ns)
+
+
+def _gpu_numa_node(device: Optional[int] = None) -> int:
+    """NUMA node attached to the current CUDA GPU (or 0 on single-NUMA / fallback)."""
+    override = os.environ.get("SGLANG_ENGRAM_NUMA_NODE", "").strip()
+    if override:
+        try:
+            return max(0, int(override))
+        except ValueError:
+            logger.warning(
+                "engram host table: ignoring invalid SGLANG_ENGRAM_NUMA_NODE=%r",
+                override,
+            )
+    try:
+        dev = torch.cuda.current_device() if device is None else device
         props = torch.cuda.get_device_properties(dev)
-        bdf = f"{props.pci_domain_id:04x}:{props.pci_bus_id:02x}:{props.pci_device_id:02x}.0"
-        val = int(open(f"/sys/bus/pci/devices/{bdf}/numa_node").read().strip())
-        if val >= 0:
-            return val
+        pci = f"{props.pci_domain_id:04x}:{props.pci_bus_id:02x}:{props.pci_device_id:02x}.0"
+        with open(f"/sys/bus/pci/devices/{pci}/numa_node") as f:
+            node = int(f.read().strip())
+        return max(0, node)
     except Exception:
-        pass
-    return 0 if dev < 4 else 1
+        return 0
 
 
-def _partition_numa_replicas(group, numa_node: int) -> tuple[int, int, int]:
-    """Group TP ranks on the same NUMA node into (owner_rank, replica_rank, replica_size)."""
+def _bind_memory_to_numa_node(addr: int, nbytes: int, numa_node: int) -> bool:
+    """Bind a virtual mapping to ``numa_node`` via Linux mbind(MPOL_BIND|MPOL_MF_MOVE)."""
+    nr = _NR_MBIND.get(platform.machine())
+    if nr is None or numa_node < 0 or nbytes <= 0:
+        return False
+    page_size = mmap.PAGESIZE
+    aligned_len = ((nbytes + page_size - 1) // page_size) * page_size
+    n_words = (numa_node + 1) // 64 + 1
+    mask = (ctypes.c_ulong * n_words)()
+    mask[numa_node // 64] = 1 << (numa_node % 64)
+    maxnode = ctypes.c_ulong(n_words * 64)
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.restype = ctypes.c_long
+    rc = libc.syscall(
+        ctypes.c_long(nr),
+        ctypes.c_void_p(addr),
+        ctypes.c_size_t(aligned_len),
+        ctypes.c_int(_MPOL_BIND),
+        ctypes.byref(mask),
+        maxnode,
+        ctypes.c_uint(_MPOL_MF_MOVE),
+    )
+    if rc == 0:
+        return True
+    err = ctypes.get_errno()
+    logger.info(
+        "engram host table: mbind(numa_node=%d, bytes=%d) returned errno=%d; "
+        "will fall back to sched_setaffinity first-touch placement",
+        numa_node,
+        aligned_len,
+        err,
+    )
+    return False
+
+
+def _parse_cpulist(spec: str) -> set[int]:
+    cpus: set[int] = set()
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            lo_s, hi_s = part.split("-", 1)
+            cpus.update(range(int(lo_s), int(hi_s) + 1))
+        else:
+            cpus.add(int(part))
+    return cpus
+
+
+def _numa_node_cpus(numa_node: int) -> set[int]:
+    path = f"/sys/devices/system/node/node{numa_node}/cpulist"
+    try:
+        with open(path) as f:
+            node_cpus = _parse_cpulist(f.read().strip())
+    except OSError:
+        return set()
+    try:
+        allowed = os.sched_getaffinity(0)
+    except (AttributeError, OSError):
+        return node_cpus
+    return node_cpus & allowed
+
+
+@contextlib.contextmanager
+def _numa_first_touch_context(numa_node: Optional[int]):
+    if numa_node is None:
+        yield False
+        return
+    target = _numa_node_cpus(numa_node)
+    if not target:
+        yield False
+        return
+    try:
+        orig = os.sched_getaffinity(0)
+    except (AttributeError, OSError):
+        yield False
+        return
+    try:
+        os.sched_setaffinity(0, target)
+    except OSError:
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        try:
+            os.sched_setaffinity(0, orig)
+        except OSError:
+            pass
+
+
+def _partition_numa_groups(
+    group, replica_key: tuple[str, int, int]
+) -> tuple[list[list[int]], list[int], int]:
+    """Partition TP ranks by ``replica_key`` in deterministic global order.
+
+    Returns ``(all_subgroups, my_peers, my_rank_in_subgroup)``.
+    """
     world_size = group.world_size
     rank = group.rank_in_group
     if world_size == 1:
-        return 0, 0, 1
-    all_nodes = [None] * world_size
-    torch.distributed.all_gather_object(all_nodes, int(numa_node), group=group.cpu_group)
-    peers = [r for r, n in enumerate(all_nodes) if n == int(numa_node)]
-    return peers[0], peers.index(rank), len(peers)
+        return [[0]], [0], 0
+    all_keys = [None] * world_size
+    torch.distributed.all_gather_object(all_keys, replica_key, group=group.cpu_group)
+    by_key: dict = {}
+    for r, key in enumerate(all_keys):
+        by_key.setdefault(key, []).append(r)
+    subgroups = sorted(by_key.values(), key=lambda peers: peers[0])
+    my_peers = by_key[replica_key]
+    return subgroups, my_peers, my_peers.index(rank)
+
+
+def _partition_numa_replicas(
+    group, replica_key: tuple[str, int, int]
+) -> tuple[int, int, int]:
+    """Group TP ranks sharing ``replica_key`` into (owner_rank, replica_rank, replica_size)."""
+    _, peers, local_idx = _partition_numa_groups(group, replica_key)
+    return peers[0], local_idx, len(peers)
+
+
+def _get_or_create_numa_shard_group(tp_group, replica_key: tuple[str, int, int]):
+    """Build (once per TP group) an intra-NUMA GroupCoordinator for per_numa_sharded."""
+    cache_key = (id(tp_group), replica_key)
+    cached = _NUMA_SHARD_GROUP_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    subgroups, my_peers, local_idx = _partition_numa_groups(tp_group, replica_key)
+    if len(subgroups) == 1:
+        res = (tp_group, my_peers, local_idx)
+        _NUMA_SHARD_GROUP_CACHE[cache_key] = res
+        return res
+    from sglang.srt.distributed.parallel_state import init_model_parallel_group
+
+    # Map TP-local indices to global ranks so every rank calls new_group in
+    # identical deterministic order across all NUMA islands (zero deadlock).
+    tp_global_ranks = tp_group.ranks
+    global_subgroups = [[tp_global_ranks[r] for r in peers] for peers in subgroups]
+    backend = torch.distributed.get_backend(tp_group.device_group)
+    numa_group = init_model_parallel_group(
+        global_subgroups,
+        local_rank=tp_group.local_rank,
+        backend=backend,
+        use_custom_allreduce=False,
+        group_name="engram_numa",
+    )
+    res = (numa_group, my_peers, local_idx)
+    _NUMA_SHARD_GROUP_CACHE[cache_key] = res
+    return res
+
+
 
 
 class _RawHostBufferView:
-    """Zero-copy numpy array-interface wrapper holding a strong ref to owner."""
+    """Zero-copy numpy array-interface wrapper over a raw host-accessible pointer.
+
+    Holds a strong reference to ``owner`` so the underlying CUDA VMM allocation
+    cannot be unmapped while numpy/torch views remain alive.
+    """
 
     def __init__(self, ptr: int, nbytes: int, owner) -> None:
         self.__array_interface__ = {
@@ -865,7 +1044,16 @@ class _RawHostBufferView:
 class _VmmHostAllocation:
     """Owns one mapped CUDA VMM HOST_NUMA allocation with unified host+device RW access."""
 
-    def __init__(self, *, base: int, size: int, granularity: int, numa_node: int, handle, drv) -> None:
+    def __init__(
+        self,
+        *,
+        base: int,
+        size: int,
+        granularity: int,
+        numa_node: int,
+        handle,
+        drv,
+    ) -> None:
         self.base = int(base)
         self.size = int(size)
         self.granularity = int(granularity)
@@ -879,16 +1067,20 @@ class _VmmHostAllocation:
             return
         self._closed = True
         drv = self._drv
-        for fn in (
-            lambda: drv.cuMemUnmap(self.base, self.size),
-            lambda: drv.cuMemAddressFree(self.base, self.size),
-            lambda: drv.cuMemRelease(self._handle) if self._handle is not None else None,
-        ):
+        try:
+            drv.cuMemUnmap(self.base, self.size)
+        except Exception:
+            pass
+        try:
+            drv.cuMemAddressFree(self.base, self.size)
+        except Exception:
+            pass
+        if self._handle is not None:
             try:
-                fn()
+                drv.cuMemRelease(self._handle)
             except Exception:
                 pass
-        self._handle = None
+            self._handle = None
 
     def __del__(self) -> None:
         try:
@@ -898,9 +1090,19 @@ class _VmmHostAllocation:
 
 
 def _alloc_host_numa_vmm_shared(
-    nbytes: int, numa_node: int, owner_rank: int, group
+    nbytes: int,
+    numa_node: int,
+    owner_rank: int,
+    group,
 ) -> _VmmHostAllocation:
-    """Allocate one 2MB HOST_NUMA VMM table per NUMA island shared via POSIX FD."""
+    """Allocate one 2MB-page HOST_NUMA VMM table per NUMA island and share via POSIX FD.
+
+    The NUMA owner rank calls ``cuMemCreate`` with ``CU_MEM_LOCATION_TYPE_HOST_NUMA``
+    and ``CU_MEM_HANDLE_TYPE_POSIX_FILE_DESCRIPTOR`` and exports an FD to intra-NUMA
+    peers via ``exchange_posix_fds`` (AF_UNIX SCM_RIGHTS). Every rank maps the same
+    physical 2MB pages into its own VA with ``cuMemSetAccess`` for both its CUDA
+    device and ``HOST_NUMA(numa_node)`` — no ``cudaHostRegister`` needed.
+    """
     from sglang.srt.utils.cuda_vmm_utils import (
         _get_cuda_driver,
         align_up,
@@ -912,6 +1114,7 @@ def _alloc_host_numa_vmm_shared(
 
     drv = _get_cuda_driver()
     posix_fd_type = drv.CUmemAllocationHandleType.CU_MEM_HANDLE_TYPE_POSIX_FILE_DESCRIPTOR
+
     prop = drv.CUmemAllocationProp()
     prop.type = drv.CUmemAllocationType.CU_MEM_ALLOCATION_TYPE_PINNED
     prop.location.type = drv.CUmemLocationType.CU_MEM_LOCATION_TYPE_HOST_NUMA
@@ -925,9 +1128,10 @@ def _alloc_host_numa_vmm_shared(
     rank = group.rank_in_group
     world = group.world_size
     is_owner = rank == owner_rank
+
     handle = None
-    export_fd = None
-    peer_fds = {}
+    export_fd: Optional[int] = None
+    peer_fds: dict = {}
     try:
         if is_owner:
             handle = check_drv(
@@ -941,6 +1145,7 @@ def _alloc_host_numa_vmm_shared(
                         f"cuMemExportToShareableHandle(POSIX_FD, numa={numa_node})",
                     )
                 )
+
         if world > 1:
             owner_counts = [None] * world
             torch.distributed.all_gather_object(
@@ -962,30 +1167,6 @@ def _alloc_host_numa_vmm_shared(
                 handle = import_peer_handle(
                     None, peer_fds[key], use_fabric=False, peer_rank=owner_rank
                 )
-        base = int(
-            check_drv(
-                drv.cuMemAddressReserve(alloc_size, gran, 0, 0),
-                f"cuMemAddressReserve(size={alloc_size})",
-            )
-        )
-        check_drv(drv.cuMemMap(base, alloc_size, 0, handle, 0), "cuMemMap")
-        d_dev = drv.CUmemAccessDesc()
-        d_dev.location.type = drv.CUmemLocationType.CU_MEM_LOCATION_TYPE_DEVICE
-        d_dev.location.id = torch.cuda.current_device()
-        d_dev.flags = drv.CUmemAccess_flags.CU_MEM_ACCESS_FLAGS_PROT_READWRITE
-        d_host = drv.CUmemAccessDesc()
-        d_host.location.type = drv.CUmemLocationType.CU_MEM_LOCATION_TYPE_HOST_NUMA
-        d_host.location.id = int(numa_node)
-        d_host.flags = drv.CUmemAccess_flags.CU_MEM_ACCESS_FLAGS_PROT_READWRITE
-        check_drv(drv.cuMemSetAccess(base, alloc_size, [d_dev, d_host], 2), "cuMemSetAccess")
-        return _VmmHostAllocation(
-            base=base,
-            size=alloc_size,
-            granularity=gran,
-            numa_node=numa_node,
-            handle=handle,
-            drv=drv,
-        )
     except BaseException:
         if handle is not None:
             try:
@@ -1005,10 +1186,66 @@ def _alloc_host_numa_vmm_shared(
             except OSError:
                 pass
 
+    base = 0
+    mapped = False
+    try:
+        cu_dev = int(check_drv(drv.cuCtxGetDevice(), "cuCtxGetDevice"))
+        base = int(
+            check_drv(
+                drv.cuMemAddressReserve(alloc_size, gran, 0, 0),
+                f"cuMemAddressReserve(HOST_NUMA={numa_node}, size={alloc_size})",
+            )
+        )
+        check_drv(
+            drv.cuMemMap(base, alloc_size, 0, handle, 0),
+            f"cuMemMap(HOST_NUMA={numa_node})",
+        )
+        mapped = True
+        desc_dev = drv.CUmemAccessDesc()
+        desc_dev.location.type = drv.CUmemLocationType.CU_MEM_LOCATION_TYPE_DEVICE
+        desc_dev.location.id = cu_dev
+        desc_dev.flags = drv.CUmemAccess_flags.CU_MEM_ACCESS_FLAGS_PROT_READWRITE
+
+        desc_host = drv.CUmemAccessDesc()
+        desc_host.location.type = drv.CUmemLocationType.CU_MEM_LOCATION_TYPE_HOST_NUMA
+        desc_host.location.id = int(numa_node)
+        desc_host.flags = drv.CUmemAccess_flags.CU_MEM_ACCESS_FLAGS_PROT_READWRITE
+
+        check_drv(
+            drv.cuMemSetAccess(base, alloc_size, [desc_dev, desc_host], 2),
+            f"cuMemSetAccess(HOST_NUMA={numa_node}, dev={cu_dev})",
+        )
+    except BaseException:
+        if mapped:
+            try:
+                drv.cuMemUnmap(base, alloc_size)
+            except Exception:
+                pass
+        if base:
+            try:
+                drv.cuMemAddressFree(base, alloc_size)
+            except Exception:
+                pass
+        if handle is not None:
+            try:
+                drv.cuMemRelease(handle)
+            except Exception:
+                pass
+        raise
+
+    return _VmmHostAllocation(
+        base=base,
+        size=alloc_size,
+        granularity=gran,
+        numa_node=numa_node,
+        handle=handle,
+        drv=drv,
+    )
+
 
 class _HostTable:
     """Host-memory backing for one engram table: one shard per rank, or with
-    replication per_node / per_numa_vmm one whole table shared by the TP/NUMA group.
+    replication per_node one whole table shared by the TP group.
 
     Lives for the whole process: the mapping, the memfd and the cudaHostRegister
     pin are never released because the table is read by every forward.
@@ -1019,17 +1256,21 @@ class _HostTable:
         self.nbytes = nbytes
         self.group = group
         self.dirty = False
-        self.numa_node = None
-        self.owner_rank = 0
-        self.replica_rank = group.rank_in_group
-        self.replica_size = group.world_size
-        self.vmm_alloc = None
+        self.numa_node: Optional[int] = None
+        self.numa_bound: bool = False
+        self.owner_rank: int = 0
+        self.replica_rank: int = 0
+        self.replica_size: int = 1
+        self.vmm_alloc: Optional[_VmmHostAllocation] = None
         per_node = replication == EngramReplication.PER_NODE
+        per_numa = replication == EngramReplication.PER_NUMA
         per_numa_vmm = replication == EngramReplication.PER_NUMA_VMM
+        shared = per_node or per_numa or per_numa_vmm
         if per_numa_vmm:
             self.numa_node = _gpu_numa_node()
+            replica_key = (*_host_replica_identity(), self.numa_node)
             self.owner_rank, self.replica_rank, self.replica_size = (
-                _partition_numa_replicas(group, self.numa_node)
+                _partition_numa_replicas(group, replica_key)
             )
             self.fd = None
             self.mm = None
@@ -1041,13 +1282,36 @@ class _HostTable:
             self.vmm_alloc = _alloc_host_numa_vmm_shared(
                 nbytes, self.numa_node, self.owner_rank, group
             )
+            self.numa_bound = True
             self.bytes = torch.from_numpy(
-                np.asarray(_RawHostBufferView(self.vmm_alloc.base, nbytes, self.vmm_alloc))
+                np.asarray(
+                    _RawHostBufferView(
+                        self.vmm_alloc.base, nbytes, self.vmm_alloc
+                    )
+                )
             )
             self.device_ptr = self.vmm_alloc.base
             group.barrier()
             return
-        if per_node:
+        if per_numa:
+            self.numa_node = _gpu_numa_node()
+            replica_key = (*_host_replica_identity(), self.numa_node)
+            self.owner_rank, self.replica_rank, self.replica_size = (
+                _partition_numa_replicas(group, replica_key)
+            )
+            self.fd = self._open_shared_fd_for_owner(
+                nbytes, f"{name}_numa{self.numa_node}", self.owner_rank
+            )
+            self.mm = mmap.mmap(
+                self.fd,
+                nbytes,
+                flags=mmap.MAP_SHARED,
+                prot=mmap.PROT_READ | mmap.PROT_WRITE,
+            )
+        elif per_node:
+            self.owner_rank = 0
+            self.replica_rank = group.rank_in_group
+            self.replica_size = group.world_size
             self.fd = self._open_shared_fd(nbytes, name)
             self.mm = mmap.mmap(
                 self.fd,
@@ -1056,6 +1320,9 @@ class _HostTable:
                 prot=mmap.PROT_READ | mmap.PROT_WRITE,
             )
         else:
+            # Both replication='none' and replication='per_numa_sharded' use
+            # private anonymous mappings so Linux THP (enabled=[madvise]) backs
+            # them with 100% 2 MB huge pages even when shmem_enabled=[never].
             self.fd = None
             self.mm = mmap.mmap(
                 -1,
@@ -1066,14 +1333,29 @@ class _HostTable:
         # Advisory before the first touch: pages are allocated huge at fault time.
         self.mm.madvise(mmap.MADV_HUGEPAGE)
         self.bytes = torch.frombuffer(self.mm, dtype=torch.uint8)
-        if not per_node:
-            # Cached checkpoint pages, left by a previous server or by the loader,
-            # make the 512 MiB huge-page faults fall back, so empty them first.
+        if per_numa and group.rank_in_group == self.owner_rank:
+            self.numa_bound = _bind_memory_to_numa_node(
+                self.bytes.data_ptr(), nbytes, self.numa_node
+            )
+            if not self.numa_bound:
+                with _numa_first_touch_context(self.numa_node) as pinned:
+                    if pinned:
+                        _drop_page_cache_once(
+                            "before NUMA first-touch pre-fault of per_numa table"
+                        )
+                        np.frombuffer(self.mm, dtype=np.uint8)[:: mmap.PAGESIZE] = 0
+                        self.numa_bound = True
+        if not shared:
+            self.numa_node = _gpu_numa_node()
+            self.numa_bound = _bind_memory_to_numa_node(
+                self.bytes.data_ptr(), nbytes, self.numa_node
+            )
             _drop_page_cache_once("before pre-faulting the per-rank shard")
-            np.frombuffer(self.mm, dtype=np.uint8)[:: mmap.PAGESIZE] = 0
-        if per_node:
-            # Every rank holds the fd before rank 0 continues; the /proc path only
-            # resolves while rank 0 keeps its descriptor.
+            with _numa_first_touch_context(self.numa_node) as pinned:
+                np.frombuffer(self.mm, dtype=np.uint8)[:: mmap.PAGESIZE] = 0
+                if pinned:
+                    self.numa_bound = True
+        if shared:
             group.barrier()
         err = torch.cuda.cudart().cudaHostRegister(self.bytes.data_ptr(), nbytes, 0)
         if int(err) != 0:
@@ -1095,6 +1377,31 @@ class _HostTable:
             raise RuntimeError(
                 "engram host table: cannot open rank 0's memfd through /proc; the "
                 "TP ranks must share a PID namespace"
+            ) from e
+
+    def _open_shared_fd_for_owner(self, nbytes: int, name: str, owner_rank: int) -> int:
+        is_owner = self.group.rank_in_group == owner_rank
+        my_owner = None
+        fd = -1
+        if is_owner:
+            fd = os.memfd_create(name, 0)
+            os.ftruncate(fd, nbytes)
+            my_owner = (os.getpid(), fd)
+        if self.group.world_size == 1:
+            return fd
+        all_owners = [None] * self.group.world_size
+        torch.distributed.all_gather_object(
+            all_owners, my_owner, group=self.group.cpu_group
+        )
+        if is_owner:
+            return fd
+        pid, owner_fd = all_owners[owner_rank]
+        try:
+            return os.open(f"/proc/{pid}/fd/{owner_fd}", os.O_RDWR)
+        except OSError as e:
+            raise RuntimeError(
+                f"engram host table: cannot open NUMA owner rank {owner_rank}'s memfd "
+                "through /proc; ranks sharing a NUMA replica must share a PID namespace"
             ) from e
 
     def _collapse(self, tries: int = 3) -> None:
@@ -1125,20 +1432,30 @@ class _HostTable:
         self.dirty = False
         if self.replication == EngramReplication.PER_NUMA_VMM:
             self.group.barrier()
+            if self.group.rank_in_group == 0:
+                drop_checkpoint_page_cache()
+            gran_mb = (
+                self.vmm_alloc.granularity / 2**20
+                if self.vmm_alloc is not None
+                else 0.0
+            )
             logger.info(
                 "engram host table %s: replication=per_numa_vmm, numa_node=%s, "
-                "granularity=%d KiB, %.0f MiB allocated",
+                "%.0f MiB via CUDA VMM HOST_NUMA (gran=%.0f MiB pinned pages, zero collective)",
                 label,
                 self.numa_node,
-                (self.vmm_alloc.granularity // 1024) if self.vmm_alloc else 0,
                 self.nbytes / 2**20,
+                gran_mb,
             )
             return
-        per_node = self.replication == EngramReplication.PER_NODE
-        if per_node:
+        shared = self.replication in (
+            EngramReplication.PER_NODE,
+            EngramReplication.PER_NUMA,
+        )
+        if shared:
             self.group.barrier()
         mapped_kb, huge_kb = _huge_pages_backing(self.bytes.data_ptr())
-        if not per_node and huge_kb < mapped_kb * 0.98:
+        if not shared and huge_kb < mapped_kb * 0.98:
             # The loader's own reads refilled the page cache; empty it again so the
             # collapse can find contiguous memory.
             drop_checkpoint_page_cache()
@@ -1151,7 +1468,7 @@ class _HostTable:
             f"({pct:.0f}%)"
         )
         if huge_kb == 0:
-            knob = "shmem_enabled" if per_node else "enabled"
+            knob = "shmem_enabled" if shared else "enabled"
             logger.warning(
                 "%s. No huge pages: expect ~10x slower lookups (one TLB miss per row); "
                 "transparent_hugepage/%s is '%s'",
@@ -1612,7 +1929,7 @@ class EngramTableBackend(Protocol):
 class EngramEmbedding(nn.Module):
     """One layer's hash table with e8m0 block scales, dequantized on lookup: fp8
     e4m3 rows, or with `mxfp4` E2M1 pairs [rows, dim // 2] as the checkpoint
-    stores them, half the row bytes. Symmetric INT8 rows use byte-view scales.
+    stores them, half the row bytes. ModelSlim int8 rows use byte-view scales.
 
     Rows are sharded over the TP group in device memory, aligned to the hash
     columns where they divide evenly (`shard_range`); --engram-config can read
@@ -1629,12 +1946,13 @@ class EngramEmbedding(nn.Module):
         layer_id: int,
         column_bounds: tuple[int, ...],
         *,
-        weight_dtype: torch.dtype = torch.float8_e4m3fn,
+        mxfp4: bool = False,
         layout: Optional[EngramLayout] = None,
+        storage: dict | None = None,
     ):
         super().__init__()
         self.dim = dim
-        mxfp4 = self.mxfp4 = weight_dtype == torch.uint8
+        self.mxfp4 = mxfp4
         self.row_bytes = _table_row_bytes(dim, mxfp4)
         self.tp_size = get_parallel().tp_size
         self.host_table: Optional[_HostTable] = None
@@ -1644,32 +1962,73 @@ class EngramEmbedding(nn.Module):
         # stages (enable_scheduler_staging asserts a host_table).
         self.staged_by_scheduler = False
         config = resolve_engram_config(len(column_bounds) - 1)
-        model_ops = _get_model_ops()
-        if weight_dtype == torch.int8 and config.lookup == EngramLookup.PEER_READ:
-            raise ValueError("INT8 Engram requires device-local table shards")
+        int8_storage = storage is not None
+        if int8_storage:
+            if mxfp4:
+                raise ValueError("INT8 Engram storage cannot also use MXFP4 tables")
+            expected = {
+                "format": "int8_sym",
+                "weight_dtype": "I8",
+                "layout": "row_major",
+                "group_size": FP8_BLOCK_SIZE,
+                "axis": 1,
+                "scale_suffix": "scale",
+                # Safetensors scale tag; the loader keeps the raw bytes as uint8.
+                "scale_dtype": "F8_E8M0",
+                "weight_shape": [num_embeddings, dim],
+                "scale_shape": [num_embeddings, dim // FP8_BLOCK_SIZE],
+            }
+            if any(storage.get(k) != v for k, v in expected.items()):
+                raise ValueError(f"Unsupported Engram embedding storage: {storage}")
+            if config.lookup == EngramLookup.PEER_READ:
+                raise ValueError("INT8 Engram requires device-local table shards")
         if config.host_uva:
-            if model_ops is None or not model_ops.supports_engram_host_uva():
+            if not is_npu() or not 220 <= torch.npu.get_soc_version() < 230:
                 raise ValueError("--engram-config: host_uva requires an Ascend A2 NPU")
-            if weight_dtype != torch.int8:
+            if not int8_storage:
                 raise ValueError("--engram-config: host_uva requires an INT8 table")
         elif config.placement == EngramPlacement.CPU:
-            if model_ops is not None:
-                self._offload_backend = model_ops.make_engram_offload_backend(
-                    layout, dim, layer_id, weight_dtype
-                )
-                self._offload_backend.install_params(self)
+            if int8_storage:
+                from sglang.srt.hardware_backend.npu.utils import is_npu_arch22
+
+                if not is_npu_arch22():
+                    raise ValueError("INT8 Engram requires device-local table shards")
+            if is_npu():
+                self._init_offload_backend(layout, dim, layer_id, storage)
                 return
-            if weight_dtype == torch.int8:
-                raise ValueError("INT8 Engram requires device-local table shards")
         tp_rank = get_parallel().tp_rank
+        self._numa_group = None
+        self._numa_peers: Optional[list[int]] = None
+        self._shard_rank = tp_rank
+        self._shard_world = self.tp_size
+        if config.replication == EngramReplication.PER_NUMA_SHARDED:
+            numa_node = _gpu_numa_node()
+            replica_key = (*_host_replica_identity(), numa_node)
+            numa_group, numa_peers, local_idx = _get_or_create_numa_shard_group(
+                get_parallel().tp_group, replica_key
+            )
+            self._numa_group = numa_group
+            self._numa_peers = numa_peers
+            self._shard_rank = local_idx
+            self._shard_world = len(numa_peers)
         self.row_start, row_end = shard_range(
-            num_embeddings, column_bounds, tp_rank, self.tp_size
+            num_embeddings, column_bounds, self._shard_rank, self._shard_world
         )
         self.rows = row_end - self.row_start
         self._sort_host_reads = False
         self.peer: Optional[_PeerShards] = None
         self.lookup = config.lookup
-        self._cols_per_rank = cols_per_rank(len(column_bounds) - 1, self.tp_size)
+        self._cols_per_rank = cols_per_rank(len(column_bounds) - 1, self._shard_world)
+        if (
+            config.replication == EngramReplication.PER_NUMA_SHARDED
+            and self.lookup == EngramLookup.ALL_TO_ALL
+            and self._cols_per_rank is None
+        ):
+            raise ValueError(
+                f"--engram-config: replication 'per_numa_sharded' with lookup 'all_to_all' "
+                f"requires {len(column_bounds) - 1} hash columns to divide evenly across "
+                f"intra-NUMA shard world {self._shard_world}."
+            )
         if config.replication == EngramReplication.GROUP_SHARDS:
             self.peer = _GroupShards(
                 num_embeddings,
@@ -1716,13 +2075,15 @@ class EngramEmbedding(nn.Module):
                 self.weight.nbytes + self.scale.nbytes,
             )
         elif config.placement == EngramPlacement.CPU and not config.host_uva:
-            self._init_host_table(num_embeddings, dim, layer_id, config.replication)
+            self._init_host_table(
+                num_embeddings, dim, layer_id, config.replication, column_bounds
+            )
         else:
             self.weight = nn.Parameter(
                 torch.empty(
                     self.rows,
                     self.row_bytes,
-                    dtype=weight_dtype,
+                    dtype=torch.int8 if int8_storage else _table_dtype(mxfp4),
                 ),
                 requires_grad=False,
             )
@@ -1730,21 +2091,45 @@ class EngramEmbedding(nn.Module):
                 torch.empty(
                     self.rows,
                     dim // FP8_BLOCK_SIZE,
-                    # INT8 lookup decodes E8M0 scales from the checkpoint bytes.
-                    dtype=torch.uint8
-                    if weight_dtype == torch.int8
-                    else torch.float8_e8m0fnu,
+                    # A3 has no E8M0 arithmetic; retain the checkpoint bytes.
+                    dtype=torch.uint8 if int8_storage else torch.float8_e8m0fnu,
                 ),
                 requires_grad=False,
             )
         self.weight.weight_loader = self._load_rows
         self.scale.weight_loader = self._load_rows
 
+    def _init_offload_backend(
+        self,
+        layout: Optional[EngramLayout],
+        dim: int,
+        layer_id: int,
+        storage: dict | None = None,
+    ) -> None:
+        if self.mxfp4:
+            raise ValueError("NPU Engram offload supports INT8/FP8 tables, not MXFP4")
+        assert layout is not None, (
+            "the NPU engram host offload needs the layer's EngramLayout; "
+            "Engram must pass layout= to EngramEmbedding"
+        )
+        from sglang.srt.hardware_backend.npu.modules.engram_offload import (
+            NpuEngramOffloadBackend,
+        )
+
+        self._offload_backend = NpuEngramOffloadBackend(layout, dim, layer_id, storage)
+        self._offload_backend.install_params(self)
+
     def _init_host_table(
-        self, num_embeddings: int, dim: int, layer_id: int, replication: str
+        self,
+        num_embeddings: int,
+        dim: int,
+        layer_id: int,
+        replication: str,
+        column_bounds: tuple[int, ...],
     ):
         shared = replication in (
             EngramReplication.PER_NODE,
+            EngramReplication.PER_NUMA,
             EngramReplication.PER_NUMA_VMM,
         )
         n = num_embeddings if shared else self.rows
@@ -1756,13 +2141,17 @@ class EngramEmbedding(nn.Module):
             f"sglang_engram_{layer_id}",
             get_parallel().tp_group,
         )
-        if replication == EngramReplication.PER_NUMA_VMM:
-            # Each NUMA island owns an independent full replica; partition rows across
-            # intra-NUMA ranks so every NUMA island loads 100% of rows in parallel.
-            rs = self.host_table.replica_rank
-            rz = self.host_table.replica_size
-            self.row_start = num_embeddings * rs // rz
-            self.rows = num_embeddings * (rs + 1) // rz - self.row_start
+        if replication in (
+            EngramReplication.PER_NUMA,
+            EngramReplication.PER_NUMA_VMM,
+        ):
+            self.row_start, row_end = shard_range(
+                num_embeddings,
+                column_bounds,
+                self.host_table.replica_rank,
+                self.host_table.replica_size,
+            )
+            self.rows = row_end - self.row_start
         weight, scale = _table_views(self.host_table.bytes, n, dim, self.mxfp4)
         self.weight = nn.Parameter(weight, requires_grad=False)
         self.scale = nn.Parameter(scale, requires_grad=False)
@@ -1774,7 +2163,15 @@ class EngramEmbedding(nn.Module):
     def _shared(self) -> bool:
         return self.host_table is not None and self.host_table.replication in (
             EngramReplication.PER_NODE,
+            EngramReplication.PER_NUMA,
             EngramReplication.PER_NUMA_VMM,
+        )
+
+    def _collective_group(self):
+        return (
+            self._numa_group
+            if self._numa_group is not None
+            else get_parallel().tp_group
         )
 
     @property
@@ -1806,7 +2203,7 @@ class EngramEmbedding(nn.Module):
         rows = slice(self.row_start, self.row_start + self.rows)
         dst = param.data[rows] if self._shared else param.data
         src = loaded_weight[rows]
-        # Outside INT8 scales, uint8 denotes a packed MXFP4 table.
+        # Outside ModelSlim INT8 scales, uint8 denotes a packed MXFP4 table.
         src_mxfp4, dst_mxfp4 = src.dtype == torch.uint8, dst.dtype == torch.uint8
         assert src.shape == dst.shape and src_mxfp4 == dst_mxfp4, (
             f"checkpoint engram tensor {src.dtype} {tuple(src.shape)} does not fit "
@@ -1918,15 +2315,18 @@ class EngramEmbedding(nn.Module):
         if indices.shape[0] == 0:
             return self.new_rows(indices)
         values = self._owned_rows(indices)
-        if self.tp_size > 1:
+        if self._shard_world > 1:
             values = self._reduce_owned_rows(values)
         return values
 
     def _reduce_owned_rows(self, values: torch.Tensor) -> torch.Tensor:
+        group = self._collective_group()
+        if self._numa_group is not None:
+            return group.all_reduce(values)
         if _is_hip and values.is_cuda:
             # Integer addition preserves all BF16 bits because exactly one shard owns each row.
             inplace_all_reduce(
-                values.view(torch.int32), group_name=get_parallel().tp_group.unique_name
+                values.view(torch.int32), group_name=group.unique_name
             )
             return values
         return tensor_model_parallel_all_reduce(values)
@@ -1950,10 +2350,12 @@ class EngramEmbedding(nn.Module):
             weight, scale = self.weight, self.scale
             if weight.dtype == torch.int8:
                 # Only the requested rows are dequantized, using graph-safe
-                # INT8/UINT8 gathers and FP32 arithmetic.
+                # INT8/UINT8 gathers and FP32 arithmetic (no FP8 casts on A3).
                 weight = weight[local]
                 scale = _e8m0_to_float(scale[local])
-            elif (ops := _get_model_ops()) is not None and ops.needs_fp8_byte_gather():
+            elif _needs_fp8_byte_view():
+                # A5 has neither an fp8 index nor an e8m0 cast, so both tables are
+                # read as bytes and the scale's float bits are built directly.
                 weight = weight.view(torch.uint8)[local].view(torch.float8_e4m3fn)
                 scale = _e8m0_to_float(scale.view(torch.uint8)[local])
             else:
@@ -1998,10 +2400,12 @@ class EngramEmbedding(nn.Module):
         # A graph that captures this exchange cannot replay next to an idle,
         # eager DP rank (prefill_graph_tolerates_sum_len).
         note_dp_exchange_in_prefill_graph()
+        group = self._collective_group()
         ids = indices.new_empty((sum(sizes), *indices.shape[1:]))
-        get_parallel().tp_group.all_gatherv(
-            indices.contiguous(), sizes=sizes, output=ids
-        )
+        if len(set(sizes)) == 1:
+            group.all_gather_into_tensor(ids, indices.contiguous())
+        else:
+            group.all_gatherv(indices.contiguous(), sizes=sizes, output=ids)
         if self.lookup == EngramLookup.REDUCE_SCATTER:
             out = self._dp_reduce_scatter_lookup(ids, sizes)
         else:
@@ -2013,7 +2417,7 @@ class EngramEmbedding(nn.Module):
     ) -> torch.Tensor:
         """Look up the owned rows of every rank's `ids`; a reduce-scatter hands each
         rank its own tokens' rows."""
-        group = get_parallel().tp_group
+        group = self._collective_group()
         values = self._owned_rows(ids).view(ids.shape[0], -1)
         if len(set(sizes)) > 1:
             return group.reduce_scatterv(values, sizes=sizes)
@@ -2026,20 +2430,23 @@ class EngramEmbedding(nn.Module):
         self, ids: torch.Tensor, sizes: list[int]
     ) -> torch.Tensor:
         """Look up this rank's own hash columns for every token, then send each rank
-        its part, 1/tp of the bytes a reduce-scatter moves. Hash ids are [token,
+        its part, 1/world of the bytes a reduce-scatter moves. Hash ids are [token,
         n-gram size, head], so the columns are in that order."""
-        parallel = get_parallel()
-        group = parallel.tp_group
-        k, n = self._cols_per_rank, sizes[parallel.attn_dp_rank]
-        start = parallel.tp_rank * k
+        group = self._collective_group()
+        world = self._shard_world
+        rank_in_shard = self._shard_rank
+        k, n = self._cols_per_rank, sizes[rank_in_shard]
+        start = rank_in_shard * k
         own = ids.flatten(1)[:, start : start + k].contiguous()
         values = self._owned_rows(own).view(own.shape[0], -1)
-        recv = values.new_empty((self.tp_size * n, values.shape[1]))
+        if world == 1:
+            return values
+        recv = values.new_empty((world * n, values.shape[1]))
         if len(set(sizes)) > 1:
             torch.distributed.all_to_all_single(
                 recv,
                 values,
-                output_split_sizes=[n] * self.tp_size,
+                output_split_sizes=[n] * world,
                 input_split_sizes=sizes,
                 group=group.device_group,
             )
@@ -2047,7 +2454,7 @@ class EngramEmbedding(nn.Module):
             # Equal counts (MAX_LEN batches, CUDA graphs) take the fixed-size collective.
             group.all_to_all_single(recv.view(-1), values.view(-1))
         # [source rank, token, its columns] -> [token, columns in rank order]
-        return engram_rows_to_token_major(recv, self.tp_size)
+        return engram_rows_to_token_major(recv, world)
 
     def _dp_sizes(
         self, indices: torch.Tensor, forward_batch: ForwardBatch
@@ -2067,7 +2474,7 @@ class EngramEmbedding(nn.Module):
         if padding.is_max_len():
             # Every rank holds n padded rows, so the counts survive a graph capture.
             full = get_global_dp_buffer_len() == self.tp_size * n
-            return [n] * self.tp_size if full else None
+            return [n] * self._shard_world if full else None
         if torch.cuda.is_current_stream_capturing():
             return None
         sizes = get_dp_global_num_tokens()
@@ -2077,6 +2484,8 @@ class EngramEmbedding(nn.Module):
             or sizes[parallel.attn_dp_rank] != n
         ):
             return None
+        if self._numa_peers is not None:
+            return [sizes[r] for r in self._numa_peers]
         return list(sizes)
 
     def _dp_global_buffer_lookup(
@@ -2098,12 +2507,18 @@ class EngramEmbedding(nn.Module):
             device=values.device,
         )
         padding = forward_batch.dp_padding_mode
-        if (
-            padding is not None
-            and padding.is_max_len()
-            and self.tp_size == get_parallel().attn_dp_size
-            and rows == self.tp_size * local.shape[0]
-        ) or is_dp_gatherv_active():
+        # With per_numa_sharded (>1 NUMA replicas), never reduce_scatter across the
+        # full TP group (which would sum duplicate replicas); reduce intra-NUMA then
+        # slice local rows via dp_scatter.
+        if self._numa_peers is None and (
+            (
+                padding is not None
+                and padding.is_max_len()
+                and self.tp_size == get_parallel().attn_dp_size
+                and rows == self.tp_size * local.shape[0]
+            )
+            or is_dp_gatherv_active()
+        ):
             if _is_hip and values.is_cuda:
                 dp_reduce_scatter_tensor(
                     local.view(torch.int32), values.view(torch.int32)
@@ -2149,8 +2564,8 @@ def engram_gate(
     key = key.float().unflatten(-1, (hc_mult, dim))
     weight = q_weight.float() * k_weight.float()
     residual = x.float()
-    # When the value projection already uses the rotated basis, only the
-    # gate query needs to be expressed in the original key/gate basis.
+    # ModelSlim QuaRot exports keep key/gate in the original basis, but
+    # already rotate value. Undo the rotation only for the gate's query.
     h = residual if gate_basis is None else residual @ gate_basis.T
     # Normalized per (token, hc copy) over dim, not jointly over the copies.
     rstd = torch.rsqrt(h.square().mean(-1) + eps) * torch.rsqrt(
@@ -2159,12 +2574,14 @@ def engram_gate(
     dot = (h * weight * key).sum(-1) * rstd * dim**-0.5
     # Signed square root before the sigmoid, matching the training kernel.
     magnitude = dot.abs().clamp_min(clamp_value).sqrt()
-    model_ops = _get_model_ops()
-    signed_root = (
-        torch.copysign(magnitude, dot)
-        if model_ops is None
-        else model_ops.engram_signed_root(magnitude, dot)
-    )
+    if dot.device.type == "npu":
+        from sglang.srt.hardware_backend.npu.utils import is_npu_arch35
+
+        # A3 reads the FP32 sign bit during graph capture, including for -0.
+        negative = dot < 0 if is_npu_arch35() else dot.view(torch.int32) < 0
+        signed_root = torch.where(negative, -magnitude, magnitude)
+    else:
+        signed_root = torch.copysign(magnitude, dot)
     gate = torch.sigmoid(signed_root)
     out = (residual + gate.unsqueeze(-1) * value.float().unsqueeze(-2)).to(x.dtype)
     if input_ids is not None:
@@ -2189,18 +2606,24 @@ class Engram(nn.Module):
         self.eps = config.rms_norm_eps
         self.clamp_value = 1e-6
         dim, hc_mult = config.hidden_size, config.hc_mult
-        num_embeddings = layout.num_embeddings[self.layer_hash_index]
-        dtype = _table_dtype(_engram_table_is_mxfp4(config))
-        table_dtype = getattr(quant_config, "get_engram_table_dtype", None)
-        if table_dtype is not None:
-            dtype = table_dtype(layer_id, num_embeddings, layout.head_dim, dtype)
+        storage = None
+        # Select the INT8 layout only when the checkpoint declares it.
+        if is_npu() and quant_config is not None:
+            storage = (
+                getattr(quant_config, "quant_description", {})
+                .get("optional", {})
+                .get("embedding_storage", {})
+                .get("modules", {})
+                .get(f"layers.{layer_id}.engram.embed")
+            )
         self.embed = EngramEmbedding(
-            num_embeddings,
+            layout.num_embeddings[self.layer_hash_index],
             layout.head_dim,
             layer_id,
             column_bounds=layout.column_bounds(self.layer_hash_index),
-            weight_dtype=dtype,
+            mxfp4=_engram_table_is_mxfp4(config),
             layout=layout,
+            storage=storage,
         )
         n_hash_cols = (layout.max_ngram_size - 1) * layout.n_heads
         self.wkv = ReplicatedLinear(
@@ -2263,15 +2686,6 @@ class Engram(nn.Module):
         gate_basis: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
         image_ids = input_ids if self.image_token_id is not None else None
-        # Explicit opt-in only for static checkpoints. Packed weights are per-layer,
-        # never reused across loads or engine processes.
-        if _OMINIX_GATE and _cuda_kernels(x) and x.is_contiguous() and kv.is_contiguous():
-            if not hasattr(self, "_packed_gate"):
-                self._packed_gate = pack_weights(self.q_weight, self.k_weight)
-                self._gate_hits = 0
-                print("OMINIX_PACKED_GATE active", self.layer_hash_index, tuple(x.shape), flush=True)
-            self._gate_hits += 1
-            return residual_gate(x, kv, self._packed_gate, self.eps, self.clamp_value, image_ids, self.image_token_id)
         return engram_gate(
             x,
             kv,

@@ -5,20 +5,24 @@ Use this contract for every model page under
 
 ## Opening structure
 
-Declare outputs, applicable use cases, and supported request modes in frontmatter:
+Import and render the shared tag widget immediately after frontmatter:
 
-```yaml
-modalities: [video, audio]
-use_cases: [video-generation]
-capabilities: [t2v, i2v]
-highlights: ["720p", "4–15 seconds"]
+```mdx
+import { DiffusionModelTags } from '/src/snippets/diffusion/model-tags.jsx';
+
+<DiffusionModelTags tags={["video + audio", "text-to-video", "reference control", "4–15 seconds"]} />
 ```
 
-Use `capabilities` for searchable tags. Reserve optional `highlights` for short,
-non-clickable details such as resolution or duration. Omit unused fields.
-After adding the page to `docs/docs.json`, run `node docs/scripts/gen_cookbook_model_index.mjs`
-from the repository root. It generates both the tag row and directory index from the
-frontmatter. Do not import a tag component or edit the generated row.
+Use 4–6 tags, ordered from broad to specific:
+
+1. output modality or product class;
+2. primary request modes;
+3. the capability that differentiates the model;
+4. an important scale, latency, duration, resolution, or architecture fact.
+
+Do not spend tags on generic claims such as `native`, `fast`, `high quality`, or
+`SGLang`. Attention backends, Cache-DiT, and online quantization are feature overlays,
+not model identity, unless a published checkpoint is intrinsically tied to that format.
 
 The page must start with `## 1. Quick start`: keep installation to one runnable
 command, add at most one short orientation paragraph, and render the scoped command

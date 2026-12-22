@@ -83,18 +83,18 @@ class Lora(msgspec.Struct):
             action_kwargs={"type": str, "nargs": "*"},
         ),
     ] = None
-    max_host_loras: A[
+    max_loaded_loras: A[
         Optional[int],
-        "Maximum number of LoRA adapters held in host (CPU) memory at a time; beyond it, the least recently used unpinned adapter is unloaded when another is loaded. Must be >= `--max-device-loras`. Unset means no limit.",
+        "If specified, it limits the maximum number of LoRA adapters loaded in CPU memory at a time. The value must be greater than or equal to `--max-loras-per-batch`.",
     ] = None
-    max_device_loras: A[
+    max_loras_per_batch: A[
         int,
-        "GPU LoRA pool size in adapter slots, including the slot for base-model requests: a batch holds at most this many distinct adapters, and pinned adapters keep their slots. Must be <= `--max-host-loras`. With pipeline parallelism, shared across all in-flight microbatches.",
+        "GPU pool capacity in distinct adapter IDs, including None for base-model requests. With pipeline parallelism, shared across all in-flight microbatches.",
     ] = 8
-    device_lora_eviction_policy: A[
+    lora_eviction_policy: A[
         str,
         Arg(
-            help="Eviction policy of the GPU LoRA pool when it is full. 'lru': Least Recently Used (default, better cache efficiency). 'fifo': First-In-First-Out. The host tier (`--max-host-loras`) is always LRU.",
+            help="LoRA adapter eviction policy when memory pool is full. 'lru': Least Recently Used (default, better cache efficiency). 'fifo': First-In-First-Out.",
             choices=["lru", "fifo"],
         ),
     ] = "lru"

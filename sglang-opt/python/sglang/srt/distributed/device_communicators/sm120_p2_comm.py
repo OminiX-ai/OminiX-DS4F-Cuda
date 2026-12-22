@@ -809,6 +809,618 @@ void launch_sparse_ipc_rs(
   }
 }
 
+// ============================================================================
+// 3. SM120 Phase 3 (100% Bit-Exact): Zero-Contention n_real SHM AG,
+//    Hardware Copy Engine DMA AG/RS, Warp-Per-Row 128B-Aligned Sparse IPC AG,
+//    and Varlen/Uniform Warp-Per-Row Sparse IPC RS!
+// ============================================================================
+__device__ __forceinline__ uint32_t row_is_active_ids_ptr(
+    const int32_t* row_ids, int top_k, int ep_start, int ep_end) {
+  for (int k = 0; k < top_k; ++k) {
+    int eid = __ldg(row_ids + k);
+    if (eid >= ep_start && eid < ep_end) {
+      return 1U;
+    }
+  }
+  return 0U;
+}
+
+__global__ void shm_pair_dma_barrier_kernel(
+    uint64_t tx_base, uint64_t rx_base, uint32_t* epoch_state) {
+  const uint32_t epoch = enter_epoch(epoch_state);
+  const uint32_t slot = epoch & 1U;
+  if (threadIdx.x == 0) {
+    fence_sys();
+    uint32_t* tx_flag =
+        reinterpret_cast<uint32_t*>(tx_base) + (slot * kMaxBlocks) * kFlagStrideWords;
+    const uint32_t* rx_flag =
+        reinterpret_cast<const uint32_t*>(rx_base) + (slot * kMaxBlocks) * kFlagStrideWords;
+    st_release_sys_u32(tx_flag, epoch);
+    while (epoch_pending(ld_acquire_sys_u32(rx_flag), epoch)) {
+    }
+  }
+  retire_epoch(epoch_state, epoch);
+}
+
+__global__ void bf16_add_u4_kernel(
+    const uint4* a, const uint4* b, uint4* out, int64_t n_packs) {
+  int64_t idx = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+  for (; idx < n_packs; idx += stride) {
+    st_global_u4(out + idx, add_bf16_u4_fp32(ld_global_nc_u4(a + idx), ld_global_nc_u4(b + idx)));
+  }
+}
+
+struct ShmNrealAgParams {
+  uint64_t tx_base;
+  uint64_t rx_base;
+  uint64_t data_offset;
+  uint64_t slot_bytes;
+  uint32_t* epoch_state;
+  const uint4* input;
+  uint4* output;  // peer-only [rows_peer_max, row_packs]
+  const int32_t* n_real_ptr;
+  int64_t rows_self_max;
+  int64_t rows_peer_max;
+  int64_t row_packs;
+  int64_t id_byte_off;
+  int top_k;
+  int pad_expert_id;
+};
+
+__global__ void shm_pair_nreal_ag_kernel(ShmNrealAgParams p) {
+  const uint32_t epoch = enter_epoch(p.epoch_state);
+  const uint32_t slot = epoch & 1U;
+
+  __shared__ int64_t s_ns;
+  __shared__ int64_t s_np;
+  if (threadIdx.x == 0) {
+    int64_t ns = p.rows_self_max;
+    if (p.n_real_ptr != nullptr) {
+      int64_t dev_n = static_cast<int64_t>(__ldg(p.n_real_ptr));
+      if (dev_n < ns) ns = dev_n;
+      if (dev_n < 0) ns = 0;
+    }
+    s_ns = ns;
+  }
+  __syncthreads();
+
+  const int64_t ns = s_ns;
+  const int64_t self_packs = ns * p.row_packs;
+  const int64_t ppc = (self_packs + gridDim.x - 1) / gridDim.x;
+  const int64_t begin = static_cast<int64_t>(blockIdx.x) * ppc;
+  const int64_t end = min(self_packs, begin + ppc);
+
+  uint4* tx_data = reinterpret_cast<uint4*>(p.tx_base + p.data_offset + slot * p.slot_bytes);
+  const uint4* rx_data = reinterpret_cast<const uint4*>(p.rx_base + p.data_offset + slot * p.slot_bytes);
+  for (int64_t idx = begin + threadIdx.x; idx < end; idx += blockDim.x) {
+    st_relaxed_sys_u4(tx_data + idx, ld_global_nc_u4(p.input + idx));
+  }
+
+  __syncthreads();
+  if (threadIdx.x == 0) {
+    uint32_t* tx_flag = reinterpret_cast<uint32_t*>(p.tx_base) +
+                        (slot * kMaxBlocks + blockIdx.x) * kFlagStrideWords;
+    const uint32_t* rx_flag = reinterpret_cast<const uint32_t*>(p.rx_base) +
+                              (slot * kMaxBlocks + blockIdx.x) * kFlagStrideWords;
+    // Store ns right beside this CTA's own epoch flag inside the same 128B cache line!
+    st_relaxed_sys_u32(tx_flag + 1, static_cast<uint32_t>(ns));
+    fence_sys();
+    st_release_sys_u32(tx_flag, epoch);
+    while (epoch_pending(ld_acquire_sys_u32(rx_flag), epoch)) {
+    }
+    s_np = static_cast<int64_t>(ld_relaxed_sys_u32(rx_flag + 1));
+  }
+  __syncthreads();
+
+  const int64_t np = min(p.rows_peer_max, s_np);
+  const int64_t peer_packs = np * p.row_packs;
+  const int64_t p_ppc = (peer_packs + gridDim.x - 1) / gridDim.x;
+  const int64_t p_begin = static_cast<int64_t>(blockIdx.x) * p_ppc;
+  const int64_t p_end = min(peer_packs, p_begin + p_ppc);
+  for (int64_t idx = p_begin + threadIdx.x; idx < p_end; idx += blockDim.x) {
+    st_global_u4(p.output + idx, ld_relaxed_sys_u4(rx_data + idx));
+  }
+  // Stamp pad_expert_id + zero topk_weights into peer's skipped pad rows [np, rows_peer_max)
+  for (int64_t r = np + blockIdx.x; r < p.rows_peer_max; r += gridDim.x) {
+    if (threadIdx.x < p.top_k) {
+      uint8_t* tail_base =
+          reinterpret_cast<uint8_t*>(p.output + r * p.row_packs) + p.id_byte_off;
+      int32_t* dst_ids = reinterpret_cast<int32_t*>(tail_base);
+      float* dst_weights = reinterpret_cast<float*>(
+          tail_base + static_cast<size_t>(p.top_k) * sizeof(int32_t));
+      dst_ids[threadIdx.x] = p.pad_expert_id;
+      dst_weights[threadIdx.x] = 0.0f;
+    }
+  }
+  retire_epoch(p.epoch_state, epoch);
+}
+
+struct SparseIpcAgParams {
+  uint64_t peer_base[4];
+  uint64_t mask_offset;
+  uint64_t mask_slot_bytes;
+  uint64_t mask_source_stride;
+  uint64_t data_offset;
+  uint64_t data_slot_bytes;
+  uint64_t data_source_stride_packs;
+  uint32_t* epoch_state;
+  const uint4* input;
+  uint4* output;
+  int64_t src_rows[4];
+  int64_t dst_row_off[4];
+  int64_t row_packs;
+  int64_t stage_row_packs;
+  int64_t id_byte_off;
+  int top_k;
+  int island_ep_base;
+  int ep_per_rank;
+  int pad_expert_id;
+  int local_rank;
+};
+
+__device__ __forceinline__ uint32_t* ag_ipc_flag_ptr(
+    const SparseIpcAgParams& p, int target_rank, uint32_t slot, int block, int sender) {
+  size_t idx = (((static_cast<size_t>(slot) * kMaxBlocks + block) * 4) + sender) * kFlagStrideWords;
+  return reinterpret_cast<uint32_t*>(p.peer_base[target_rank]) + idx;
+}
+
+__device__ __forceinline__ uint32_t* ag_ipc_mask_ptr(
+    const SparseIpcAgParams& p, int target_rank, uint32_t slot, int source_slot) {
+  return reinterpret_cast<uint32_t*>(p.peer_base[target_rank] + p.mask_offset +
+                                     slot * p.mask_slot_bytes + source_slot * p.mask_source_stride);
+}
+
+__device__ __forceinline__ uint4* ag_ipc_data_ptr(
+    const SparseIpcAgParams& p, int target_rank, uint32_t slot, int source_slot) {
+  return reinterpret_cast<uint4*>(p.peer_base[target_rank] + p.data_offset +
+                                  slot * p.data_slot_bytes) +
+         static_cast<int64_t>(source_slot) * p.data_source_stride_packs;
+}
+
+__global__ void warp_sparse_pcie_ipc_ag_half_kernel(SparseIpcAgParams p) {
+  const uint32_t epoch = enter_epoch(p.epoch_state);
+  const uint32_t slot = epoch & 1U;
+  const int wid = threadIdx.x >> 5;
+  const int lid = threadIdx.x & 31;
+  const int nw = blockDim.x >> 5;
+  const int64_t row_packs = p.row_packs;
+  const int64_t stage_stride = p.stage_row_packs;
+
+  const int64_t my_rows = p.src_rows[p.local_rank];
+  const int64_t rows_per_cta = (my_rows + gridDim.x - 1) / gridDim.x;
+  const int64_t r_begin = static_cast<int64_t>(blockIdx.x) * rows_per_cta;
+  const int64_t r_end = min(my_rows, r_begin + rows_per_cta);
+
+#pragma unroll 1
+  for (int pass = 1; pass < 4; ++pass) {
+    const int dst = (p.local_rank + pass) & 3;
+    const int dst_ep_start = p.island_ep_base + dst * p.ep_per_rank;
+    const int dst_ep_end = dst_ep_start + p.ep_per_rank;
+    uint32_t* dst_mask = ag_ipc_mask_ptr(p, dst, slot, p.local_rank);
+    uint4* dst_data = ag_ipc_data_ptr(p, dst, slot, p.local_rank);
+    for (int64_t r = r_begin + wid; r < r_end; r += nw) {
+      const uint4* src_row = p.input + r * row_packs;
+      uint32_t act = 0U;
+      if (lid == 0) {
+        const int32_t* ids = reinterpret_cast<const int32_t*>(
+            reinterpret_cast<const uint8_t*>(src_row) + p.id_byte_off);
+        act = row_is_active_ids_ptr(ids, p.top_k, dst_ep_start, dst_ep_end);
+        st_relaxed_sys_u32(dst_mask + r, act);
+      }
+      act = __shfl_sync(0xFFFFFFFFU, act, 0);
+      if (!act) continue;
+      uint4* dst_row = dst_data + r * stage_stride;
+      for (int64_t k = lid; k < row_packs; k += 32) {
+        st_relaxed_sys_u4(dst_row + k, ld_global_nc_u4(src_row + k));
+      }
+    }
+  }
+
+  if (r_begin < r_end) {
+    uint4* self_out = p.output + p.dst_row_off[p.local_rank] * row_packs;
+    for (int64_t r = r_begin + wid; r < r_end; r += nw) {
+      const uint4* src_row = p.input + r * row_packs;
+      uint4* out_row = self_out + r * row_packs;
+      for (int64_t k = lid; k < row_packs; k += 32) {
+        st_global_u4(out_row + k, ld_global_nc_u4(src_row + k));
+      }
+    }
+  }
+
+  __syncthreads();
+  if (threadIdx.x == 0) {
+    fence_sys();
+#pragma unroll
+    for (int peer = 0; peer < 4; ++peer) {
+      if (peer != p.local_rank) {
+        st_release_sys_u32(ag_ipc_flag_ptr(p, peer, slot, blockIdx.x, p.local_rank), epoch);
+      }
+    }
+#pragma unroll
+    for (int peer = 0; peer < 4; ++peer) {
+      if (peer != p.local_rank) {
+        const uint32_t* sf = ag_ipc_flag_ptr(p, p.local_rank, slot, blockIdx.x, peer);
+        while (epoch_pending(ld_acquire_sys_u32(sf), epoch)) {
+        }
+      }
+    }
+  }
+  __syncthreads();
+
+#pragma unroll
+  for (int src = 0; src < 4; ++src) {
+    if (src == p.local_rank) continue;
+    const int64_t n_rows = p.src_rows[src];
+    if (n_rows <= 0) continue;
+    const int64_t rpc = (n_rows + gridDim.x - 1) / gridDim.x;
+    const int64_t rb = static_cast<int64_t>(blockIdx.x) * rpc;
+    const int64_t re = min(n_rows, rb + rpc);
+    const uint32_t* pm = ag_ipc_mask_ptr(p, p.local_rank, slot, src);
+    const uint4* pd = ag_ipc_data_ptr(p, p.local_rank, slot, src);
+    uint4* out_base = p.output + p.dst_row_off[src] * row_packs;
+    for (int64_t r = rb + wid; r < re; r += nw) {
+      uint32_t act = 0U;
+      if (lid == 0) act = ld_relaxed_sys_u32(pm + r);
+      act = __shfl_sync(0xFFFFFFFFU, act, 0);
+      uint4* out_row = out_base + r * row_packs;
+      if (act) {
+        const uint4* in_row = pd + r * stage_stride;
+        for (int64_t k = lid; k < row_packs; k += 32) {
+          st_global_u4(out_row + k, ld_relaxed_sys_u4(in_row + k));
+        }
+      } else if (lid < p.top_k) {
+        uint8_t* tail_base = reinterpret_cast<uint8_t*>(out_row) + p.id_byte_off;
+        int32_t* dst_ids = reinterpret_cast<int32_t*>(tail_base);
+        float* dst_weights = reinterpret_cast<float*>(
+            tail_base + static_cast<size_t>(p.top_k) * sizeof(int32_t));
+        dst_ids[lid] = p.pad_expert_id;
+        dst_weights[lid] = 0.0f;
+      }
+    }
+  }
+  retire_epoch(p.epoch_state, epoch);
+}
+
+struct SparseIpcRsV3Params {
+  uint64_t peer_base[4];
+  uint64_t mask_offset;
+  uint64_t mask_slot_bytes;
+  uint64_t mask_source_stride;
+  uint64_t data_offset;
+  uint64_t data_slot_bytes;
+  uint64_t data_source_stride_packs;
+  uint32_t* epoch_state;
+  const uint4* input;
+  const int32_t* topk_ids;
+  uint4* output;
+  int64_t rank_base_row[8];
+  int64_t rank_chunk_rows[8];
+  int64_t row_packs;
+  int top_k;
+  int ep_start;
+  int ep_end;
+  int local_rank;
+};
+
+__device__ __forceinline__ uint32_t* rsv3_flag_ptr(
+    const SparseIpcRsV3Params& p, int target_rank, uint32_t slot, int block, int sender) {
+  // Use phase=0 of the existing SparseIpcRsWorkspace flag layout!
+  size_t idx = ((((static_cast<size_t>(slot) * 2 + 0) * kMaxBlocks + block) * 4) + sender) *
+               kFlagStrideWords;
+  return reinterpret_cast<uint32_t*>(p.peer_base[target_rank]) + idx;
+}
+
+__device__ __forceinline__ uint32_t* rsv3_mask_ptr(
+    const SparseIpcRsV3Params& p, int target_rank, uint32_t slot, int source_slot) {
+  return reinterpret_cast<uint32_t*>(p.peer_base[target_rank] + p.mask_offset +
+                                     slot * p.mask_slot_bytes + source_slot * p.mask_source_stride);
+}
+
+__device__ __forceinline__ uint4* rsv3_data_ptr(
+    const SparseIpcRsV3Params& p, int target_rank, uint32_t slot, int source_slot) {
+  return reinterpret_cast<uint4*>(p.peer_base[target_rank] + p.data_offset +
+                                  slot * p.data_slot_bytes) +
+         static_cast<int64_t>(source_slot) * p.data_source_stride_packs;
+}
+
+__global__ void warp_sparse_pcie_ipc_rsv3_kernel(SparseIpcRsV3Params p) {
+  const uint32_t epoch = enter_epoch(p.epoch_state);
+  const uint32_t slot = epoch & 1U;
+  const int wid = threadIdx.x >> 5;
+  const int lid = threadIdx.x & 31;
+  const int nw = blockDim.x >> 5;
+
+#pragma unroll 1
+  for (int pass = 1; pass < 4; ++pass) {
+    const int dst = (p.local_rank + pass) & 3;
+    const int64_t c0 = p.rank_chunk_rows[dst];
+    const int64_t c1 = p.rank_chunk_rows[dst + 4];
+    const int64_t tot = c0 + c1;
+    if (tot <= 0) continue;
+    const int64_t rpc = (tot + gridDim.x - 1) / gridDim.x;
+    const int64_t rb = static_cast<int64_t>(blockIdx.x) * rpc;
+    const int64_t re = min(tot, rb + rpc);
+    uint32_t* dst_mask = rsv3_mask_ptr(p, dst, slot, p.local_rank);
+    uint4* dst_data = rsv3_data_ptr(p, dst, slot, p.local_rank);
+    for (int64_t r_out = rb + wid; r_out < re; r_out += nw) {
+      const int64_t g_row = (r_out < c0)
+                                ? (p.rank_base_row[dst] + r_out)
+                                : (p.rank_base_row[dst + 4] + (r_out - c0));
+      uint32_t act = 0U;
+      if (lid == 0) {
+        act = row_is_active_ids_ptr(p.topk_ids + g_row * p.top_k, p.top_k, p.ep_start, p.ep_end);
+        st_relaxed_sys_u32(dst_mask + r_out, act);
+      }
+      act = __shfl_sync(0xFFFFFFFFU, act, 0);
+      if (!act) continue;
+      const uint4* src_row = p.input + g_row * p.row_packs;
+      uint4* dst_row = dst_data + r_out * p.row_packs;
+      for (int64_t k = lid; k < p.row_packs; k += 32) {
+        st_relaxed_sys_u4(dst_row + k, ld_global_nc_u4(src_row + k));
+      }
+    }
+  }
+
+  __syncthreads();
+  if (threadIdx.x == 0) {
+    fence_sys();
+#pragma unroll
+    for (int peer = 0; peer < 4; ++peer) {
+      if (peer != p.local_rank) {
+        st_release_sys_u32(rsv3_flag_ptr(p, peer, slot, blockIdx.x, p.local_rank), epoch);
+      }
+    }
+#pragma unroll
+    for (int peer = 0; peer < 4; ++peer) {
+      if (peer != p.local_rank) {
+        const uint32_t* sf = rsv3_flag_ptr(p, p.local_rank, slot, blockIdx.x, peer);
+        while (epoch_pending(ld_acquire_sys_u32(sf), epoch)) {
+        }
+      }
+    }
+  }
+  __syncthreads();
+
+  const int64_t my_c0 = p.rank_chunk_rows[p.local_rank];
+  const int64_t my_c1 = p.rank_chunk_rows[p.local_rank + 4];
+  const int64_t my_tot = my_c0 + my_c1;
+  if (my_tot > 0) {
+    const int64_t rpc = (my_tot + gridDim.x - 1) / gridDim.x;
+    const int64_t rb = static_cast<int64_t>(blockIdx.x) * rpc;
+    const int64_t re = min(my_tot, rb + rpc);
+    const uint4* peer_data[4];
+    const uint32_t* peer_mask_arr[4];
+#pragma unroll
+    for (int src = 0; src < 4; ++src) {
+      peer_data[src] = rsv3_data_ptr(p, p.local_rank, slot, src);
+      peer_mask_arr[src] = rsv3_mask_ptr(p, p.local_rank, slot, src);
+    }
+    for (int64_t r_out = rb + wid; r_out < re; r_out += nw) {
+      const int64_t g_row = (r_out < my_c0)
+                                ? (p.rank_base_row[p.local_rank] + r_out)
+                                : (p.rank_base_row[p.local_rank + 4] + (r_out - my_c0));
+      uint32_t active_mask = 0U;
+      if (lid == 0) {
+#pragma unroll
+        for (int src = 0; src < 4; ++src) {
+          uint32_t act = (src == p.local_rank)
+                             ? row_is_active_ids_ptr(p.topk_ids + g_row * p.top_k, p.top_k, p.ep_start, p.ep_end)
+                             : ld_relaxed_sys_u32(peer_mask_arr[src] + r_out);
+          if (act) active_mask |= (1U << src);
+        }
+      }
+      active_mask = __shfl_sync(0xFFFFFFFFU, active_mask, 0);
+      uint4* out_row = p.output + r_out * p.row_packs;
+      if (active_mask == 0U) {
+        const uint4 z = make_uint4(0U, 0U, 0U, 0U);
+        for (int64_t k = lid; k < p.row_packs; k += 32) {
+          st_global_u4(out_row + k, z);
+        }
+      } else if (__popc(active_mask) == 1) {
+        const int src = __ffs(active_mask) - 1;
+        const uint4* src_row = (src == p.local_rank)
+                                   ? (p.input + g_row * p.row_packs)
+                                   : (peer_data[src] + r_out * p.row_packs);
+        for (int64_t k = lid; k < p.row_packs; k += 32) {
+          uint4 v = (src == p.local_rank) ? ld_global_nc_u4(src_row + k) : ld_relaxed_sys_u4(src_row + k);
+          st_global_u4(out_row + k, v);
+        }
+      } else {
+        const uint4* self_row = p.input + g_row * p.row_packs;
+        for (int64_t k = lid; k < p.row_packs; k += 32) {
+          float acc[8] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
+#pragma unroll
+          for (int src = 0; src < 4; ++src) {
+            if (active_mask & (1U << src)) {
+              uint4 v = (src == p.local_rank)
+                            ? ld_global_nc_u4(self_row + k)
+                            : ld_relaxed_sys_u4(peer_data[src] + r_out * p.row_packs + k);
+              accum_bf16_u4(acc, v);
+            }
+          }
+          st_global_u4(out_row + k, pack_bf16_u4(acc));
+        }
+      }
+    }
+  }
+  retire_epoch(p.epoch_state, epoch);
+}
+
+void launch_shm_nreal_ag(
+    int64_t tx_dev, int64_t rx_dev, int64_t data_offset, int64_t slot_bytes,
+    torch::Tensor epoch_state, torch::Tensor inp, torch::Tensor peer_out,
+    c10::optional<torch::Tensor> n_real_ptr,
+    int64_t rows_self_max, int64_t rows_peer_max, int64_t row_bytes,
+    int64_t id_byte_off, int top_k, int pad_expert_id, int blocks, int threads) {
+  TORCH_CHECK(inp.is_cuda() && peer_out.is_cuda() && inp.is_contiguous() && peer_out.is_contiguous(),
+              "SHM n_real AG requires contiguous CUDA tensors");
+  TORCH_CHECK(row_bytes % 16 == 0, "row_bytes must be 16B aligned");
+  TORCH_CHECK(top_k >= 0 && id_byte_off >= 0 && id_byte_off + static_cast<int64_t>(top_k) * 8 <= row_bytes,
+              "SHM n_real AG topk_ids/weights tail exceeds row_bytes");
+  TORCH_CHECK(blocks >= 1 && blocks <= kMaxBlocks, "blocks out of range");
+  TORCH_CHECK(rows_self_max * row_bytes <= slot_bytes && rows_peer_max * row_bytes <= slot_bytes,
+              "SHM n_real AG exceeds slot_bytes");
+  ShmNrealAgParams p{};
+  p.tx_base = static_cast<uint64_t>(tx_dev);
+  p.rx_base = static_cast<uint64_t>(rx_dev);
+  p.data_offset = static_cast<uint64_t>(data_offset);
+  p.slot_bytes = static_cast<uint64_t>(slot_bytes);
+  p.epoch_state = reinterpret_cast<uint32_t*>(epoch_state.data_ptr());
+  p.input = reinterpret_cast<const uint4*>(inp.data_ptr());
+  p.output = reinterpret_cast<uint4*>(peer_out.data_ptr());
+  p.n_real_ptr = n_real_ptr.has_value() ? n_real_ptr->data_ptr<int32_t>() : nullptr;
+  p.rows_self_max = rows_self_max;
+  p.rows_peer_max = rows_peer_max;
+  p.row_packs = row_bytes / 16;
+  p.id_byte_off = id_byte_off;
+  p.top_k = top_k;
+  p.pad_expert_id = pad_expert_id;
+  cudaStream_t stream = at::cuda::getCurrentCUDAStream().stream();
+  shm_pair_nreal_ag_kernel<<<blocks, threads, 0, stream>>>(p);
+  check_cuda(cudaGetLastError(), "shm_pair_nreal_ag_kernel");
+}
+
+void launch_shm_dma_ag_varlen(
+    int64_t tx_host, int64_t rx_host, int64_t tx_dev, int64_t rx_dev,
+    int64_t data_offset, int64_t slot_bytes,
+    torch::Tensor epoch_state, torch::Tensor inp, torch::Tensor peer_out,
+    int64_t bytes_self, int64_t bytes_peer, int slot) {
+  TORCH_CHECK(bytes_self <= slot_bytes && bytes_peer <= slot_bytes, "DMA AG exceeds slot_bytes");
+  cudaStream_t stream = at::cuda::getCurrentCUDAStream().stream();
+  void* tx_h = reinterpret_cast<void*>(tx_host + data_offset + slot * slot_bytes);
+  const void* rx_h = reinterpret_cast<const void*>(rx_host + data_offset + slot * slot_bytes);
+  if (bytes_self > 0) {
+    check_cuda(cudaMemcpyAsync(tx_h, inp.data_ptr(), static_cast<size_t>(bytes_self),
+                               cudaMemcpyDeviceToHost, stream), "SHM DMA AG D2H");
+  }
+  shm_pair_dma_barrier_kernel<<<1, 32, 0, stream>>>(
+      static_cast<uint64_t>(tx_dev), static_cast<uint64_t>(rx_dev),
+      reinterpret_cast<uint32_t*>(epoch_state.data_ptr()));
+  check_cuda(cudaGetLastError(), "shm_pair_dma_barrier_kernel(AG)");
+  if (bytes_peer > 0) {
+    check_cuda(cudaMemcpyAsync(peer_out.data_ptr(), rx_h, static_cast<size_t>(bytes_peer),
+                               cudaMemcpyHostToDevice, stream), "SHM DMA AG H2D");
+  }
+}
+
+void launch_shm_dma_rs_varlen(
+    int64_t tx_host, int64_t rx_host, int64_t tx_dev, int64_t rx_dev,
+    int64_t data_offset, int64_t slot_bytes,
+    torch::Tensor epoch_state, torch::Tensor pair_in, torch::Tensor out,
+    torch::Tensor rx_scratch,
+    int64_t rows_self, int64_t rows_peer, int64_t row_bytes, int island_idx, int slot) {
+  TORCH_CHECK(rows_self * row_bytes <= slot_bytes && rows_peer * row_bytes <= slot_bytes,
+              "DMA RS exceeds slot_bytes");
+  TORCH_CHECK(row_bytes % 16 == 0, "DMA RS row_bytes must be 16B aligned");
+  cudaStream_t stream = at::cuda::getCurrentCUDAStream().stream();
+  const int64_t rows_isl0 = (island_idx == 0) ? rows_self : rows_peer;
+  const int64_t self_byte_off = (island_idx == 0) ? 0 : (rows_isl0 * row_bytes);
+  const int64_t peer_byte_off = (island_idx == 0) ? (rows_isl0 * row_bytes) : 0;
+  const uint8_t* in_b = reinterpret_cast<const uint8_t*>(pair_in.data_ptr());
+  void* tx_h = reinterpret_cast<void*>(tx_host + data_offset + slot * slot_bytes);
+  const void* rx_h = reinterpret_cast<const void*>(rx_host + data_offset + slot * slot_bytes);
+  if (rows_peer > 0) {
+    check_cuda(cudaMemcpyAsync(tx_h, in_b + peer_byte_off, static_cast<size_t>(rows_peer * row_bytes),
+                               cudaMemcpyDeviceToHost, stream), "SHM DMA RS D2H");
+  }
+  shm_pair_dma_barrier_kernel<<<1, 32, 0, stream>>>(
+      static_cast<uint64_t>(tx_dev), static_cast<uint64_t>(rx_dev),
+      reinterpret_cast<uint32_t*>(epoch_state.data_ptr()));
+  check_cuda(cudaGetLastError(), "shm_pair_dma_barrier_kernel(RS)");
+  if (rows_self > 0) {
+    check_cuda(cudaMemcpyAsync(rx_scratch.data_ptr(), rx_h, static_cast<size_t>(rows_self * row_bytes),
+                               cudaMemcpyHostToDevice, stream), "SHM DMA RS H2D");
+    int64_t n_packs = (rows_self * row_bytes) / 16;
+    bf16_add_u4_kernel<<<32, 256, 0, stream>>>(
+        reinterpret_cast<const uint4*>(in_b + self_byte_off),
+        reinterpret_cast<const uint4*>(rx_scratch.data_ptr()),
+        reinterpret_cast<uint4*>(out.data_ptr()),
+        n_packs);
+    check_cuda(cudaGetLastError(), "bf16_add_u4_kernel");
+  }
+}
+
+void launch_warp_sparse_ipc_ag_half(
+    const std::vector<int64_t>& peer_bases,
+    int64_t mask_offset, int64_t mask_slot_bytes, int64_t mask_source_stride,
+    int64_t data_offset, int64_t data_slot_bytes, int64_t data_source_stride_packs,
+    torch::Tensor epoch_state, torch::Tensor inp, torch::Tensor out,
+    const std::vector<int64_t>& src_rows, const std::vector<int64_t>& dst_row_off,
+    int64_t row_bytes, int64_t stage_row_packs, int64_t id_byte_off, int top_k,
+    int island_ep_base, int ep_per_rank, int pad_expert_id,
+    int local_rank, int blocks, int threads) {
+  TORCH_CHECK(peer_bases.size() == 4 && src_rows.size() == 4 && dst_row_off.size() == 4,
+              "Exactly 4 intra-NUMA peers required for sparse IPC AG");
+  TORCH_CHECK(row_bytes % 16 == 0 && (row_bytes / 16) <= stage_row_packs, "Invalid row_bytes/stage_row_packs");
+  TORCH_CHECK(top_k >= 0 && id_byte_off >= 0 && id_byte_off + static_cast<int64_t>(top_k) * 8 <= row_bytes,
+              "Sparse IPC AG topk_ids/weights tail exceeds row_bytes");
+  TORCH_CHECK(blocks >= 1 && blocks <= kMaxBlocks, "blocks out of range");
+  SparseIpcAgParams p{};
+  for (int i = 0; i < 4; ++i) {
+    p.peer_base[i] = static_cast<uint64_t>(peer_bases[i]);
+    p.src_rows[i] = src_rows[i];
+    p.dst_row_off[i] = dst_row_off[i];
+  }
+  p.mask_offset = static_cast<uint64_t>(mask_offset);
+  p.mask_slot_bytes = static_cast<uint64_t>(mask_slot_bytes);
+  p.mask_source_stride = static_cast<uint64_t>(mask_source_stride);
+  p.data_offset = static_cast<uint64_t>(data_offset);
+  p.data_slot_bytes = static_cast<uint64_t>(data_slot_bytes);
+  p.data_source_stride_packs = static_cast<uint64_t>(data_source_stride_packs);
+  p.epoch_state = reinterpret_cast<uint32_t*>(epoch_state.data_ptr());
+  p.input = reinterpret_cast<const uint4*>(inp.data_ptr());
+  p.output = reinterpret_cast<uint4*>(out.data_ptr());
+  p.row_packs = row_bytes / 16;
+  p.stage_row_packs = stage_row_packs;
+  p.id_byte_off = id_byte_off;
+  p.top_k = top_k;
+  p.island_ep_base = island_ep_base;
+  p.ep_per_rank = ep_per_rank;
+  p.pad_expert_id = pad_expert_id;
+  p.local_rank = local_rank;
+  cudaStream_t stream = at::cuda::getCurrentCUDAStream().stream();
+  warp_sparse_pcie_ipc_ag_half_kernel<<<blocks, threads, 0, stream>>>(p);
+  check_cuda(cudaGetLastError(), "warp_sparse_pcie_ipc_ag_half_kernel");
+}
+
+void launch_warp_sparse_ipc_rsv3(
+    const std::vector<int64_t>& peer_bases,
+    int64_t mask_offset, int64_t mask_slot_bytes, int64_t mask_source_stride,
+    int64_t data_offset, int64_t data_slot_bytes, int64_t data_source_stride_packs,
+    torch::Tensor epoch_state, torch::Tensor inp, torch::Tensor topk_ids, torch::Tensor out,
+    const std::vector<int64_t>& rank_base_row, const std::vector<int64_t>& rank_chunk_rows,
+    int64_t hidden_bf16, int top_k, int ep_start, int ep_end,
+    int local_rank, int blocks, int threads) {
+  TORCH_CHECK(peer_bases.size() == 4 && rank_base_row.size() == 8 && rank_chunk_rows.size() == 8,
+              "Invalid peer/rank arrays for warp sparse IPC RS");
+  TORCH_CHECK(blocks >= 1 && blocks <= kMaxBlocks && (hidden_bf16 * 2) % 16 == 0, "Invalid RS launch args");
+  SparseIpcRsV3Params p{};
+  for (int i = 0; i < 4; ++i) p.peer_base[i] = static_cast<uint64_t>(peer_bases[i]);
+  for (int i = 0; i < 8; ++i) {
+    p.rank_base_row[i] = rank_base_row[i];
+    p.rank_chunk_rows[i] = rank_chunk_rows[i];
+  }
+  p.mask_offset = static_cast<uint64_t>(mask_offset);
+  p.mask_slot_bytes = static_cast<uint64_t>(mask_slot_bytes);
+  p.mask_source_stride = static_cast<uint64_t>(mask_source_stride);
+  p.data_offset = static_cast<uint64_t>(data_offset);
+  p.data_slot_bytes = static_cast<uint64_t>(data_slot_bytes);
+  p.data_source_stride_packs = static_cast<uint64_t>(data_source_stride_packs);
+  p.epoch_state = reinterpret_cast<uint32_t*>(epoch_state.data_ptr());
+  p.input = reinterpret_cast<const uint4*>(inp.data_ptr());
+  p.topk_ids = topk_ids.data_ptr<int32_t>();
+  p.output = reinterpret_cast<uint4*>(out.data_ptr());
+  p.row_packs = (hidden_bf16 * 2) / 16;
+  p.top_k = top_k;
+  p.ep_start = ep_start;
+  p.ep_end = ep_end;
+  p.local_rank = local_rank;
+  cudaStream_t stream = at::cuda::getCurrentCUDAStream().stream();
+  warp_sparse_pcie_ipc_rsv3_kernel<<<blocks, threads, 0, stream>>>(p);
+  check_cuda(cudaGetLastError(), "warp_sparse_pcie_ipc_rsv3_kernel");
+}
+
 }  // namespace sglang_sm120_p2
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
@@ -821,6 +1433,11 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("launch_shm_pair_ag", &sglang_sm120_p2::launch_shm_pair_ag);
   m.def("launch_shm_pair_rs", &sglang_sm120_p2::launch_shm_pair_rs);
   m.def("launch_sparse_ipc_rs", &sglang_sm120_p2::launch_sparse_ipc_rs);
+  m.def("launch_shm_nreal_ag", &sglang_sm120_p2::launch_shm_nreal_ag);
+  m.def("launch_shm_dma_ag_varlen", &sglang_sm120_p2::launch_shm_dma_ag_varlen);
+  m.def("launch_shm_dma_rs_varlen", &sglang_sm120_p2::launch_shm_dma_rs_varlen);
+  m.def("launch_warp_sparse_ipc_ag_half", &sglang_sm120_p2::launch_warp_sparse_ipc_ag_half);
+  m.def("launch_warp_sparse_ipc_rsv3", &sglang_sm120_p2::launch_warp_sparse_ipc_rsv3);
 }
 """
 
@@ -959,6 +1576,10 @@ class PinnedShmPairWorkspace:
         self._ctypes_refs: List[Any] = []
         self._host_ptrs: List[int] = []
         self._dev_ptrs: List[int] = []
+        # Match epoch_state[0]=1 (slot = epoch & 1); disallow mixing DMA and
+        # kernel-epoch calls on the same workspace so _dma_slot never desyncs.
+        self._dma_slot: int = 1
+        self._ws_mode: Optional[str] = None
         self.epoch_state = torch.tensor([1, 0], dtype=torch.int32, device=device)
 
         # Phase 1: Create & first-touch own NUMA-local /dev/shm segment under local CPU affinity.
@@ -1040,9 +1661,24 @@ class PinnedShmPairWorkspace:
             return self._dev_ptrs[1 - self.island_idx], self._dev_ptrs[self.island_idx]
         return self._dev_ptrs[self.island_idx], self._dev_ptrs[1 - self.island_idx]
 
+    def _tx_rx_host(self, write_remote: bool) -> Tuple[int, int]:
+        if write_remote:
+            return self._host_ptrs[1 - self.island_idx], self._host_ptrs[self.island_idx]
+        return self._host_ptrs[self.island_idx], self._host_ptrs[1 - self.island_idx]
+
+    def _assert_ws_mode(self, mode: str) -> None:
+        if self._ws_mode is None:
+            self._ws_mode = mode
+        elif self._ws_mode != mode:
+            raise RuntimeError(
+                f"PinnedShmPairWorkspace cannot mix {mode!r} with {self._ws_mode!r} "
+                "(would desync _dma_slot from epoch_state)."
+            )
+
     def all_gather(
         self, out: torch.Tensor, inp: torch.Tensor, *, write_remote: bool = True
     ) -> None:
+        self._assert_ws_mode("kernel")
         tx, rx = self._tx_rx(write_remote)
         self.ext.launch_shm_pair_ag(
             tx,
@@ -1057,9 +1693,84 @@ class PinnedShmPairWorkspace:
             self.threads,
         )
 
+    def nreal_all_gather(
+        self,
+        peer_out: torch.Tensor,
+        inp: torch.Tensor,
+        *,
+        n_real_ptr: Optional[torch.Tensor],
+        rows_self_max: int,
+        rows_peer_max: int,
+        row_bytes: int,
+        id_byte_off: int,
+        top_k: int,
+        pad_expert_id: int,
+        write_remote: bool = False,
+        blocks: int = 16,
+    ) -> None:
+        self._assert_ws_mode("kernel")
+        tx, rx = self._tx_rx(write_remote)
+        nr = (
+            n_real_ptr
+            if (
+                n_real_ptr is not None
+                and n_real_ptr.is_cuda
+                and n_real_ptr.dtype == torch.int32
+            )
+            else None
+        )
+        self.ext.launch_shm_nreal_ag(
+            tx,
+            rx,
+            self.data_offset,
+            self.slot_bytes,
+            self.epoch_state,
+            inp,
+            peer_out,
+            nr,
+            int(rows_self_max),
+            int(rows_peer_max),
+            int(row_bytes),
+            int(id_byte_off),
+            int(top_k),
+            int(pad_expert_id),
+            int(blocks),
+            self.threads,
+        )
+
+    def dma_all_gather_varlen(
+        self,
+        peer_out: torch.Tensor,
+        inp: torch.Tensor,
+        *,
+        bytes_self: int,
+        bytes_peer: int,
+        write_remote: bool = False,
+    ) -> None:
+        self._assert_ws_mode("dma")
+        tx_h, rx_h = self._tx_rx_host(write_remote)
+        tx_d, rx_d = self._tx_rx(write_remote)
+        slot = self._dma_slot & 1
+        self._dma_slot ^= 1
+        self.ext.launch_shm_dma_ag_varlen(
+            tx_h,
+            rx_h,
+            tx_d,
+            rx_d,
+            self.data_offset,
+            self.slot_bytes,
+            self.epoch_state,
+            inp,
+            peer_out,
+            int(bytes_self),
+            int(bytes_peer),
+            slot,
+        )
+
     def reduce_scatter(
         self, out: torch.Tensor, inp: torch.Tensor, *, write_remote: bool = True
     ) -> None:
+        self._assert_ws_mode("kernel")
         tx, rx = self._tx_rx(write_remote)
         self.ext.launch_shm_pair_rs(
             tx,
@@ -1072,6 +1783,40 @@ class PinnedShmPairWorkspace:
             self.island_idx,
             self.blocks,
             self.threads,
+        )
+
+    def dma_reduce_scatter_varlen(
+        self,
+        out: torch.Tensor,
+        pair_in: torch.Tensor,
+        rx_scratch: torch.Tensor,
+        *,
+        rows_self: int,
+        rows_peer: int,
+        row_bytes: int,
+        write_remote: bool = False,
+    ) -> None:
+        self._assert_ws_mode("dma")
+        tx_h, rx_h = self._tx_rx_host(write_remote)
+        tx_d, rx_d = self._tx_rx(write_remote)
+        slot = self._dma_slot & 1
+        self._dma_slot ^= 1
+        self.ext.launch_shm_dma_rs_varlen(
+            tx_h,
+            rx_h,
+            tx_d,
+            rx_d,
+            self.data_offset,
+            self.slot_bytes,
+            self.epoch_state,
+            pair_in,
+            out,
+            rx_scratch,
+            int(rows_self),
+            int(rows_peer),
+            int(row_bytes),
+            self.island_idx,
+            slot,
         )
 
     def destroy(self) -> None:
@@ -1240,6 +1985,48 @@ class IntraNumaSparseIpcWorkspace:
             self.threads,
         )
 
+    def reduce_scatter_v3(
+        self,
+        out: torch.Tensor,
+        inp: torch.Tensor,
+        topk_ids: torch.Tensor,
+        *,
+        rank_base_row: List[int],
+        rank_chunk_rows: List[int],
+        ep_start: int,
+        ep_end: int,
+        blocks: Optional[int] = None,
+    ) -> None:
+        hidden = out.shape[1]
+        top_k = topk_ids.shape[1]
+        if blocks is None:
+            max_pair = max(
+                rank_chunk_rows[i] + rank_chunk_rows[i + 4] for i in range(4)
+            )
+            blocks = min(32, max(4, (max_pair + 7) // 8))
+        self.ext.launch_warp_sparse_ipc_rsv3(
+            self.peer_bases,
+            self.mask_offset,
+            self.mask_slot_bytes,
+            self.mask_source_stride,
+            self.data_offset,
+            self.data_slot_bytes,
+            self.data_source_stride_packs,
+            self.epoch_state,
+            inp,
+            topk_ids,
+            out,
+            [int(x) for x in rank_base_row],
+            [int(x) for x in rank_chunk_rows],
+            int(hidden),
+            int(top_k),
+            int(ep_start),
+            int(ep_end),
+            self.local_rank,
+            int(blocks),
+            256,
+        )
+
     def destroy(self) -> None:
         if self._destroyed:
             return
@@ -1263,161 +2050,155 @@ class IntraNumaSparseIpcWorkspace:
                 pass
 
 
-_HIER_RS_CACHE: dict[tuple[int, int, int], "Sm120HierarchicalReduceScatter"] = {}
-_HIER_RS_FAILED: set[tuple[int, int, int]] = set()
-
-
-class Sm120HierarchicalReduceScatter:
-    """8-GPU 2-stage Hierarchical Dual-NUMA Sparse ReduceScatter for SM120 DP8/EP8 MoE.
-
-    Stage 1 (Intra-NUMA 4-GPU direct PCIe CUDA IPC):
-        ``{0,1,2,3}`` and ``{4,5,6,7}`` reduce ``[8*L, D]`` (canonical ``[2, 4, L, D]``)
-        into ``[2*L, D]`` while skipping all exact-zero inactive & pad rows via ``topk_ids``.
-    Stage 2 (Cross-NUMA 2-GPU zero-copy pinned ``/dev/shm``):
-        Twin pairs ``{k, k+4}`` reduce ``[2*L, D]`` into this rank's final ``[L, D]`` slice
-        with strictly ZERO cross-UPI GPU P2P and ZERO ``mbind(2)``.
-    """
+class IntraNumaSparseIpcAgWorkspace:
+    """Strictly intra-NUMA 4-GPU CUDA IPC workspace for bit-exact Warp-Per-Row
+    128B-aligned Sparse Routed-MXFP8 AllGather (uniform & varlen)."""
 
     def __init__(
         self,
+        ext: Any,
+        intra_group: Any,
         *,
-        rank: int,
-        world_size: int,
+        local_rank: int,
         device: torch.device,
-        max_chunk_rows: int,
-        hidden_bf16: int,
-        cpu_group: Any = None,
+        max_rows_per_src: int,
+        max_row_bytes: int,
     ) -> None:
-        if world_size != 8:
-            raise ValueError(f"Sm120HierarchicalReduceScatter requires world_size=8, got {world_size}")
-        self.rank = int(rank)
-        self.island_idx = self.rank // 4
-        self.local_rank = self.rank % 4
-        self.device = device
-        self.max_chunk_rows = int(max_chunk_rows)
-        self.hidden_bf16 = int(hidden_bf16)
+        assert 0 <= local_rank < 4, f"Requires 4-GPU island, got rank {local_rank}"
+        assert max_row_bytes % 16 == 0, f"max_row_bytes={max_row_bytes} must be 16B aligned"
+        self.ext = ext
+        self.local_rank = int(local_rank)
+        self.max_rows_per_src = int(max_rows_per_src)
+        self.max_row_bytes = int(max_row_bytes)
+        # Round staging stride up to 8 uint4s (128B cache-line aligned!) to avoid
+        # PCIe TLP cache-line splits on non-128B-aligned rows like 5328B (333 packs -> 336).
+        self.stage_row_packs = align_up(self.max_row_bytes // 16, 8)
+        self._destroyed = False
 
-        # Build strictly scoped 4-GPU intra-NUMA and 2-GPU cross-NUMA Gloo/CPU rendezvous groups.
-        intra_groups = [
-            dist.new_group(ranks=[0, 1, 2, 3], backend="gloo"),
-            dist.new_group(ranks=[4, 5, 6, 7], backend="gloo"),
-        ]
-        pair_groups = [
-            dist.new_group(ranks=[k, k + 4], backend="gloo") for k in range(4)
-        ]
-        self._intra_group = intra_groups[self.island_idx]
-        self._pair_group = pair_groups[self.local_rank]
-
-        ext = load_sm120_p2_comm_ext(rank_in_group=self.rank, sync_group=cpu_group)
-        self.intra_ws = IntraNumaSparseIpcWorkspace(
-            ext,
-            self._intra_group,
-            local_rank=self.local_rank,
-            device=device,
-            max_chunk_rows=self.max_chunk_rows,
-            hidden_bf16=self.hidden_bf16,
+        flag_bytes = align_up(2 * 64 * 4 * 128, 256)
+        self.mask_offset = flag_bytes
+        self.mask_source_stride = align_up(self.max_rows_per_src * 4, 256)
+        self.mask_slot_bytes = 4 * self.mask_source_stride
+        self.data_offset = align_up(self.mask_offset + 2 * self.mask_slot_bytes, 256)
+        self.data_source_stride_packs = align_up(
+            self.max_rows_per_src * self.stage_row_packs, 16
         )
-        self.pair_ws = PinnedShmPairWorkspace(
-            ext,
-            self._pair_group,
-            island_idx=self.island_idx,
-            pair_id=self.local_rank,
-            numa_node=self.island_idx,
-            device=device,
-            max_shard_bytes=self.max_chunk_rows * self.hidden_bf16 * 2,
-        )
-        # Static CUDA-Graph-safe Stage 1 -> Stage 2 intermediate buffer.
-        self._stage1_buf = torch.empty(
-            (2 * self.max_chunk_rows, self.hidden_bf16),
-            dtype=torch.bfloat16,
-            device=device,
-        )
+        self.data_slot_bytes = 4 * self.data_source_stride_packs * 16
+        self.total_bytes = self.data_offset + 2 * self.data_slot_bytes
 
-    def supports(self, out: torch.Tensor, inp: torch.Tensor, topk_ids: Optional[torch.Tensor]) -> bool:
-        if topk_ids is None:
-            return False
-        if not (inp.is_cuda and out.is_cuda and inp.dtype == torch.bfloat16 and out.dtype == torch.bfloat16):
-            return False
-        if not (inp.is_contiguous() and out.is_contiguous() and topk_ids.is_contiguous()):
-            return False
-        if inp.dim() != 2 or out.dim() != 2 or inp.shape[1] != self.hidden_bf16 or out.shape[1] != self.hidden_bf16:
-            return False
-        rows_per_rank = out.shape[0]
-        if rows_per_rank <= 0 or rows_per_rank > self.max_chunk_rows:
-            return False
-        if inp.shape[0] != 8 * rows_per_rank or topk_ids.shape[0] != 8 * rows_per_rank:
-            return False
-        return True
+        self.self_ptr: int = 0
+        self.peer_bases: List[int] = [0] * 4
+        self._opened_ptrs: List[int] = []
 
-    def reduce_scatter(
+        my_handle: Optional[List[int]] = None
+        alloc_err: Optional[str] = None
+        try:
+            raw = ext.alloc_ipc_buffer(self.total_bytes)
+            self.self_ptr = int(raw[0])
+            my_handle = [int(x) for x in raw[1:]]
+        except Exception as e:
+            alloc_err = f"{type(e).__name__}: {e}"
+
+        all_results: List[Optional[Tuple[Optional[List[int]], Optional[str]]]] = [None] * 4
+        dist.all_gather_object(all_results, (my_handle, alloc_err), group=intra_group)
+        first_alloc_err = next(
+            (res[1] for res in all_results if res is None or res[1] is not None or res[0] is None),
+            None,
+        )
+        if first_alloc_err is not None or any(res is None or res[0] is None for res in all_results):
+            self.destroy()
+            raise RuntimeError(
+                f"IntraNumaSparseIpcAgWorkspace alloc failed: {first_alloc_err or 'missing handle'}"
+            )
+        all_handles = [res[0] for res in all_results]
+
+        open_err: Optional[str] = None
+        try:
+            for r in range(4):
+                if r == self.local_rank:
+                    self.peer_bases[r] = self.self_ptr
+                else:
+                    p = ext.open_ipc_handle(all_handles[r])
+                    self.peer_bases[r] = p
+                    self._opened_ptrs.append(p)
+        except Exception as e:
+            open_err = f"{type(e).__name__}: {e}"
+
+        open_errs: List[Optional[str]] = [None] * 4
+        dist.all_gather_object(open_errs, open_err, group=intra_group)
+        first_open_err = next((e for e in open_errs if e is not None), None)
+        if first_open_err is not None:
+            self.destroy()
+            raise RuntimeError(f"IntraNumaSparseIpcAgWorkspace open failed: {first_open_err}")
+
+        self.epoch_state = torch.tensor([1, 0], dtype=torch.int32, device=device)
+        atexit.register(self.destroy)
+
+    def all_gather_half(
         self,
         out: torch.Tensor,
         inp: torch.Tensor,
-        topk_ids: torch.Tensor,
         *,
-        ep_start: int,
-        ep_end: int,
+        src_rows: List[int],
+        dst_row_off: List[int],
+        row_bytes: int,
+        id_byte_off: int,
+        top_k: int,
+        island_ep_base: int,
+        ep_per_rank: int,
+        pad_expert_id: int,
+        blocks: Optional[int] = None,
     ) -> None:
-        rows_per_rank = out.shape[0]
-        mid = self._stage1_buf[: 2 * rows_per_rank]
-        self.intra_ws.reduce_scatter(
-            mid,
-            inp,
-            topk_ids,
-            ep_start=ep_start,
-            ep_end=ep_end,
-            variant=0,
+        if blocks is None:
+            max_src = max(src_rows) if src_rows else 0
+            blocks = min(32, max(4, (max_src + 7) // 8))
+        stage_packs = align_up(int(row_bytes) // 16, 8)
+        assert stage_packs <= self.stage_row_packs, (
+            f"row_bytes={row_bytes} stage_packs={stage_packs} > {self.stage_row_packs}"
         )
-        self.pair_ws.reduce_scatter(out, mid, write_remote=True)
+        self.ext.launch_warp_sparse_ipc_ag_half(
+            self.peer_bases,
+            self.mask_offset,
+            self.mask_slot_bytes,
+            self.mask_source_stride,
+            self.data_offset,
+            self.data_slot_bytes,
+            self.data_source_stride_packs,
+            self.epoch_state,
+            inp,
+            out,
+            [int(x) for x in src_rows],
+            [int(x) for x in dst_row_off],
+            int(row_bytes),
+            int(stage_packs),
+            int(id_byte_off),
+            int(top_k),
+            int(island_ep_base),
+            int(ep_per_rank),
+            int(pad_expert_id),
+            self.local_rank,
+            int(blocks),
+            256,
+        )
 
-    @classmethod
-    def try_get(
-        cls,
-        *,
-        tp_group: Any,
-        hidden_bf16: int,
-        max_chunk_rows: int = 1024,
-    ) -> Optional["Sm120HierarchicalReduceScatter"]:
-        if tp_group is None or getattr(tp_group, "world_size", 0) != 8:
-            return None
-        rank = int(getattr(tp_group, "rank_in_group", -1))
-        if rank < 0 or rank >= 8:
-            return None
-        dev = getattr(tp_group, "device", None)
-        if dev is None:
-            return None
-        device = torch.device(f"cuda:{dev}") if isinstance(dev, int) else dev
-        if device.type != "cuda":
-            return None
-        key = (rank, int(hidden_bf16), int(max_chunk_rows))
-        if key in _HIER_RS_CACHE:
-            return _HIER_RS_CACHE[key]
-        if key in _HIER_RS_FAILED:
-            return None
-        if torch.cuda.is_current_stream_capturing():
-            # Never perform Gloo rendezvous or cudaMalloc during CUDA Graph capture.
-            return None
+    def destroy(self) -> None:
+        if self._destroyed:
+            return
+        self._destroyed = True
         try:
-            inst = cls(
-                rank=rank,
-                world_size=8,
-                device=device,
-                max_chunk_rows=max_chunk_rows,
-                hidden_bf16=hidden_bf16,
-                cpu_group=getattr(tp_group, "cpu_group", None),
-            )
-            _HIER_RS_CACHE[key] = inst
-            logger.info(
-                "Sm120HierarchicalReduceScatter enabled (rank=%d, hidden=%d, max_chunk_rows=%d)",
-                rank,
-                hidden_bf16,
-                max_chunk_rows,
-            )
-            return inst
-        except Exception as e:
-            logger.warning(
-                "Sm120HierarchicalReduceScatter init failed (%s); falling back to NCCL reduce_scatter",
-                e,
-            )
-            _HIER_RS_FAILED.add(key)
-            return None
+            atexit.unregister(self.destroy)
+        except Exception:
+            pass
+        for p in self._opened_ptrs:
+            try:
+                self.ext.close_ipc_handle(p)
+            except Exception:
+                pass
+        self._opened_ptrs.clear()
+        if self.self_ptr:
+            ptr = self.self_ptr
+            self.self_ptr = 0
+            try:
+                self.ext.free_ipc_buffer(ptr)
+            except Exception:
+                pass

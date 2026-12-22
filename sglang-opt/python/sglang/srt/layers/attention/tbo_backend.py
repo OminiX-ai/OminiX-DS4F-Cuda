@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Callable, List, Optional
 
 from sglang.srt.batch_overlap import two_batch_overlap
+from sglang.srt.environ import envs
 from sglang.srt.layers.attention.base_attn_backend import (
     AttentionBackend,
     SharedReadEnds,
@@ -67,7 +68,10 @@ class TboAttnBackend(AttentionBackend):
         HSA_STATUS_ERROR_OUT_OF_RESOURCES. Eager prefill TBO (init_forward_metadata)
         is unaffected; only the *_graph paths are gated.
         """
-        return getattr(self.primary, "tbo_supports_cuda_graph", True)
+        return (
+            getattr(self.primary, "tbo_supports_cuda_graph", True)
+            and not envs.SGLANG_OPT_SM120_DSV41_PREFILL_TBO.get()
+        )
 
     def init_forward_metadata_out_graph(
         self,
@@ -226,6 +230,10 @@ class TboAttnBackend(AttentionBackend):
     @forward_metadata.setter
     def forward_metadata(self, metadata: Optional[object]) -> None:
         self.primary.forward_metadata = metadata
+
+    @property
+    def supports_ragged_verify_graph(self) -> bool:
+        return self.primary.supports_ragged_verify_graph
 
     @property
     def verify_mask(self) -> Optional[VerifyMask]:

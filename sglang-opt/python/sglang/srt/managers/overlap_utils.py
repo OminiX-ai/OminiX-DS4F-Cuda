@@ -37,7 +37,10 @@ def decide_needs_cpu_seq_lens(
     # importable everywhere; spec_info pulls in the spec/schedule_batch graph.
     from sglang.srt.speculative.spec_info import SpeculativeAlgorithm
 
-    if get_exec().overlap.enable_two_batch_overlap:
+    if (
+        get_exec().overlap.enable_two_batch_overlap
+        and not envs.SGLANG_OPT_SM120_DSV41_PREFILL_TBO.get()
+    ):
         # FIXME: support TBO without seq lens cpu value
         return True
     algo = SpeculativeAlgorithm.from_string(get_spec().speculative_algorithm)
@@ -101,8 +104,7 @@ def _assert_nonneg_and_invalidate(
 
 class FutureRelayBuffers:
     """Seq-lens / bonus buffers a static verify graph scatters into; captured before
-    the FutureMap exists, which adopts them (SGLANG_OPT_DSV41_DSPARK_POST_FOLD, or a
-    megakernel's DSpark runtime)."""
+    the FutureMap exists, which adopts them (SGLANG_OPT_DSV41_DSPARK_POST_FOLD)."""
 
     def __init__(self, *, req_pool_size: int, device) -> None:
         self.new_seq_lens = torch.empty(

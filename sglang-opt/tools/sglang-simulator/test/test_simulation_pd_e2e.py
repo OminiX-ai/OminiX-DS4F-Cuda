@@ -15,8 +15,6 @@ import pytest
 from sglang_simulator.dataset import GenericRequest, SimpleDataset
 from sglang_simulator.simulation.benchmark import BenchmarkConfig
 
-pytestmark = pytest.mark.pd_e2e
-
 ASSETS = Path(__file__).parent / "assets"
 SGLANG_ROOT = Path(__file__).parents[3]
 if str(SGLANG_ROOT) not in sys.path:

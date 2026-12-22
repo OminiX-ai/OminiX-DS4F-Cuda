@@ -24,15 +24,17 @@ def _spec(heads=1, draft=None):
         kv_cache_dtype=torch.float8_e4m3fn,
         is_mxfp8=True,
         grow_direction="down",
-        draft_part=draft,
+        draft_region=draft,
     )
 
 
 def _view(spec):
     placement = (
         None
-        if spec.draft_part is None
-        else FusedDraftPlacement.from_parts({"full": spec.draft_part})
+        if spec.draft_region is None
+        else FusedDraftPlacement.from_counts(
+            counts={"full": (1,)}, regions={"full": spec.draft_region}
+        )
     )
     arena = arena_of(
         [spec],

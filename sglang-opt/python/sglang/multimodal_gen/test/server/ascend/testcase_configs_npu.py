@@ -1,5 +1,4 @@
 import os
-import shlex
 from dataclasses import replace
 
 from sglang.multimodal_gen.test.server.testcase_configs import (
@@ -158,13 +157,7 @@ TWO_NPU_CASES: list[DiffusionTestCase] = [
                 "--sp-degree",
                 "1",
                 "--attention-backend",
-                "ascend_sparse_attn",
-                "--attention-backend-config",
-                shlex.quote(
-                    '{"sparse_type":"rf_v3","precision":"bf16","sparsity":0.6,'
-                    '"skip_first_steps":10,"skip_last_steps":5,'
-                    '"dense_kwargs":{"precision":"bf16"}}'
-                ),
+                "laser_attn",
                 "--component-residency",
                 "text_encoder=layerwise-offload",
             ],

@@ -5,7 +5,7 @@ import logging
 from abc import ABC, abstractmethod
 from array import array
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Set
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
 
 import dill
 import meteorjson
@@ -13,9 +13,6 @@ import msgspec
 import torch
 
 from sglang.srt.models.unlimited_ocr_v2_support.window_params import KEY_LOOKAHEAD
-from sglang.srt.sampling.sampling_params import (
-    UNCOMMITTED_OUTPUT_IDS_KEY as UNCOMMITTED_OUTPUT_IDS_KEY,
-)
 
 if TYPE_CHECKING:
     from sglang.srt.managers.req import Req
@@ -25,33 +22,17 @@ logger = logging.getLogger(__name__)
 
 UOCR_PAGE_GUARD_PROCESSOR = "sglang:uocr-page-guard"
 
-# custom_params[UNCOMMITTED_OUTPUT_IDS_KEY] on each speculative verify row and
-# each overlap decode row: the tokens the queued results have yet to append to
-# req.output_ids, then a verify row's draft path.
-# The key is defined in sampling_params, next to the SamplingParams check that
-# keeps clients from sending it, and re-exported here for these callers.
-
-
-def _uncommitted_output_ids(params: Dict[str, Any]) -> Sequence[int]:
-    """The row's uncommitted tokens as the engine set them, or () when absent
-    or not a sequence. Returned uncopied: the page guard only iterates them,
-    every row."""
-    uncommitted = params.get(UNCOMMITTED_OUTPUT_IDS_KEY)
-    if not uncommitted or not isinstance(uncommitted, (list, tuple, array)):
-        return ()
-    return uncommitted
+# custom_params key on each speculative verify row and each overlap decode row: the
+# tokens the queued results have yet to append to req.output_ids, then a verify
+# row's draft path.
+UNCOMMITTED_OUTPUT_IDS_KEY = "__uncommitted_output_ids__"
 
 
 def output_ids_with_uncommitted(req: Req, params: Dict[str, Any]) -> array:
-    uncommitted = _uncommitted_output_ids(params)
+    uncommitted = params.get(UNCOMMITTED_OUTPUT_IDS_KEY)
     if not uncommitted:
         return req.output_ids
-    try:
-        return req.output_ids + array("q", uncommitted)
-    except (TypeError, OverflowError):
-        # Only the engine sets this key (SamplingParams.verify rejects it from
-        # clients), so a malformed value must not take down the scheduler.
-        return req.output_ids
+    return req.output_ids + array("q", uncommitted)
 
 
 @lru_cache(maxsize=None)
@@ -421,7 +402,7 @@ def _page_guard_action(
         return None
     return _page_guard(
         req,
-        _uncommitted_output_ids(params),
+        params.get(UNCOMMITTED_OUTPUT_IDS_KEY, ()),
         page_token_id=page_token_id,
         max_page_tokens=max_page_tokens,
         eos_id=eos_id,

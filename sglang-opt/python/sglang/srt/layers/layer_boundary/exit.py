@@ -89,18 +89,19 @@ def select_dp_return(
     takes it too, as that gather's inverse, when ``may_reduce_scatterv``.
     Whether the reduce-scatter is usable follows the DP group, which an
     elastic scale-up changes, so it is read for each batch."""
-    if reduce_scatterv or (
-        may_reduce_scatterv and dp_gather_is_variable(forward_batch)
-    ):
-        return dp_reduce_scatterv
     padding = forward_batch.dp_padding_mode
     if (
         may_reduce_scatter
         and padding is not None
         and padding.is_max_len()
+        and not dp_gather_is_variable(forward_batch)
         and can_use_dp_reduce_scatter()
     ):
         return dp_reduce_scatter
+    if reduce_scatterv or (
+        may_reduce_scatterv and dp_gather_is_variable(forward_batch)
+    ):
+        return dp_reduce_scatterv
     return None
 
 

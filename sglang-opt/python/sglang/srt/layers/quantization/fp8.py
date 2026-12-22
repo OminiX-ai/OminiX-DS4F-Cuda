@@ -91,6 +91,7 @@ from sglang.srt.layers.quantization.fp8_utils import (
     use_aiter_bpreshuffle_gemm,
 )
 from sglang.srt.layers.quantization.kv_cache import BaseKVCacheMethod
+from sglang.srt.layers.quantization import sm120_fp8_block_gemv
 from sglang.srt.layers.quantization.kvfp4_tensor import E2M1_VALUES
 from sglang.srt.layers.quantization.marlin_utils_fp8 import (
     check_lora_marlin_fp8_moe_layer,
@@ -1514,6 +1515,10 @@ class Fp8LinearMethod(LinearMethodBase):
             # Activations not quantized for marlin.
             del layer.input_scale
 
+    def _apply_without_sm120_gemv(self, layer, x, bias=None):
+        with sm120_fp8_block_gemv.disabled():
+            return self.apply(layer, x, bias)
+
     def apply(
         self,
         layer: torch.nn.Module,
@@ -1533,6 +1538,22 @@ class Fp8LinearMethod(LinearMethodBase):
 
         if _is_hip and self.block_fp8_as_mxfp8 and self.mxfp8_dense_backend.is_gfx95():
             return fp8_hip.apply_dense(self, layer, x, bias)
+
+        if (
+            self.block_quant
+            and not self.use_mxfp8
+            and type(x) is torch.Tensor
+            and sm120_fp8_block_gemv.enabled()
+        ):
+            out = sm120_fp8_block_gemv.maybe_apply(
+                layer,
+                x,
+                self.weight_block_size,
+                bias,
+                fallback=lambda: self._apply_without_sm120_gemv(layer, x, bias),
+            )
+            if out is not None:
+                return out
 
         mxfp8_view = self.use_mxfp8 or (
             self.block_fp8_as_mxfp8 and layer.block_fp8_mxfp8_ready
@@ -2321,16 +2342,6 @@ class Fp8MoEMethod(FusedMoEMethodBase):
         ):
             self._ensure_cutlass_buffers_initialized(layer)
 
-        if (
-            self.use_mxfp8
-            and not (_is_hip or _is_xpu)
-            and get_moe_a2a_backend().is_megamoe()
-        ):
-            # lazy: mega_moe imports dsv4 JIT ops and breaks quantization -> moe import order
-            from sglang.srt.layers.moe.mega_moe import MEGA_MOE_ONLINE_UPDATE_ERROR
-
-            layer._derived_weight_cache_error = MEGA_MOE_ONLINE_UPDATE_ERROR
-
     def _tp_weight_block_sizes(
         self,
         *,
@@ -3066,16 +3077,27 @@ class Fp8MoEMethod(FusedMoEMethodBase):
             else:
                 raise _unsupported_runner_backend()
         else:
-            if (
-                _is_hip
-                or _is_xpu
-                or get_moe_a2a_backend().is_megamoe()
-                or get_moe_runner_backend().is_cutlass()
-                or get_moe_runner_backend().is_flashinfer_trtllm()
+            if _is_hip or _is_xpu:
+                w13_q = layer.w13_weight.data
+                w2_q = layer.w2_weight.data
+                w13_s = layer.w13_weight_scale_inv.data
+                w2_s = layer.w2_weight_scale_inv.data
+            elif get_moe_a2a_backend().is_megamoe():
+                # Canonical per-32 UE8M0 scales as serialized; MegaMoE re-lays them out.
+                w13_q = layer.w13_weight.data
+                w2_q = layer.w2_weight.data
+                w13_s = layer.w13_weight_scale_inv.data
+                w2_s = layer.w2_weight_scale_inv.data
+            elif get_moe_runner_backend().is_cutlass():
+                w13_q = layer.w13_weight.data
+                w2_q = layer.w2_weight.data
+                w13_s = layer.w13_weight_scale_inv.data
+                w2_s = layer.w2_weight_scale_inv.data
+            elif (
+                get_moe_runner_backend().is_flashinfer_trtllm()
                 or get_moe_runner_backend().is_flashinfer_trtllm_routed()
                 or get_moe_runner_backend().is_lora()
             ):
-                # Keep serialized per-32 UE8M0 scales. MegaMoE re-lays them out later.
                 w13_q = layer.w13_weight.data
                 w2_q = layer.w2_weight.data
                 w13_s = layer.w13_weight_scale_inv.data
@@ -3570,10 +3592,9 @@ class Fp8MoEMethod(FusedMoEMethodBase):
         if (
             moe_runner_backend.is_flashinfer_cutlass()
             or moe_runner_backend.is_flashinfer_cutedsl()
-            or (moe_runner_backend.is_marlin() and not self.is_fp4_expert)
         ):
-            # These runners have no fp8 MoE path but can be pinned globally for FP4
-            # experts, so run this layer's fp8 experts on triton.
+            # Neither runner has an fp8 MoE path; they get pinned globally for
+            # NVFP4 experts on sm120, so run this layer's fp8 experts on triton.
             moe_runner_backend = MoeRunnerBackend.TRITON
         return moe_runner_backend
 
@@ -3607,7 +3628,6 @@ class Fp8MoEMethod(FusedMoEMethodBase):
         if (
             configured_backend.is_flashinfer_cutlass()
             or configured_backend.is_flashinfer_cutedsl()
-            or (configured_backend.is_marlin() and not self.is_fp4_expert)
         ):
             logger.info(
                 "Fp8MoEMethod has no %s path; using triton for its fp8 experts.",

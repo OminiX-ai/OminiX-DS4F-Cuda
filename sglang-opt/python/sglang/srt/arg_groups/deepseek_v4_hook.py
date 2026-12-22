@@ -117,8 +117,17 @@ def _resolve_engram_config(server_args: ServerArgs) -> None:
         and not is_npu()
     ):
         raise ValueError(
-            "--engram-config: replication 'per_node' needs the TP group on one node."
+            f"--engram-config: replication {config.replication!r} needs the TP group on one node."
         )
+    if config.replication == EngramReplication.PER_NUMA_SHARDED:
+        if cfg.attn_cp_size > 1 or cfg.enable_prefill_cp:
+            raise ValueError(
+                "--engram-config: replication 'per_numa_sharded' does not support context parallel."
+            )
+        if cfg.attn_dp_size not in (1, cfg.tp_size):
+            raise ValueError(
+                "--engram-config: replication 'per_numa_sharded' requires attn_dp_size of 1 or tp_size."
+            )
     if config.replication == EngramReplication.GROUP_SHARDS:
         if config.group_size < cfg.tp_size:
             raise ValueError(
@@ -388,6 +397,7 @@ def validate_deepseek_v41_features(server_args: ServerArgs) -> None:
             ("mixed prefill/decode", cfg.enable_mixed_chunk),
             ("LoRA", cfg.enable_lora),
             ("radix sessions", cfg.enable_session_radix_cache),
+            ("two-batch overlap", cfg.enable_two_batch_overlap),
         )
         for feature, enabled in incompatible:
             if enabled:
@@ -407,7 +417,11 @@ def validate_deepseek_v41_features(server_args: ServerArgs) -> None:
             "TRT-LLM with encoder SWA bounded replay",
             cfg.dsv4_attn_backend == "trtllm" and cfg.enable_encoder_swa_bounded_replay,
         ),
-        ("two-batch overlap", cfg.enable_two_batch_overlap),
+        (
+            "two-batch overlap",
+            cfg.enable_two_batch_overlap
+            and not envs.SGLANG_OPT_SM120_DSV41_PREFILL_TBO.get(),
+        ),
         ("pipeline parallelism", cfg.pp_size > 1),
     )
     for feature, enabled in unsupported:

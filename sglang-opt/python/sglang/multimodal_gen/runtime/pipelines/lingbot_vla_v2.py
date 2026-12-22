@@ -41,15 +41,14 @@ class LingBotActionStage(PipelineStage):
             noise=request["observation"].get("noise"),
             num_steps=batch.num_inference_steps,
             seed=batch.seed,
-            quality=batch.quality,
             enable_cuda_graph=options.get("enable_cuda_graph", True),
         )
         return self._output(batch, self.processor.decode(canonical).numpy(), start)
 
     def run_grouped_requests(self, batches, server_args):
         results = [None] * len(batches)
-        for (steps, quality), group in self._group_requests_by_fingerprint(
-            batches, lambda req: (req.num_inference_steps, req.quality)
+        for steps, group in self._group_requests_by_fingerprint(
+            batches, lambda req: req.num_inference_steps
         ):
             if len(group) == 1:
                 index, req = group[0]
@@ -62,7 +61,6 @@ class LingBotActionStage(PipelineStage):
                 [s["observation"].get("noise") for s in states],
                 [req.seed for _, req in group],
                 steps,
-                quality=quality,
                 enable_cuda_graph=all(
                     s["options"].get("enable_cuda_graph", True) for s in states
                 ),

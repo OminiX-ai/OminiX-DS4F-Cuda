@@ -33,7 +33,6 @@ from sglang.srt.hardware_backend.npu.moe.routing import (
 )
 from sglang.srt.hardware_backend.npu.quantization.moe_methods import (
     NPUMXFP8MoEMethod,
-    NPUUnquantMoEMethod,
     NPUW4A4MXFP4MoEMethod,
     NPUW4A8Int8MoEMethod,
     NPUW4A8MXFP4MoEMethod,
@@ -245,15 +244,11 @@ class AscendRunnerCore(MoeRunnerCore):
         ):
             self.activation = NPUSwigluMxfp8Quant(config.swiglu_limit)
         elif (
-            isinstance(kernel, (_NPUBlockFp8MoEKernel, NPUUnquantMoEMethod))
+            isinstance(kernel, _NPUBlockFp8MoEKernel)
             and config.swiglu_limit is not None
             and config.swiglu_limit > 0
         ):
-            inner = NPUSwigluWithLimit(config.swiglu_limit)
-            if getattr(config, "use_tp_all_gather_activation", False):
-                self.activation = AllGatherActivationWrapper(inner, dim=-1)
-            else:
-                self.activation = inner
+            self.activation = NPUSwigluWithLimit(config.swiglu_limit)
         elif get_moe_a2a_backend().is_deepep() or get_moe_a2a_backend().is_ascend_ops():
             # DeepEP / Ascend Ops path: the dispatcher hands over tokens grouped
             # by expert, so use a unified kernel that decides quantisation.

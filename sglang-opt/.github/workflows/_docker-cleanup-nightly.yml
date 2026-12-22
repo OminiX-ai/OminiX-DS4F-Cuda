@@ -19,7 +19,7 @@ on:
         description: "Docker Hub repo to clean up (e.g. lmsysorg/sglang-staging for testing)"
         required: false
         type: string
-        default: "lmsysorg/sglang-nightly"
+        default: "lmsysorg/sglang"
   workflow_dispatch:
     inputs:
       tag_prefixes:
@@ -35,7 +35,7 @@ on:
         description: "Docker Hub repo to clean up (e.g. lmsysorg/sglang-staging for testing)"
         required: false
         type: string
-        default: "lmsysorg/sglang-nightly"
+        default: "lmsysorg/sglang"
 
 jobs:
   cleanup:

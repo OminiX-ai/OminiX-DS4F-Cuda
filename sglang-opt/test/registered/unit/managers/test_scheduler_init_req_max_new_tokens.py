@@ -22,6 +22,7 @@ from sglang.test.unified_allocator_fixtures import build_test_unified_pools
 
 maybe_stub_sgl_kernel()
 
+from sglang.srt.managers.scheduler import Scheduler
 
 register_cpu_ci(est_time=3, suite="base-a-test-cpu")
 
@@ -156,6 +157,18 @@ class TestSchedulerInitReqMaxNewTokens(CustomTestCase):
         self.assertLessEqual(req.sampling_params.min_new_tokens, max_new_tokens)
         return max_new_tokens
 
+    def test_limit_clips_explicit_request(self):
+        with envs.SGLANG_MAX_NEW_TOKENS_LIMIT.override(16):
+            scheduler = self._new_scheduler()
+            req = self._new_req(max_new_tokens=64)
+            self.assertEqual(self._init_and_check(scheduler, req), 16)
+
+    def test_limit_applies_when_request_unset(self):
+        with envs.SGLANG_MAX_NEW_TOKENS_LIMIT.override(16):
+            scheduler = self._new_scheduler()
+            req = self._new_req(max_new_tokens=None)
+            self.assertEqual(self._init_and_check(scheduler, req), 16)
+
     def test_context_rule_binds_tighter_than_limit(self):
         max_req_len, input_len = 32, 20
         with envs.SGLANG_MAX_NEW_TOKENS_LIMIT.override(16):
@@ -224,6 +237,13 @@ class TestSchedulerInitReqMaxNewTokens(CustomTestCase):
             input_len + max_new_tokens + per_req_overhead,
             widened_capacity,
         )
+
+    def test_min_new_tokens_clamped_to_limit(self):
+        with envs.SGLANG_MAX_NEW_TOKENS_LIMIT.override(16):
+            scheduler = self._new_scheduler()
+            req = self._new_req(max_new_tokens=64, min_new_tokens=32)
+            self.assertEqual(self._init_and_check(scheduler, req), 16)
+            self.assertEqual(req.sampling_params.min_new_tokens, 16)
 
     def test_unified_budget_rounds_prompt_and_decode_together(self):
         bundle = build_test_unified_pools(

@@ -238,11 +238,8 @@ class MambaComponent(TreeComponent):
         if src_index is None:
             # A source from an earlier match of an unadmitted request may have
             # been evicted and its slot reused since; never carry it over.
-            req = params.req
-            if req is not None and req.kv.mamba_cow_src_index is not None:
-                req.kv.mamba_cow_src_index = None
-                # The slot kept from that match never received its copy.
-                req.kv.mamba_needs_clear = req.kv.holds_mamba
+            if params.req is not None:
+                params.req.kv.mamba_cow_src_index = None
             return result
         req = params.req
         assert req is not None
@@ -1318,13 +1315,7 @@ class MambaComponent(TreeComponent):
     def finalize_load_back(
         self, req: Optional[Req], prep: PrepareLoadBackResult, success: bool
     ) -> None:
-        if req is None:
-            return
-        if success:
-            # A host checkpoint may have filled a slot kept from an earlier
-            # match. A KV-only load must preserve a pending device copy.
-            if req.mamba_host_hit_length > 0 and req.kv.holds_mamba:
-                self._adopt_loaded_state(req)
+        if success or req is None:
             return
         # A refused load-back leaves req at its device anchor (req.last_node), which
         # holds a device state unless it is the root (init_load_back retries a

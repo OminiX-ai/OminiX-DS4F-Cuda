@@ -31,7 +31,7 @@ LORA_ARGS = [
     "--enable-lora",
     "--lora-paths",
     *[f"{name}={path}" for name, path in ADAPTERS.items()],
-    "--max-device-loras",
+    "--max-loras-per-batch",
     "2",
 ]
 PROMPTS = [

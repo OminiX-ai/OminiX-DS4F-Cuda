@@ -5,9 +5,7 @@ import torch
 
 pytest.importorskip("torch_npu")
 
-from sgl_kernel_npu.operators.mem_cache.prepare_sparse_kv_offload_rows import (
-    prepare_sparse_kv_offload_rows,
-)
+from sglang.kernels.ops.kvcache.npu_sparse_kv import prepare_sparse_kv_offload
 
 pytestmark = pytest.mark.skipif(not torch.npu.is_available(), reason="NPU required")
 
@@ -16,34 +14,50 @@ pytestmark = pytest.mark.skipif(not torch.npu.is_available(), reason="NPU requir
     "mode,q",
     [("decode", 1), ("verify", 4), ("verify", 14), ("compact", 1), ("padded", 1)],
 )
-@pytest.mark.parametrize("batch, dtype", [(3, torch.int32), (16, torch.int64)])
-def test_offload_rows(mode, q, batch, dtype):
+@pytest.mark.parametrize("real_shape", [False, True])
+def test_offload_rows(mode, q, real_shape):
     prefill = mode in ("compact", "padded")
     lengths = [2, 0, 3] if mode == "compact" else [2, 0, 1]
-    lengths += [1] * (batch - 3)
+    if real_shape:
+        lengths = lengths + [1] * 13
+    batch = len(lengths)
     tokens = (
         sum(lengths) if mode == "compact" else (batch * 3 if prefill else batch * q + 2)
     )
     device = "npu"
+    if real_shape:
+        k = torch.randn(tokens, 1, 512, device=device, dtype=torch.bfloat16)
+        rope = torch.randn(tokens, 1, 64, device=device, dtype=torch.bfloat16)
+    else:
+        k = torch.randn(tokens, 1, 16, device=device, dtype=torch.bfloat16)[:, :, ::2]
+        rope = k[:, :, ::2]
     req = torch.tensor(
         [1, 0, 5] + list(range(6, batch + 3)),
         device=device,
-        dtype=dtype,
+        dtype=torch.int64 if real_shape else torch.int32,
     )
     seq = torch.tensor([10, 5, 8] + [9] * (batch - 3), device=device, dtype=torch.int32)
     positions = (
-        None if prefill else torch.arange(tokens, device=device, dtype=dtype) + 5
+        torch.arange(
+            tokens, device=device, dtype=torch.int64 if real_shape else torch.int32
+        )
+        + 5
     )
-    loc = torch.arange(tokens, device=device, dtype=dtype) - 1
+    loc = (
+        torch.arange(
+            tokens, device=device, dtype=torch.int64 if real_shape else torch.int32
+        )
+        - 1
+    )
     if tokens > 3:
         loc[3] = 100
     ext = torch.tensor(lengths, device=device, dtype=torch.int32)
     prefix = torch.tensor([3, 4], device=device, dtype=torch.int32)
 
     def call():
-        return prepare_sparse_kv_offload_rows(
-            tokens,
-            device,
+        return prepare_sparse_kv_offload(
+            k,
+            rope,
             req,
             seq,
             positions,
@@ -58,7 +72,7 @@ def test_offload_rows(mode, q, batch, dtype):
         )
 
     def check(result):
-        src, dst, pos, valid = result
+        src, dst, pos, valid, current = result
         req_cpu, seq_cpu, loc_cpu = req.cpu(), seq.cpu(), loc.cpu()
         lengths = ext.cpu().tolist()
         expected_pos, expected_valid = [], []
@@ -90,13 +104,18 @@ def test_offload_rows(mode, q, batch, dtype):
         torch.testing.assert_close(
             valid.cpu(), torch.tensor(expected_valid), rtol=0, atol=0
         )
+        if prefill:
+            assert current[0] is k and current[1] is rope
+        else:
+            torch.testing.assert_close(
+                current, torch.cat((k, rope), dim=-1), rtol=0, atol=0
+            )
 
     check(call())
     graph = torch.npu.NPUGraph()
     with torch.npu.graph(graph):
         result = call()
-    if positions is not None:
-        positions.add_(2)
+    positions.add_(2)
     loc.add_(1)
     req[0] = 0
     seq[2] = 0

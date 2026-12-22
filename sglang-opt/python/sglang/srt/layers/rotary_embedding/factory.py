@@ -56,40 +56,6 @@ def _get_rope_param(rope_scaling, key, default, scaling_type):
     return default
 
 
-def _yarn_args(rope_args, dtype, rope_scaling, scaling_type):
-    head_size, rotary_dim, max_position, base, is_neox_style = rope_args
-    scaling_factor = _get_rope_param(rope_scaling, "factor", 1.0, scaling_type)
-    original_max_position = _get_rope_param(
-        rope_scaling,
-        "original_max_position_embeddings",
-        max_position,
-        scaling_type,
-    )
-    extra_kwargs = {
-        k: v
-        for k, v in rope_scaling.items()
-        if k
-        in (
-            "extrapolation_factor",
-            "attn_factor",
-            "beta_fast",
-            "beta_slow",
-            "mscale",
-            "mscale_all_dim",
-        )
-    }
-    args = (
-        head_size,
-        rotary_dim,
-        original_max_position,
-        base,
-        is_neox_style,
-        scaling_factor,
-        dtype,
-    )
-    return args, extra_kwargs
-
-
 def _bailing_yarn_kwargs(rope_scaling: Dict[str, Any], max_position: int) -> Dict:
     """YaRN overrides for BailingMRotaryEmbedding; factor=1.0 is a no-op."""
     return {
@@ -209,7 +175,6 @@ def get_rope(
                 f"Unknown RoPE scaling type, rope_scaling is {rope_scaling}"
             )
 
-        rope_args = (head_size, rotary_dim, max_position, base, is_neox_style)
         if scaling_type == "llama3":
             scaling_factor = _get_rope_param(rope_scaling, "factor", 1.0, scaling_type)
             low_freq_factor = _get_rope_param(
@@ -225,7 +190,11 @@ def get_rope(
                 scaling_type,
             )
             rotary_emb = Llama3RotaryEmbedding(
-                *rope_args,
+                head_size,
+                rotary_dim,
+                max_position,
+                base,
+                is_neox_style,
                 dtype,
                 scaling_factor,
                 low_freq_factor,
@@ -237,7 +206,11 @@ def get_rope(
                 "video_rope", False
             ):
                 rotary_emb = BailingMRotaryEmbedding(
-                    *rope_args,
+                    head_size,
+                    rotary_dim,
+                    max_position,
+                    base,
+                    is_neox_style,
                     dtype,
                     mrope_section=rope_scaling["mrope_section"],
                     video_rope=True,
@@ -245,7 +218,11 @@ def get_rope(
                 )
             elif "mrope_section" in rope_scaling:
                 rotary_emb = MRotaryEmbedding(
-                    *rope_args,
+                    head_size,
+                    rotary_dim,
+                    max_position,
+                    base,
+                    is_neox_style,
                     dtype,
                     mrope_section=rope_scaling["mrope_section"],
                     mrope_interleaved=rope_scaling.get("mrope_interleaved", False),
@@ -255,7 +232,11 @@ def get_rope(
                 )
             elif rope_scaling.get("use_fope", False):
                 rotary_emb = FourierRotaryEmbedding(
-                    *rope_args,
+                    head_size,
+                    rotary_dim,
+                    max_position,
+                    base,
+                    is_neox_style,
                     dtype,
                     num_kv_heads=rope_scaling["num_kv_heads"],
                     fope_init_factor=rope_scaling.get("fope_init_factor", 0.1),
@@ -263,30 +244,78 @@ def get_rope(
                     num_inv_freq=rope_scaling.get("num_inv_freq", None),
                 )
             else:
-                rotary_emb = RotaryEmbedding(*rope_args, dtype)
+                rotary_emb = RotaryEmbedding(
+                    head_size,
+                    rotary_dim,
+                    max_position,
+                    base,
+                    is_neox_style,
+                    dtype,
+                )
         elif scaling_type == "linear":
             scaling_factor = _get_rope_param(rope_scaling, "factor", 1.0, scaling_type)
-            rotary_emb = LinearScalingRotaryEmbedding(*rope_args, scaling_factor, dtype)
+            rotary_emb = LinearScalingRotaryEmbedding(
+                head_size,
+                rotary_dim,
+                max_position,
+                base,
+                is_neox_style,
+                scaling_factor,
+                dtype,
+            )
         elif scaling_type == "dynamic":
             scaling_factor = _get_rope_param(rope_scaling, "factor", 1.0, scaling_type)
             if "alpha" in rope_scaling:
                 rotary_emb = DynamicNTKAlphaRotaryEmbedding(
-                    *rope_args, rope_scaling["alpha"], dtype
+                    head_size,
+                    rotary_dim,
+                    max_position,
+                    base,
+                    is_neox_style,
+                    rope_scaling["alpha"],
+                    dtype,
                 )
             else:
                 rotary_emb = DynamicNTKScalingRotaryEmbedding(
-                    *rope_args, scaling_factor, dtype
+                    head_size,
+                    rotary_dim,
+                    max_position,
+                    base,
+                    is_neox_style,
+                    scaling_factor,
+                    dtype,
                 )
         elif scaling_type == "yarn":
-            yarn_args, extra_kwargs = _yarn_args(
-                rope_args, dtype, rope_scaling, scaling_type
+            scaling_factor = _get_rope_param(rope_scaling, "factor", 1.0, scaling_type)
+            original_max_position = _get_rope_param(
+                rope_scaling,
+                "original_max_position_embeddings",
+                max_position,
+                scaling_type,
             )
+            extra_kwargs = {
+                k: v
+                for k, v in rope_scaling.items()
+                if k
+                in (
+                    "extrapolation_factor",
+                    "attn_factor",
+                    "beta_fast",
+                    "beta_slow",
+                    "mscale",
+                    "mscale_all_dim",
+                )
+            }
             extra_kwargs["truncate"] = rope_scaling.get("truncate", True)
             if "mrope_section" in rope_scaling and rope_scaling.get(
                 "video_rope", False
             ):
                 rotary_emb = BailingMRotaryEmbedding(
-                    *rope_args,
+                    head_size,
+                    rotary_dim,
+                    max_position,
+                    base,
+                    is_neox_style,
                     dtype,
                     mrope_section=rope_scaling["mrope_section"],
                     video_rope=True,
@@ -294,17 +323,49 @@ def get_rope(
                 )
             elif "mrope_section" in rope_scaling:
                 rotary_emb = YaRNScalingMRotaryEmbedding(
-                    *yarn_args,
+                    head_size,
+                    rotary_dim,
+                    original_max_position,
+                    base,
+                    is_neox_style,
+                    scaling_factor,
+                    dtype,
                     mrope_section=rope_scaling["mrope_section"],
                     mrope_interleaved=rope_scaling.get("mrope_interleaved", False),
                     **extra_kwargs,
                 )
             else:
-                rotary_emb = YaRNScalingRotaryEmbedding(*yarn_args, **extra_kwargs)
+                rotary_emb = YaRNScalingRotaryEmbedding(
+                    head_size,
+                    rotary_dim,
+                    original_max_position,
+                    base,
+                    is_neox_style,
+                    scaling_factor,
+                    dtype,
+                    **extra_kwargs,
+                )
         elif scaling_type == "deepseek_yarn":
-            yarn_args, extra_kwargs = _yarn_args(
-                rope_args, dtype, rope_scaling, scaling_type
+            scaling_factor = _get_rope_param(rope_scaling, "factor", 1.0, scaling_type)
+            original_max_position = _get_rope_param(
+                rope_scaling,
+                "original_max_position_embeddings",
+                max_position,
+                scaling_type,
             )
+            extra_kwargs = {
+                k: v
+                for k, v in rope_scaling.items()
+                if k
+                in (
+                    "extrapolation_factor",
+                    "attn_factor",
+                    "beta_fast",
+                    "beta_slow",
+                    "mscale",
+                    "mscale_all_dim",
+                )
+            }
             # The MLA parent retags all rope dicts, including unscaled VL ones.
             if (
                 "factor" in rope_scaling
@@ -312,14 +373,29 @@ def get_rope(
                 and rope_scaling.get("video_rope", False)
             ):
                 rotary_emb = YaRNScalingBailingMRotaryEmbedding(
-                    *yarn_args,
+                    head_size,
+                    rotary_dim,
+                    original_max_position,
+                    base,
+                    is_neox_style,
+                    scaling_factor,
+                    dtype,
                     mrope_section=rope_scaling["mrope_section"],
                     video_rope=True,
                     cache_max_position_embeddings=max_position,
                     **extra_kwargs,
                 )
             else:
-                rotary_emb = DeepseekScalingRotaryEmbedding(*yarn_args, **extra_kwargs)
+                rotary_emb = DeepseekScalingRotaryEmbedding(
+                    head_size,
+                    rotary_dim,
+                    original_max_position,
+                    base,
+                    is_neox_style,
+                    scaling_factor,
+                    dtype,
+                    **extra_kwargs,
+                )
         elif scaling_type == "longrope":
             short_factor = rope_scaling["short_factor"]
             long_factor = rope_scaling["long_factor"]
@@ -347,7 +423,14 @@ def get_rope(
                 **extra_kwargs,
             )
         elif scaling_type == "proportional":
-            rotary_emb = Gemma4RotaryEmbedding(*rope_args, dtype)
+            rotary_emb = Gemma4RotaryEmbedding(
+                head_size,
+                rotary_dim,
+                max_position,
+                base,
+                is_neox_style,
+                dtype,
+            )
         else:
             raise ValueError(f"Unknown RoPE scaling type {scaling_type}")
     _ROPE_DICT[key] = rotary_emb
@@ -395,10 +478,34 @@ def get_rope_cpu(
         "Only deepseek_yarn is supported for CPU for now"
     )
 
-    rope_args = (head_size, rotary_dim, max_position, base, is_neox_style)
-    yarn_args, extra_kwargs = _yarn_args(rope_args, dtype, rope_scaling, scaling_type)
+    scaling_factor = _get_rope_param(rope_scaling, "factor", 1.0, scaling_type)
+    original_max_position = _get_rope_param(
+        rope_scaling, "original_max_position_embeddings", max_position, scaling_type
+    )
+    extra_kwargs = {
+        k: v
+        for k, v in rope_scaling.items()
+        if k
+        in (
+            "extrapolation_factor",
+            "attn_factor",
+            "beta_fast",
+            "beta_slow",
+            "mscale",
+            "mscale_all_dim",
+        )
+    }
     extra_kwargs["device"] = device
-    rotary_emb = DeepseekScalingRotaryEmbedding(*yarn_args, **extra_kwargs)
+    rotary_emb = DeepseekScalingRotaryEmbedding(
+        head_size,
+        rotary_dim,
+        original_max_position,
+        base,
+        is_neox_style,
+        scaling_factor,
+        dtype,
+        **extra_kwargs,
+    )
     _ROPE_DICT[key] = rotary_emb
     return rotary_emb
 

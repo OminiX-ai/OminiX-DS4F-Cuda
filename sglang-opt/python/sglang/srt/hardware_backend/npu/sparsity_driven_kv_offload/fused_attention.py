@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Optional
+
 import torch
 import torch_npu
 
@@ -17,9 +19,9 @@ def forward_fused_sparse_kv_offload(
     layer,
     forward_batch,
     save_kv_cache: bool = True,
-    q_rope: torch.Tensor | None = None,
-    k_rope: torch.Tensor | None = None,
-    topk_indices: torch.Tensor | None = None,
+    q_rope: Optional[torch.Tensor] = None,
+    k_rope: Optional[torch.Tensor] = None,
+    topk_indices: Optional[torch.Tensor] = None,
 ):
     """Publish current KV before fused attention."""
     del v
@@ -55,14 +57,6 @@ def forward_fused_sparse_kv_offload(
             return torch.nn.functional.pad(result, (0, 0, 0, q.shape[0] - rows))
         return result
 
-    if manager.uses_fp8_kv:
-        from sglang.srt.hardware_backend.npu.sparsity_driven_kv_offload.fp8_prefill_attention import (
-            forward_fp8_prefill_attention,
-        )
-
-        return forward_fp8_prefill_attention(
-            backend, q, q_rope, layer, forward_batch, topk_indices
-        )
     actual_q = backend.forward_metadata.actual_seq_lengths_q
     if actual_q is None:
         actual_q = torch.cumsum(forward_batch.extend_seq_lens, dim=0)

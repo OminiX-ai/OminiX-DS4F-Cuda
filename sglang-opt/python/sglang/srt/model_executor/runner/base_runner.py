@@ -55,9 +55,8 @@ from sglang.srt.model_executor.runner.flashinfer_autotune import (
     autotune_dummy_run_ctx,
     maybe_flashinfer_autotune_extend,
     run_flashinfer_autotune_forward,
-    should_run_flashinfer_tuning_pass,
+    should_run_flashinfer_autotune,
 )
-from sglang.srt.multimodal.vision_warmup import warmup_vision_encoder
 from sglang.srt.runtime_context import (
     get_disagg,
     get_exec,
@@ -292,7 +291,7 @@ class BaseRunner(ABC):
 
             prewarm_gdn_prefill_kernels(attn_backend=mr.attn_backend, model=mr.model)
 
-        if should_run_flashinfer_tuning_pass(self.model_runner):
+        if should_run_flashinfer_autotune(self.model_runner):
             buffers, batch_size = self._autotune_buffers()
             assert buffers is not None, (
                 "_autotune_buffers() must return a reusable buffer set for autotune"
@@ -313,15 +312,6 @@ class BaseRunner(ABC):
             )
 
             pp_parallel_deep_gemm_warmup(self)
-
-        self._warmup_vision_encoder()
-
-    def _warmup_vision_encoder(self) -> None:
-        mr = self.model_runner
-        # A decode node never runs the vision tower.
-        if mr.is_draft_worker or get_disagg().disaggregation_mode == "decode":
-            return
-        warmup_vision_encoder(mr.model)
 
     def _pre_initialize_flashinfer_allreduce_workspace(self):
         """Allocate flashinfer allreduce workspaces; must run before CG capture
@@ -407,14 +397,21 @@ class BaseRunner(ABC):
         reduction, the build lands inside another autotune context and tuning
         declines there.
         """
+        mr = self.model_runner
+        max_rows = self._widest_decode_rows()
+        hier_comm = getattr(get_parallel().tp_group, "hierarchical_numa_comm", None)
+        if hier_comm is not None:
+            hier_comm.prepare(
+                hidden=mr.model_config.hidden_size,
+                max_rows=max_rows,
+            )
         pcie_ipc_comm = get_parallel().tp_group.pcie_ipc_comm
         if pcie_ipc_comm is None:
             return
 
-        mr = self.model_runner
         pcie_ipc_comm.prepare(
             hidden=mr.model_config.hidden_size,
-            max_rows=self._widest_decode_rows(),
+            max_rows=max_rows,
         )
 
     def _prepare_capture_state(self):

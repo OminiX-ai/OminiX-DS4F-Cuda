@@ -1,7 +1,6 @@
 import json
 import logging
 import math
-import re
 from typing import List, Optional
 
 from sglang.srt.entrypoints.openai.protocol import Tool
@@ -18,19 +17,6 @@ logger = logging.getLogger(__name__)
 TOOL_CALL_START = "<|tool_call>"
 TOOL_CALL_END = "<tool_call|>"
 STRING_DELIM = '<|"|>'
-_VALUE_BOUNDARY = re.compile(r":|" + re.escape(STRING_DELIM))
-
-
-def _skip_delimited_string(text: str, pos: int) -> int:
-    """Skip a quoted string or a lone closing delimiter after a bare value."""
-    previous = pos - 1
-    while previous >= 0 and text[previous].isspace():
-        previous -= 1
-    start = pos + len(STRING_DELIM)
-    if previous >= 0 and text[previous] not in ":[,{":
-        return start
-    end = text.find(STRING_DELIM, start)
-    return len(text) if end == -1 else end + len(STRING_DELIM)
 
 
 def _parse_gemma4_value(value_str: str) -> object:
@@ -38,8 +24,6 @@ def _parse_gemma4_value(value_str: str) -> object:
     value_str = value_str.strip()
     if not value_str:
         return value_str
-    if value_str.endswith(STRING_DELIM):
-        return value_str.removesuffix(STRING_DELIM).rstrip()
 
     # Boolean
     if value_str == "true":
@@ -93,15 +77,16 @@ def _parse_gemma4_array(arr_str: str) -> list:
             i += 1
             while i < n and depth > 0:
                 if arr_str[i : i + len(STRING_DELIM)] == STRING_DELIM:
-                    i = _skip_delimited_string(arr_str, i)
+                    i += len(STRING_DELIM)
+                    next_delim = arr_str.find(STRING_DELIM, i)
+                    i = next_delim + len(STRING_DELIM) if next_delim != -1 else n
                     continue
                 if arr_str[i] == "{":
                     depth += 1
                 elif arr_str[i] == "}":
                     depth -= 1
                 i += 1
-            obj_end = i - 1 if depth == 0 else i
-            items.append(_parse_gemma4_args(arr_str[obj_start:obj_end]))
+            items.append(_parse_gemma4_args(arr_str[obj_start : i - 1]))
 
         # Nested array
         elif arr_str[i] == "[":
@@ -114,15 +99,12 @@ def _parse_gemma4_array(arr_str: str) -> list:
                 elif arr_str[i] == "]":
                     depth -= 1
                 i += 1
-            sub_end = i - 1 if depth == 0 else i
-            items.append(_parse_gemma4_array(arr_str[sub_start:sub_end]))
+            items.append(_parse_gemma4_array(arr_str[sub_start : i - 1]))
 
         # Bare value
         else:
             val_start = i
-            # The enclosing brackets are already stripped. A stray closing
-            # bracket can belong to a malformed bare element.
-            while i < n and arr_str[i] != ",":
+            while i < n and arr_str[i] not in (",", "]"):
                 i += 1
             items.append(_parse_gemma4_value(arr_str[val_start:i]))
 
@@ -185,15 +167,20 @@ def _parse_gemma4_args(args_str: str) -> dict:
             i += 1
             while i < n and depth > 0:
                 if args_str[i : i + len(STRING_DELIM)] == STRING_DELIM:
-                    i = _skip_delimited_string(args_str, i)
+                    # Skip over string contents
+                    i += len(STRING_DELIM)
+                    next_delim = args_str.find(STRING_DELIM, i)
+                    if next_delim == -1:
+                        i = n
+                    else:
+                        i = next_delim + len(STRING_DELIM)
                     continue
                 if args_str[i] == "{":
                     depth += 1
                 elif args_str[i] == "}":
                     depth -= 1
                 i += 1
-            obj_end = i - 1 if depth == 0 else i
-            result[key] = _parse_gemma4_args(args_str[obj_start:obj_end])
+            result[key] = _parse_gemma4_args(args_str[obj_start : i - 1])
 
         # Array: [...]
         elif args_str[i] == "[":
@@ -202,28 +189,26 @@ def _parse_gemma4_args(args_str: str) -> dict:
             i += 1
             while i < n and depth > 0:
                 if args_str[i : i + len(STRING_DELIM)] == STRING_DELIM:
-                    i = _skip_delimited_string(args_str, i)
+                    i += len(STRING_DELIM)
+                    next_delim = args_str.find(STRING_DELIM, i)
+                    if next_delim == -1:
+                        i = n
+                    else:
+                        i = next_delim + len(STRING_DELIM)
                     continue
                 if args_str[i] == "[":
                     depth += 1
                 elif args_str[i] == "]":
                     depth -= 1
                 i += 1
-            arr_end = i - 1 if depth == 0 else i
-            result[key] = _parse_gemma4_array(args_str[arr_start:arr_end])
+            arr_content = args_str[arr_start : i - 1]
+            result[key] = _parse_gemma4_array(arr_content)
 
         # Bare value (number, boolean, etc.)
         else:
             val_start = i
-            # args_str never holds its own closing brace, so a bracket or brace
-            # here is part of a bare string.
-            while i < n and args_str[i] != ",":
+            while i < n and args_str[i] not in (",", "}", "]"):
                 i += 1
-            if i < n and args_str[i] == ",":
-                # A lone closing delimiter can mark a string containing commas.
-                boundary = _VALUE_BOUNDARY.search(args_str, i)
-                if boundary is not None and boundary.group() == STRING_DELIM:
-                    i = max(i, boundary.end())
             result[key] = _parse_gemma4_value(args_str[val_start:i])
 
     return result
@@ -238,9 +223,14 @@ def _find_matching_brace(text: str) -> int:
     depth = 1
     i = 0
     n = len(text)
+    delim_len = len(STRING_DELIM)
     while i < n and depth > 0:
-        if text.startswith(STRING_DELIM, i):
-            i = _skip_delimited_string(text, i)
+        if text[i : i + delim_len] == STRING_DELIM:
+            i += delim_len
+            next_delim = text.find(STRING_DELIM, i)
+            if next_delim == -1:
+                return -1
+            i = next_delim + delim_len
             continue
         if text[i] == "{":
             depth += 1
@@ -248,16 +238,6 @@ def _find_matching_brace(text: str) -> int:
             depth -= 1
         i += 1
     return (i - 1) if depth == 0 else -1
-
-
-def _extract_arguments(text: str, *, block_closed: bool) -> Optional[tuple[str, int]]:
-    """Return the arguments and consumed length within the current tool block."""
-    match_idx = _find_matching_brace(text)
-    if match_idx != -1:
-        return text[:match_idx], match_idx + 1
-    if block_closed:
-        return text.rstrip().removesuffix("}"), len(text)
-    return None
 
 
 class Gemma4Detector(BaseFormatDetector):
@@ -292,10 +272,11 @@ class Gemma4Detector(BaseFormatDetector):
                 if brace != -1:
                     func_name = inner[5:brace]
                     args_content = inner[brace + 1 :]
-                    parsed = _extract_arguments(args_content, block_closed=end != -1)
-                    if parsed is not None:
-                        args_str, _ = parsed
-                        results.append((func_name, args_str))
+                    match_idx = _find_matching_brace(args_content)
+                    if match_idx != -1:
+                        results.append((func_name, args_content[:match_idx]))
+                    elif end != -1:
+                        results.append((func_name, args_content))
             # An unclosed block (output cut by max_tokens) is dropped from the text
             # unless its arguments are complete, as streaming does.
             if end == -1:
@@ -423,27 +404,26 @@ class Gemma4Detector(BaseFormatDetector):
                             self.parsed_pos += 1
                             continue
                     else:
-                        end = current_slice.find(self.tool_call_end_token)
-                        block_closed = end != -1
-                        args_content = (
-                            current_slice[:end] if block_closed else current_slice
-                        )
-                        parsed = _extract_arguments(
-                            args_content, block_closed=block_closed
-                        )
-                        if parsed is None:
-                            break
+                        # Parsing arguments (looking for balancing })
+                        match_idx = _find_matching_brace(current_slice)
+                        if match_idx != -1:
+                            args_str = current_slice[:match_idx]
+                            arguments = _parse_gemma4_args(args_str)
 
-                        args_str, consumed = parsed
-                        arguments = _parse_gemma4_args(args_str)
-                        calls.append(
-                            ToolCallItem(
-                                tool_index=self.current_tool_id,
-                                parameters=json.dumps(arguments, ensure_ascii=False),
+                            calls.append(
+                                ToolCallItem(
+                                    tool_index=self.current_tool_id,
+                                    parameters=json.dumps(
+                                        arguments, ensure_ascii=False
+                                    ),
+                                )
                             )
-                        )
-                        self.parsed_pos += consumed
-                        self.current_func_name = None
+                            self.parsed_pos += match_idx + 1
+                            self.current_func_name = None
+                            continue
+                        else:
+                            # Incomplete arguments block
+                            break
 
         except (ValueError, IndexError, TypeError, KeyError) as e:
             logger.error(f"Error in parse_streaming_increment: {e}", exc_info=True)

@@ -147,8 +147,7 @@ def fused_kda_conv_gating_verify_kernel(
         tl.extra.cuda.gdc_wait()
         tl.extra.cuda.gdc_launch_dependents()
 
-    # Sequence-heads on grid axis 0: axis 1 stops at 65535.
-    i_nh, i_v = tl.program_id(0), tl.program_id(1)
+    i_v, i_nh = tl.program_id(0), tl.program_id(1)
     i_n, i_hv = i_nh // HV, i_nh % HV
     i_h = i_hv // (HV // H)
 
@@ -639,7 +638,7 @@ def fused_kda_conv_gating_verify(
         if o_gfx950 is not None:
             return o_gfx950.view(1, seq_len, HV, V)
 
-    grid = (B * HV, NV)
+    grid = (NV, B * HV)
     # PDL (sm90+): chain behind the producer qkv-projection GEMM and signal the
     # downstream o_norm / o_proj. Scheduling only — bit-exactness unaffected.
     pdl_kwargs = {"USE_GDC": True, "launch_pdl": True} if is_arch_support_pdl() else {}

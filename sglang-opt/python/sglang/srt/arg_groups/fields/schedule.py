@@ -47,14 +47,6 @@ class Schedule(msgspec.Struct):
         Optional[int],
         "The maximum number of running requests.",
     ] = None
-    max_running_requests_cap: A[
-        Optional[int],
-        "A lower cap on the running requests, e.g. to meet a latency SLO. Like "
-        "--max-running-requests it is global and split across the attention-DP "
-        "ranks, while memory stays sized by --max-running-requests. It can be "
-        "changed at runtime through /set_internal_state, where null lifts it. "
-        "None means no extra cap. Not supported with pipeline parallelism.",
-    ] = None
     # Recorded by the cache hook from the raw input: a value resolved for the model
     # (DeepSeek-V4's default) leaves it False.
     _max_running_requests_explicitly_set: A[
@@ -92,6 +84,10 @@ class Schedule(msgspec.Struct):
     prefill_decode_interval_min_bs: A[
         int,
         "Apply --prefill-decode-interval only while the running batch holds at least this many requests. Below it, prefill is admitted every round so the batch fills quickly. In data-parallel attention mode, each rank compares its own running batch. Set to 0 to apply the interval at any batch size.",
+    ] = 0
+    prefill_decode_interval_max_wait_ms: A[
+        int,
+        "Stop deferring prefill under --prefill-decode-interval once the oldest queued request has waited this many ms (or a chunked request since the last armed chunk). Bounds TTFT added by the interval. Set to 0 to disable.",
     ] = 0
     enable_dynamic_chunking: A[
         bool,
@@ -141,11 +137,11 @@ class Schedule(msgspec.Struct):
     ] = 10.0
     enable_uniboost_gamma_ada: A[
         bool,
-        "Adapt --uniboost-gamma online to the observed latency tail (gamma-Ada): a heavy tail lowers gamma, a flat tail raises it. Incompatible with --enable-priority-scheduling.",
+        "Adapt --uniboost-gamma online to the observed latency tail (gamma-Ada): a heavy tail lowers gamma, a flat tail raises it.",
     ] = False
     enable_priority_scheduling: A[
         bool,
-        "Enable priority scheduling. Requests with higher priority integer values will be scheduled first by default. Supported with --schedule-policy fcfs, lof, lpm, shortest-prefill-first, and uniboost.",
+        "Enable priority scheduling. Requests with higher priority integer values will be scheduled first by default. Supported with --schedule-policy fcfs, lof and lpm.",
     ] = False
     disable_priority_preemption: A[
         bool,
@@ -356,10 +352,8 @@ class Schedule(msgspec.Struct):
             "up, so they are admitted in one batch instead of one at a time. "
             "Useful when each admission is disproportionately expensive, e.g. "
             "speculative decoding with a separate draft prefill pass. An "
-            "explicit value always wins, but 1, or a value at or above a DP "
-            "rank's running-request limit (its share of --max-running-requests, "
-            "lowered by --max-running-requests-cap), disables it. When unset, "
-            "DFlash workloads auto-enable the "
+            "explicit value always wins, capped by max-running-requests "
+            "(1 disables). When unset, DFlash workloads auto-enable the "
             "formula; other workloads stay disabled. Not supported with "
             "pipeline parallelism."
         ),

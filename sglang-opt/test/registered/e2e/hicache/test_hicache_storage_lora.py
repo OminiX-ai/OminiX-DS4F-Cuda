@@ -56,7 +56,7 @@ class TestHiCacheStorageLoRAIsolation(CustomTestCase):
             "--enable-lora",
             "--lora-paths",
             f"{LORA_NAME}={LORA_PATH}",
-            "--max-device-loras",
+            "--max-loras-per-batch",
             "2",
             # Triton keeps radix caching enabled under deterministic inference.
             "--enable-deterministic-inference",

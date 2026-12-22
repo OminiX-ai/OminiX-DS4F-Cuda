@@ -71,11 +71,8 @@ def _resolve_matrix_refs(value, row: dict):
 
 
 def load_run_timeouts(pr_test_yml_path: str) -> dict:
-    """Map each suite to its smallest execution budget in one pr-test*.yml.
-
-    The input is required in both reusable stage workflows -- KeyError surfaces
-    missing values. Multiple execution profiles may reuse the same suite.
-    """
+    """Map `self_name -> run_timeout_minutes` from one pr-test*.yml. The input
+    is required in both reusable stage workflows -- KeyError surfaces missing."""
     with open(pr_test_yml_path) as f:
         wf = yaml.safe_load(f)
     jobs = wf.get("jobs") or {}
@@ -94,14 +91,7 @@ def load_run_timeouts(pr_test_yml_path: str) -> dict:
             else:
                 suite = _resolve_matrix_refs(with_.get("self_name", job_id), row)
                 timeout = _resolve_matrix_refs(with_["run_timeout_minutes"], row)
-            timeout = int(timeout)
-            if timeout <= 0:
-                raise ValueError(
-                    f"Suite {suite!r}: run_timeout_minutes must be positive"
-                )
-            # All executions share one partition plan. A slower pool's larger
-            # execution budget must not enlarge shards on the existing pool.
-            timeouts[suite] = min(timeouts.get(suite, timeout), timeout)
+            timeouts[suite] = int(timeout)
     if not timeouts:
         raise RuntimeError(
             f"load_run_timeouts: no jobs matched uses in {_REUSABLE_STAGE_USES!r} "

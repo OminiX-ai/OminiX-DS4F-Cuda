@@ -68,7 +68,7 @@ jobs:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
         run: |
           uv pip install "./tools/sglang-simulator"
-          python3 tools/sglang-simulator/test/run_tests.py --suite gpu
+          python3 -m pytest -q tools/sglang-simulator/test/test_baseline_collection_sglang.py
 
       - name: Cleanup venv
         if: always()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Optional, Union
 
 import msgspec
@@ -22,10 +23,12 @@ from sglang.srt.managers.overlap_utils import (
     ResolvedConfidence,
 )
 from sglang.srt.managers.schedule_batch import ScheduleBatch
+from sglang.srt.managers.scheduler_components.shm_tag_exchange import get_shm_exchange
 from sglang.srt.mem_cache.kv.alloc.iteration_ids import IterationIds
 from sglang.srt.runtime_context import get_disagg, get_parallel, get_schedule, get_spec
 from sglang.srt.speculative.dflash_info_v2 import DFlashDraftInputV2
 from sglang.srt.speculative.dspark_components.dspark_sps import (
+    OnlineSpsCostModel,
     SpsAdditiveCostTable,
     SpsCostTable,
     _interp_clamped,
@@ -146,8 +149,15 @@ class DSparkVerifyPlanner:
         self._budget_planner: Optional[HostConfidenceBudgetPlanner] = None
         self._dynamic_graph_tier = False
         self._dp_tier_gather_enabled = False
+        self._tp_rank = int(tp_rank)
+        self._online_sps: Optional[OnlineSpsCostModel] = None
+        self._online_sps_last_ts: Optional[float] = None
+        self._online_sps_last_tokens: Optional[int] = None
+        self._online_sps_step: int = 0
+        self._online_sps_sync_interval: int = 8
         self._is_verify_all = True
         self._uniform_layout_cache: dict = {}
+        self._dp_tier_shm = None
         if self._ragged_verify_mode is not RaggedVerifyMode.STATIC:
             if not self.carries_confidence:
                 raise ValueError(
@@ -159,6 +169,12 @@ class DSparkVerifyPlanner:
             sps_table = build_sps_cost_table(
                 verify_num_draft_tokens=self.verify_num_draft_tokens,
             )
+            if envs.SGLANG_DSPARK_ONLINE_SPS.get():
+                attn_tp_size = get_parallel().attn_tp_size
+                self._online_sps = OnlineSpsCostModel.from_prior(
+                    sps_table, tp_synced=(attn_tp_size > 1)
+                )
+                sps_table = self._online_sps
             self._is_verify_all = (
                 self._ragged_verify_mode is RaggedVerifyMode.COMPACT
                 and is_uninitialized_sps_table(sps_table)
@@ -187,8 +203,13 @@ class DSparkVerifyPlanner:
                 and not envs.SGLANG_SCHEDULER_SKIP_ALL_GATHER.get()
             )
             if tp_rank == 0:
-                sps_table_source = (
+                base_source = (
                     get_spec().speculative_dspark_sps_table_path or "uninitialized"
+                )
+                sps_table_source = (
+                    f"online(prior={base_source})"
+                    if self._online_sps is not None
+                    else base_source
                 )
                 logger.info(
                     "DSpark ragged-verify scheduler enabled (mode=%s, lag=%d, "
@@ -213,6 +234,19 @@ class DSparkVerifyPlanner:
                         "budget degenerates to verify-all (zero scheduling gain). "
                         "Pass a profiled --speculative-dspark-sps-table-path."
                     )
+            if self._dp_tier_gather_enabled:
+                # Collective on first call: initialize eagerly in __init__ where
+                # every DP rank is in step. Returns None (stock Gloo path) when
+                # SGLANG_OPT_SCHEDULER_SHM_SYNC=0, under --sleep-on-idle, or on
+                # multi-host without SGLANG_OPT_SCHEDULER_SHM_SYNC_MULTIHOST=1.
+                tp_group = getattr(get_parallel(), "tp_group", None)
+                cpu_group = getattr(tp_group, "cpu_group", None)
+                self._dp_tier_shm = get_shm_exchange(
+                    cpu_group,
+                    kind="dspark_tier",
+                    multihost=True,
+                    width=1,
+                )
 
     @property
     def carries_confidence(self) -> bool:
@@ -301,6 +335,13 @@ class DSparkVerifyPlanner:
         if batch.is_extend_in_batch:
             batch.global_spec_verify_tier_num_tokens = None
             return
+        exchange = getattr(self, "_dp_tier_shm", None)
+        if exchange is not None:
+            # Bias by +1 so the signed -1 ("no budget") sentinel maps to 0
+            # within ShmTagExchange's unsigned [0, 2**40) value range.
+            rows = exchange.allgather([int(local_tier_num_tokens) + 1])
+            batch.global_spec_verify_tier_num_tokens = [row[0] - 1 for row in rows]
+            return
         cpu_group = get_parallel().tp_group.cpu_group
         local_tensor = torch.tensor([local_tier_num_tokens], dtype=torch.int64)
         gathered = torch.empty(
@@ -310,8 +351,68 @@ class DSparkVerifyPlanner:
         batch.global_spec_verify_tier_num_tokens = gathered.tolist()
 
     def note_non_decode_step(self) -> None:
+        self._online_sps_last_ts = None
+        self._online_sps_last_tokens = None
         if self._budget_planner is not None:
             self._budget_planner.note_non_decode_step()
+
+    def _get_online_sps_tp_sync(self):
+        try:
+            p = get_parallel()
+            return p.attn_tp_size, p.attn_tp_rank, p.attn_tp_group
+        except Exception:
+            return 1, 0, None
+
+    def observe_decode_step(
+        self, *, verify_tokens: int, now: Optional[float] = None
+    ) -> bool:
+        """Feed inter-step decode latency into OnlineSpsCostModel.
+
+        When ``attn_tp_size == 1`` (pure DP8), updates are local and zero-collective.
+        When ``attn_tp_size > 1`` (TP8 / DP4+TP2), only ``attn_tp_rank == 0`` fits
+        the EMA and broadcasts ``(bias, slope, ready)`` every ``sync_interval``
+        steps so all TP ranks compute bit-identical ``verify_token_budget``.
+        """
+        online = getattr(self, "_online_sps", None)
+        if online is None:
+            return False
+        attn_tp_size, attn_tp_rank, attn_tp_group = self._get_online_sps_tp_sync()
+        ts = time.monotonic() if now is None else float(now)
+        prev_ts = getattr(self, "_online_sps_last_ts", None)
+        prev_tokens = getattr(self, "_online_sps_last_tokens", None)
+        self._online_sps_last_ts = ts
+        self._online_sps_last_tokens = int(verify_tokens)
+        updated = False
+        if prev_ts is not None and prev_tokens is not None:
+            if attn_tp_size <= 1 or attn_tp_rank == 0:
+                updated = online.observe(
+                    batch_tokens=prev_tokens, step_seconds=ts - prev_ts
+                )
+        if attn_tp_size > 1 and attn_tp_group is not None:
+            step = getattr(self, "_online_sps_step", 0) + 1
+            self._online_sps_step = step
+            interval = max(1, getattr(self, "_online_sps_sync_interval", 8))
+            if step % interval == 0:
+                payload = online.export_params() if attn_tp_rank == 0 else None
+                synced = attn_tp_group.broadcast_object(payload, src=0)
+                online.apply_synced_params(*synced)
+        if (
+            updated
+            and getattr(self, "_tp_rank", 0) == 0
+            and (
+                online.num_observations in (online.min_samples, 100)
+                or online.num_observations % 500 == 0
+            )
+        ):
+            snap = online.snapshot()
+            logger.info(
+                "DSpark online SPS calibrated: obs=%d rejected=%d bias=%.2fms slope=%.1fus/tok",
+                snap["observations"],
+                snap["rejected_outliers"],
+                snap["bias_ms"],
+                snap["slope_us_per_tok"],
+            )
+        return updated
 
     def plans_verify_budget(self, *, num_reqs: int) -> bool:
         """Whether a verify budget can shrink a decode step of ``num_reqs``
@@ -948,7 +1049,7 @@ class VerifyBudgetDecision(msgspec.Struct):
 def compute_verify_token_budget(
     *,
     history_survival_probs: torch.Tensor,
-    sps_table: Union[SpsCostTable, SpsAdditiveCostTable],
+    sps_table: Union[SpsCostTable, SpsAdditiveCostTable, OnlineSpsCostModel],
     cfg: DSparkScheduleConfig,
 ) -> VerifyBudgetDecision:
     num_requests = history_survival_probs.shape[0]
@@ -962,7 +1063,25 @@ def compute_verify_token_budget(
     tau_star = num_requests + torch.cat(
         [torch.zeros(1, dtype=torch.float64), prefix_sum]
     )
-    if isinstance(sps_table, SpsAdditiveCostTable):
+    if isinstance(sps_table, OnlineSpsCostModel):
+        if not sps_table.is_ready:
+            idx = int(tau_star.numel()) - 1
+            pred = sps_table.step_time(int(num_requests) + idx)
+            return VerifyBudgetDecision(
+                budget=idx,
+                predicted_step_seconds=pred,
+                predicted_theta=float(tau_star[idx]) / pred,
+            )
+        m = (
+            num_requests + torch.arange(tau_star.numel(), dtype=torch.float64)
+        ).clamp_(min=1.0)
+        step_time = (
+            sps_table.effective_bias_seconds + sps_table.effective_slope_seconds * m
+        ).clamp_(min=1e-5)
+        theta = tau_star / step_time
+        idx = int(torch.argmax(theta))
+        predicted_step_seconds = float(step_time[idx])
+    elif isinstance(sps_table, SpsAdditiveCostTable):
         step_time = _additive_step_time_tensor(
             table=sps_table,
             num_requests=int(num_requests),

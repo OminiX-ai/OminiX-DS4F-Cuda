@@ -5,7 +5,9 @@ High-performance NVIDIA Blackwell (`SM120`) CUDA inference engine and native Rus
 The NVIDIA CUDA counterpart to [OminiX-ds4f-ascend](https://github.com/OminiX-ai/OminiX-ds4f-ascend) (8× Huawei Ascend 910B1) and [OminiX-ds4f-cluster](https://github.com/OminiX-ai/OminiX-ds4f-cluster) (Apple Silicon MLX/Metal).
 
 - **Architecture guide:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- **Full Optimization Report (Ranked by Measured Gain):** [docs/benchmarks/FINAL_OPTIMIZATION_REPORT.md](docs/benchmarks/FINAL_OPTIMIZATION_REPORT.md)
+- **3-Way Integration & 8×SM120 Optimization Guide (DP8 Champion + OASP + KV Cache Roadmap):** [docs/benchmarks/THREE_WAY_INTEGRATION_README.md](docs/benchmarks/THREE_WAY_INTEGRATION_README.md)
+  - **Raw 3-Way + P0 8-GPU Benchmark JSONs (10 arms):** [docs/benchmarks/three_way_20261222/](docs/benchmarks/three_way_20261222/)
+- **Historical Phase 1–6 Optimization Report (Ranked by Measured Gain):** [docs/benchmarks/FINAL_OPTIMIZATION_REPORT.md](docs/benchmarks/FINAL_OPTIMIZATION_REPORT.md)
   - **Raw 8-GPU Benchmark JSONs:** [3-Pair Engine Acceptance](docs/benchmarks/phase5_3pair_acceptance_8gpu_20261221.json) · [OASP A/B Thinking-ON (`low`)](docs/benchmarks/oasp_kv_pressure_8gpu_thinking_low_20261221.json) · [OASP A/B Thinking-OFF](docs/benchmarks/oasp_kv_pressure_8gpu_20261221.json) · [Priority & `/metrics`](docs/benchmarks/phase4_oasp_priority_metrics_8gpu_20261221.json) · [8-GPU Hierarchical Sparse RS](docs/benchmarks/phase6_step1_hier_rs_8gpu_20261222.json)
 - **ADRs:**
   - [ADR-0001: SM120 Dual-Socket PCIe Safety & P0 Correctness Fixes](docs/adr/ADR-0001-sm120-hardware-safety-and-p0-fixes.md)
@@ -16,7 +18,20 @@ The NVIDIA CUDA counterpart to [OminiX-ds4f-ascend](https://github.com/OminiX-ai
 
 ## Benchmarks (8× NVIDIA RTX PRO 6000 Blackwell Max-Q)
 
-All measurements enforce `NCCL_P2P_LEVEL=NODE`, `NCCL_IB_DISABLE=1`, and exclusive 8-GPU idle checks before launch and after teardown.
+All measurements enforce `NCCL_P2P_LEVEL=NODE`, `NCCL_IB_DISABLE=1`, `--context-length 262144`, and exclusive 8-GPU idle checks before launch and after teardown.
+
+### 0. Unified 3-Way Merged Champion (`OminiX DS4F CUDA`, P0 Verified)
+
+Single unified codebase combining **`maolin Phase 3`** (zero-NCCL PCIe/SHM hierarchical comm + DMA overlap), **`kamico`** fast-boot/control flags, **Official SGLang `#53503` + `#55624`**, **`maolin PR #1`** SM120 FP8 block GEMV (auto-enabled in `--mode tp8`), and **native Rust OASP L1 physical KV pinning** (fixed across all 8 DP ranks via `get_parallel().dp_rank`). See [THREE_WAY_INTEGRATION_README.md](docs/benchmarks/THREE_WAY_INTEGRATION_README.md) for full 9-arm attribution, config recipes, and avoidance rules.
+
+| Arm / Profile | Cold Boot | `C=1` (`TPOT`) | `C=16` | `C=64` | `C=128` (`TPOT`) | `C=256` | `32K` TTFT (`/u`) | `18K C=32` | OASP `warm_only` / Pin |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `kamico` (stock DP8) | 362.1 s | 54.7 (`7.82 ms`) | 370.5 | 849.2 | 963.6 (`52.61 ms`) | 1,057.0 | 16.33 s (`164.9`) | 531.2 | — |
+| `maolin` (Phase 3 DP8) | 726.1 s | 116.1 (`4.86 ms`) | 341.2 | 1,231.5 | 1,403.3 (`32.82 ms`) | 2,151.2 | 12.48 s (`224.2`) | 739.9 | L0 (no pin) |
+| **`Merged DP8 + OASP` (Default)** | **366.1 s** (-50%) | 128.7 (`4.65 ms`) | 421.1 | **1,469.3** | **1,988.4** (`12.64 ms`) | **2,322.7** | 11.89 s (`201.5`) | **982.6** | **`35.33×` (`19.3 ms`) / `9,728` tok / 0 leaks** |
+| **`Merged TP8 + PR#1 + OASP` (`C≤16`)** | 514.1 s | **154.4** (`3.70 ms`) | **440.4** | 707.2 | 359.0 (`232.08 ms`) | — | **7.16 s** (`270.4`) | 473.4 | **`30.24×` (`19.1 ms`) / `2.78×` prio / 0 leaks** |
+
+> **One-command unified launch:** `python3 scripts/launch_unified_ds4f.py --mode dp8 --with-router --with-oasp-gateway` (default champion; pass `--mode tp8` for `C≤16` ultra-low-latency).
 
 ### 1. Pure Inference Engine: `OminiX DS4F CUDA` vs. Pure Upstream SGLang (`B0 9b0ad089`)
 

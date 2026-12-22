@@ -583,6 +583,31 @@ class GroupCoordinator:
                 group_name=group_name,
             )
 
+        self.hierarchical_numa_comm: Optional[Any] = None
+        from sglang.srt.distributed.device_communicators.hierarchical_numa_comm import (
+            HierarchicalNumaCommunicator,
+            eligible_hierarchical_group,
+        )
+
+        if eligible_hierarchical_group(
+            group_name=group_name,
+            world_size=self.world_size,
+            deterministic=self._deterministic_collectives_enabled(),
+        ):
+            try:
+                self.hierarchical_numa_comm = HierarchicalNumaCommunicator(
+                    tp_ranks=list(self.ranks),
+                    device_group=self.device_group,
+                    cpu_group=self.cpu_group,
+                    device=self.device,
+                    local_rank=self.local_rank,
+                    rank_in_group=self.rank_in_group,
+                    world_size=self.world_size,
+                    deterministic=self._deterministic_collectives_enabled(),
+                )
+            except Exception as e:
+                logger.warning(f"Setup hierarchical NUMA DP comm failed with {e}.")
+
         self.ca_comm: Optional[Any] = None
         self.qr_comm: Optional[QuickAllReduce] = None
 
@@ -604,6 +629,7 @@ class GroupCoordinator:
                     group=self.device_group,
                     device=self.device,
                     cpu_group=self.cpu_group,
+                    deterministic=self._deterministic_collectives_enabled(),
                 )
             except Exception as e:
                 logger.warning(f"Setup FlashInfer PCIe-IPC allreduce failed with {e}.")
@@ -1245,6 +1271,20 @@ class GroupCoordinator:
         output: torch.Tensor,
         input: torch.Tensor,
     ) -> torch.Tensor:
+        hier_comm = self.hierarchical_numa_comm
+        if (
+            hier_comm is not None
+            and not hier_comm.disabled
+            and hier_comm.should_hierarchical_rs(output, input)
+        ):
+            return hier_comm.hierarchical_reduce_scatter(output, input)
+        pcie_ipc_comm = self.pcie_ipc_comm
+        if (
+            pcie_ipc_comm is not None
+            and not pcie_ipc_comm.disabled
+            and pcie_ipc_comm.should_pcie_ipc_rs(output, input)
+        ):
+            return pcie_ipc_comm.pcie_ipc_reduce_scatter(output, input)
         pynccl_comm = self.get_available_pynccl_comm()
         if pynccl_comm is not None and (
             not pynccl_comm.disabled or self.is_symmetric_memory_enabled()
@@ -1423,6 +1463,47 @@ class GroupCoordinator:
         else:
             assert output.shape == output_shape
 
+        # When sizes is explicitly provided (variable-length SUM_LEN prefill),
+        # only delegate equal-sized chunks to reduce_scatter_tensor when
+        # hierarchical_numa_comm will actually handle them (within its
+        # [MIN_TOKENS, MAX_TOKENS] band). Large uniform prefill chunks (e.g.
+        # [8192]*8) stay on reduce_scatterv (ncclDevKernel_Reduce_bf16_RING),
+        # which is ~15% faster on dual-socket PCIe/UPI than 8-GPU
+        # ncclDevKernel_ReduceScatter_bf16_RING. MAX_LEN decode/verify batches
+        # already call reduce_scatter_tensor directly via layer_boundary/exit.py.
+        hier_comm = getattr(self, "hierarchical_numa_comm", None)
+        # Phase 3: varlen/uneven AND uniform chunked sparse hierarchical RS
+        # (including idle ranks with chunk_size == 0 that still contribute MoE outputs).
+        if (
+            world_size > 1
+            and sizes is not None
+            and hier_comm is not None
+            and not getattr(hier_comm, "disabled", False)
+            and hasattr(hier_comm, "should_varlen_sparse_rs")
+            and hier_comm.should_varlen_sparse_rs(output, input_, sizes)
+        ):
+            hier_comm.hierarchical_varlen_sparse_rs(output, input_, sizes)
+            return output
+
+        if (
+            world_size > 1
+            and chunk_size > 0
+            and (
+                sizes is None
+                or (
+                    len(sizes) == world_size
+                    and len(set(sizes)) == 1
+                    and sizes[0] > 0
+                    and input_.shape[0] == world_size * sizes[0]
+                    and output.shape[0] == sizes[0]
+                    and hier_comm is not None
+                    and hier_comm.should_hierarchical_rs(output, input_)
+                )
+            )
+        ):
+            self.reduce_scatter_tensor(output, input_)
+            return output
+
         pynccl_comm = (
             self.require_pynccl_comm("reduce_scatterv")
             if self.pynccl_comm is not None
@@ -1477,6 +1558,24 @@ class GroupCoordinator:
             output, input
         ):
             pymscclpp_comm.all_gather(output, input)
+            return
+
+        hier_comm = self.hierarchical_numa_comm
+        if (
+            hier_comm is not None
+            and not hier_comm.disabled
+            and hier_comm.should_hierarchical_ag(output, input)
+        ):
+            hier_comm.hierarchical_all_gather(output, input)
+            return
+
+        pcie_ipc_comm = self.pcie_ipc_comm
+        if (
+            pcie_ipc_comm is not None
+            and not pcie_ipc_comm.disabled
+            and pcie_ipc_comm.should_pcie_ipc_ag(output, input)
+        ):
+            pcie_ipc_comm.pcie_ipc_all_gather(output, input)
             return
 
         pynccl_comm = self.get_available_pynccl_comm()
@@ -2310,6 +2409,9 @@ class GroupCoordinator:
     def destroy(self):
         # Must precede destroy_process_group(): FlashInfer's workspace
         # teardown collectives on the group it was built with.
+        if self.hierarchical_numa_comm is not None:
+            self.hierarchical_numa_comm.destroy()
+            self.hierarchical_numa_comm = None
         if self.pcie_ipc_comm is not None:
             self.pcie_ipc_comm.destroy()
             self.pcie_ipc_comm = None

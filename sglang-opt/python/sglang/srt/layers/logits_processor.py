@@ -121,16 +121,6 @@ def _aiter_lm_head_ok(hidden_states: torch.Tensor, weight: torch.Tensor) -> bool
     )
 
 
-def apply_logit_scale(
-    logits: torch.Tensor, logit_scale: Optional[float]
-) -> torch.Tensor:
-    """Scale ``logits`` in place by ``logit_scale``. None and 1.0 leave them as they are
-    without launching a kernel (many models pass 1.0 as their default scale)."""
-    if logit_scale is not None and logit_scale != 1.0:
-        logits.mul_(logit_scale)
-    return logits
-
-
 def _is_cuda_stream_capturing() -> bool:
     try:
         return bool(torch.cuda.is_current_stream_capturing())
@@ -162,12 +152,24 @@ def _sm120_target_lm_head_mxfp8_applies(
         or hidden_states.shape[1] != weight.shape[1]
     ):
         return False
+    # Never allocate/quantize the weight cache inside CUDA graph capture;
+    # post_load_weights (or eager warmup / DSpark) populates it beforehand.
     cache = getattr(lm_head, "_mxfp8_weight_cache", None)
     if _is_cuda_stream_capturing() and (
         cache is None or cache[0].shape != weight.shape or cache[1].ndim != 1
     ):
         return False
     return True
+
+
+def apply_logit_scale(
+    logits: torch.Tensor, logit_scale: Optional[float]
+) -> torch.Tensor:
+    """Scale ``logits`` in place by ``logit_scale``. None and 1.0 leave them as they are
+    without launching a kernel (many models pass 1.0 as their default scale)."""
+    if logit_scale is not None and logit_scale != 1.0:
+        logits.mul_(logit_scale)
+    return logits
 
 
 _UNQUANTIZED_LM_HEAD_METHODS = {
@@ -1955,6 +1957,10 @@ class LogitsProcessor(nn.Module):
             elif _sm120_target_lm_head_mxfp8_applies(hidden_states, lm_head, out):
                 from sglang.srt.models.dspark import _mxfp8_lm_head_matmul
 
+                # Mirror the BF16 matmul branch below: only write into `out` when
+                # its dtype, shape, and contiguity match the BF16 logits output
+                # (when `out` is a float32 next_token_logits_buffer, return a
+                # fresh BF16 tensor just like `else:` does).
                 mm_out = (
                     out
                     if (
@@ -2047,8 +2053,7 @@ class LogitsProcessor(nn.Module):
         """Whether _copy_logits_to_buffer lays the gathered [rows, attn_tp, shard]
         logits out as [rows, vocab] in its float32 cast, saving a copy."""
         return (
-            not _is_npu
-            and logits.is_cuda
+            logits.is_cuda
             and logits.dtype in (torch.float16, torch.bfloat16)
             and not self.final_logit_softcapping
             and not self.do_tensor_parallel_all_gather_dp_attn

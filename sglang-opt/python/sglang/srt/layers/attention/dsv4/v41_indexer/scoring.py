@@ -641,6 +641,77 @@ def decode_scores(
     return DecodeScores(bs=bs, lmax=lmax, lens=lens, slots=slots, scores=scores)
 
 
+def decode_candidate_width(
+    *,
+    inputs: DecodeInputs,
+    req_to_token: torch.Tensor,
+    num_blocks: int,
+    block_size: int,
+) -> int:
+    """Columns a candidate-only decode scores, or 0 when the published blocks
+    do not at least halve the score width of the capacity-wide path."""
+    lmax = min(
+        inputs.paged_metadata.max_compressed_seq_len,
+        req_to_token.shape[1] // inputs.compress_ratio,
+    )
+    width = num_blocks * block_size
+    return width if 0 < 2 * width <= lmax else 0
+
+
+def select_decode_candidates(
+    *,
+    inputs: DecodeInputs,
+    token_to_kv_pool: DeepSeekV4TokenToKVPool,
+    req_to_token: torch.Tensor,
+    blocks: torch.Tensor,
+    block_size: int,
+    selector: Optional[TopKSelector] = None,
+) -> None:
+    """A consumer's top-k among ``blocks`` [rows, n] (-1 padded), scoring only
+    their positions. Each logit comes from the same kernel as ``decode_scores``,
+    so the selection matches masking over the full context."""
+    ratio = inputs.compress_ratio
+    indexer = inputs.indexer
+    req, pos = inputs.req_rows, inputs.positions
+    inputs.reset_outputs()
+    bs = req.shape[0]
+    lens = (pos + 1) // ratio
+    q = indexer.queries(inputs.q_lora, inputs.freqs_cis[pos])
+    weights = indexer.head_weights(inputs.x)
+    table = token_to_kv_pool.get_index_k_with_scale_buffer(inputs.layer_id)
+    blocks64 = blocks.to(torch.int64)
+    offsets = torch.arange(block_size, device=pos.device, dtype=torch.int64)
+    positions = (blocks64[:, :, None] * block_size + offsets).flatten(1)
+    valid = (positions >= 0) & (positions < lens[:, None])
+    token_columns = (positions * ratio).clamp(0, req_to_token.shape[1] - 1)
+    slots = req_to_token[req[:, None], token_columns].to(torch.int64) // ratio
+    slots = slots.masked_fill(~valid, 0)
+    width = positions.shape[1]
+    scores = fp4_index_logits_decode(
+        q,
+        weights,
+        slots,
+        torch.full_like(lens, width),
+        table,
+        table.shape[1] // 68,
+    ).masked_fill_(~valid, -torch.inf)
+    k = min(indexer.index_topk, width)
+    if selector is not None:
+        top_vals, top_idx = selector.dense(scores, k)
+    else:
+        top = scores.topk(k, dim=-1, sorted=False)
+        top_vals, top_idx = top.values, top.indices
+    # Sort by position as write_decode does, unreachable picks last.
+    picked = positions.gather(1, top_idx).masked_fill(
+        top_vals == -torch.inf, torch.iinfo(torch.int64).max
+    )
+    order = picked.argsort(dim=-1)
+    reach = top_vals.gather(1, order) > -torch.inf
+    inputs.out_page_indices[:bs, :k] = torch.where(
+        reach, slots.gather(1, top_idx.gather(1, order)), -1
+    ).to(torch.int32)
+
+
 def select_decode(
     inputs: DecodeInputs,
     d: DecodeScores | PagedDecodeScores,

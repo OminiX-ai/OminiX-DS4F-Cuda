@@ -501,6 +501,41 @@ def sm120_routed_mxfp8_gather_applies(
     return reason == ""
 
 
+def _can_use_sparse_ag_for_moe(moe, tp_group) -> bool:
+    """Return True when routed experts follow exact contiguous EP=8 sharding with
+    no fused shared experts, no expert_map remapping, and no EPLB recording."""
+    if int(getattr(moe, "num_fused_shared_experts", 0) or 0) != 0:
+        return False
+    experts = getattr(moe, "experts", None)
+    if experts is None:
+        return False
+    ep_size = int(getattr(experts, "moe_ep_size", 1) or 1)
+    ep_rank = int(getattr(experts, "moe_ep_rank", 0) or 0)
+    num_local = int(getattr(experts, "num_local_experts", 0) or 0)
+    num_total = int(getattr(experts, "num_experts", 0) or 0)
+    if (
+        ep_size != 8
+        or ep_size != tp_group.world_size
+        or ep_rank != tp_group.rank_in_group
+        or num_local <= 0
+        or ep_size * num_local != num_total
+    ):
+        return False
+    if getattr(experts, "expert_map", None) is not None:
+        return False
+    try:
+        from sglang.srt.eplb.expert_distribution import (
+            get_global_expert_distribution_recorder,
+        )
+
+        rec = get_global_expert_distribution_recorder()
+        if rec is not None and getattr(rec, "recording", False):
+            return False
+    except Exception:
+        pass
+    return True
+
+
 def _route_local_cuda(
     moe,
     local: torch.Tensor,
@@ -615,6 +650,27 @@ def gather_sm120_routed_mxfp8(
     hier_comm = getattr(tp_group, "hierarchical_numa_comm", None)
     ag_transposed_2x4 = False
     if (
+        envs.SGLANG_SM120_SPARSE_IPC_AG.get()
+        and rows >= max(1, int(envs.SGLANG_SM120_SPARSE_IPC_AG_MIN_ROWS.get()))
+        and hier_comm is not None
+        and not hier_comm.disabled
+        and hasattr(hier_comm, "should_sparse_routed_ag")
+        and _can_use_sparse_ag_for_moe(moe, tp_group)
+        and hier_comm.should_sparse_routed_ag(
+            packed_global, packed_local, row_bytes=row_bytes, num_experts=num_experts
+        )
+    ):
+        hier_comm.hierarchical_sparse_routed_ag(
+            packed_global,
+            packed_local,
+            n_real_ptr=n_real,
+            row_bytes=row_bytes,
+            id_byte_off=hidden + groups,
+            top_k=topk,
+            num_experts=num_experts,
+        )
+        ag_transposed_2x4 = False
+    elif (
         use_fused_pack
         and hier_comm is not None
         and not hier_comm.disabled
@@ -831,7 +887,79 @@ def gather_sm120_routed_mxfp8_varlen(
     total = sum(sizes)
     packed_global = torch.empty((total, row_bytes), dtype=torch.uint8, device=device)
     tp_group = get_parallel().tp_group
-    if not _try_chunked_hier_prefill_ag(
+    hier_comm = getattr(tp_group, "hierarchical_numa_comm", None)
+    is_uniform_sizes = len(sizes) == 8 and len(set(sizes)) == 1 and sizes[0] > 0
+    want_p3_varlen_ag = (
+        (envs.SGLANG_SM120_VARLEN_HIER_PREFILL.get() and not is_uniform_sizes)
+        or (
+            is_uniform_sizes
+            and (
+                envs.SGLANG_SM120_SPARSE_IPC_AG.get()
+                or envs.SGLANG_SM120_VARLEN_HIER_PREFILL.get()
+            )
+        )
+    )
+    ag_transposed_2x4 = False
+    ag_local_rows = 0
+    if (
+        is_uniform_sizes
+        and _is_cuda_stream_capturing()
+        and (
+            envs.SGLANG_SM120_HIER_PREFILL_AG.get()
+            or envs.SGLANG_SM120_VARLEN_HIER_PREFILL.get()
+            or envs.SGLANG_SM120_SPARSE_IPC_AG.get()
+        )
+        and hier_comm is not None
+        and not hier_comm.disabled
+        and row_bytes % 16 == 0
+        and packed_local.is_contiguous()
+        and packed_global.is_contiguous()
+        and packed_local.data_ptr() % 16 == 0
+        and packed_global.data_ptr() % 16 == 0
+        and hier_comm.should_hierarchical_ag(
+            packed_global.view(torch.bfloat16), packed_local.view(torch.bfloat16)
+        )
+    ):
+        # Captured uniform SUM_LEN batches (e.g. DecoderReplayTail CUDA Graph)
+        # use CUDA-Graph-safe hierarchical AG instead of falling back to NCCL RING.
+        can_skip_t = (
+            use_fused_pack
+            and getattr(hier_comm, "supports_skip_ag_transpose", False)
+            and hier_comm.island_size == 4
+            and tp_group.world_size == 8
+        )
+        hier_comm.hierarchical_all_gather(
+            packed_global.view(torch.bfloat16),
+            packed_local.view(torch.bfloat16),
+            skip_transpose=can_skip_t,
+        )
+        if can_skip_t:
+            ag_transposed_2x4 = True
+            ag_local_rows = sizes[0]
+    elif (
+        want_p3_varlen_ag
+        and hier_comm is not None
+        and not hier_comm.disabled
+        and hasattr(hier_comm, "should_varlen_routed_ag")
+        and _can_use_sparse_ag_for_moe(moe, tp_group)
+        and hier_comm.should_varlen_routed_ag(
+            packed_global,
+            packed_local,
+            sizes=sizes,
+            row_bytes=row_bytes,
+            num_experts=num_experts,
+        )
+    ):
+        hier_comm.hierarchical_varlen_routed_ag(
+            packed_global,
+            packed_local,
+            sizes=sizes,
+            row_bytes=row_bytes,
+            id_byte_off=hidden + groups,
+            top_k=topk,
+            num_experts=num_experts,
+        )
+    elif not _try_chunked_hier_prefill_ag(
         tp_group, packed_local, packed_global, sizes, row_bytes
     ):
         tp_group.all_gatherv(
@@ -858,13 +986,13 @@ def gather_sm120_routed_mxfp8_varlen(
                 g_ids.view(torch.uint8),
                 g_weights.view(torch.uint8),
                 total,
-                0,
+                ag_local_rows,
                 H=hidden,
                 G=groups,
                 K4=4 * topk,
                 ROW=row_bytes,
                 BLOCK=block,
-                TRANSPOSED_2X4=False,
+                TRANSPOSED_2X4=ag_transposed_2x4,
                 K_ISLAND=4,
             )
     else:

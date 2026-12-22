@@ -95,16 +95,12 @@ def generate_markdown_report(
 
 
 def generate_simple_markdown_report(
-    results: List[BenchmarkResult],
-    default_gpu_config: str = "",
-    *,
-    guard_itl: bool = True,
+    results: List[BenchmarkResult], default_gpu_config: str = ""
 ) -> str:
     """Generate a markdown report without the H100-priced cost columns.
 
     Drops the leading result when it is a warmup run, which the caller requests
-    by repeating the first batch size. Some suites require the raw ITL
-    calculation to fail on zero throughput instead of reporting zero.
+    by repeating the first batch size.
     """
     model_header = results[0].model_path
     if results[0].run_name and results[0].run_name != "default":
@@ -127,7 +123,7 @@ def generate_simple_markdown_report(
     for result in report_results:
         itl = (
             1 / (result.output_throughput / result.batch_size) * 1000
-            if not guard_itl or result.output_throughput > 0
+            if result.output_throughput > 0
             else 0
         )
         summary += (

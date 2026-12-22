@@ -14,7 +14,6 @@ from sglang.srt.disaggregation.mode import DisaggregationMode
 from sglang.srt.lora.lora_registry import LoRARef
 from sglang.srt.managers.communicator import FanOutCommunicator
 from sglang.srt.managers.io_struct import (
-    TENSOR_LORA_PATH,
     AddExternalCorpusReqInput,
     AddExternalCorpusReqOutput,
     AttachHiCacheStorageReqInput,
@@ -201,17 +200,6 @@ def _lora_load_needs_cleanup(results: List[LoRAUpdateOutput], lora_name: str) ->
         result.success or lora_name in (result.loaded_adapters or {})
         for result in results
     )
-
-
-def _check_lora_update_supported() -> None:
-    if not get_lora().enable_lora:
-        raise ValueError(
-            "LoRA is not enabled. Please set `--enable-lora` to enable LoRA."
-        )
-    if get_parallel().dp_size != 1:
-        raise ValueError(
-            "data-parallel replicas are not supported for dynamic lora loading"
-        )
 
 
 def check_one_payload_per_engine_rank(payloads: List[bytes]) -> None:
@@ -777,6 +765,7 @@ class TokenizerControlMixin:
                 "Retry the unload before loading it again."
             )
 
+        # Generate new uniquely identifiable LoRARef object.
         new_adapter = LoRARef(
             lora_name=obj.lora_name,
             lora_path=lora_path,
@@ -796,8 +785,8 @@ class TokenizerControlMixin:
         ):
             self.pending_lora_unloads[obj.lora_name] = new_adapter.lora_id
 
-        if get_lora().max_host_loras is not None:
-            while self.lora_registry.num_registered_loras > get_lora().max_host_loras:
+        if get_lora().max_loaded_loras is not None:
+            while self.lora_registry.num_registered_loras > get_lora().max_loaded_loras:
                 lru_lora_name = await self.lora_registry.lru_lora_name(
                     exclude_pinned=True
                 )
@@ -810,7 +799,7 @@ class TokenizerControlMixin:
                 logger.info(
                     f"Unloading least recently used LoRA adapter '{lru_lora_name}' "
                     f"(current number of adapters: {self.lora_registry.num_registered_loras}, "
-                    f"max allowed: {get_lora().max_host_loras})"
+                    f"max allowed: {get_lora().max_loaded_loras})"
                 )
 
                 unload_result = await self._unload_lora_adapter_locked(
@@ -821,7 +810,7 @@ class TokenizerControlMixin:
                         f"Error while unloading LRU LoRA adapter '{lru_lora_name}': "
                         f"{unload_result.error_message}"
                     )
-                result.loaded_adapters.pop(lru_lora_name, None)
+                del result.loaded_adapters[lru_lora_name]
 
         return result
 
@@ -833,7 +822,14 @@ class TokenizerControlMixin:
         self.auto_create_handle_loop()
 
         try:
-            _check_lora_update_supported()
+            if not get_lora().enable_lora:
+                raise ValueError(
+                    "LoRA is not enabled. Please set `--enable-lora` to enable LoRA."
+                )
+
+            assert get_parallel().dp_size == 1, (
+                "data-parallel replicas are not supported for dynamic lora loading"
+            )
             logger.info(
                 "Start load Lora adapter. Lora name=%s, path=%s",
                 obj.lora_name,
@@ -858,7 +854,14 @@ class TokenizerControlMixin:
         self.auto_create_handle_loop()
 
         try:
-            _check_lora_update_supported()
+            if not get_lora().enable_lora:
+                raise ValueError(
+                    "LoRA is not enabled. Please set `--enable-lora` to enable LoRA."
+                )
+
+            assert get_parallel().dp_size == 1, (
+                "data-parallel replicas are not supported for dynamic lora loading"
+            )
             logger.info(
                 "Start load Lora adapter from tensors. Lora name=%s",
                 obj.lora_name,
@@ -870,9 +873,7 @@ class TokenizerControlMixin:
             check_one_payload_per_engine_rank(obj.serialized_named_tensors)
 
             async with self.lora_update_lock:
-                return await self._load_lora_adapter_locked(
-                    obj, lora_path=TENSOR_LORA_PATH
-                )
+                return await self._load_lora_adapter_locked(obj, lora_path="__tensor__")
         except ValueError as e:
             return LoadLoRAAdapterFromTensorsReqOutput(
                 success=False,
@@ -887,7 +888,18 @@ class TokenizerControlMixin:
         self.auto_create_handle_loop()
 
         try:
-            _check_lora_update_supported()
+            if not get_lora().enable_lora:
+                raise ValueError(
+                    "LoRA is not enabled. Please set `--enable-lora` to enable LoRA."
+                )
+
+            assert obj.lora_name is not None, (
+                "lora_name must be provided to unload LoRA adapter"
+            )
+
+            assert get_parallel().dp_size == 1, (
+                "data-parallel replicas are not supported for dynamic lora loading"
+            )
             logger.info(
                 "Start unload Lora adapter. Lora name=%s",
                 obj.lora_name,

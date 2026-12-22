@@ -19,19 +19,25 @@ from sglang.kernels.ops.attention.dsv4.candidate_blocks import (
     topk_among_blocks,
 )
 from sglang.kernels.ops.attention.dsv4.candidate_table import CANDIDATE_BLOCK_SIZE
-from sglang.kernels.ops.attention.dsv4.index_logits import FLAT_LOGITS_WIDTH_ALIGN
+from sglang.kernels.ops.attention.dsv4.index_logits import (
+    FLAT_LOGITS_WIDTH_ALIGN,
+    deep_gemm_fp4_paged_mqa_logits,
+)
 from sglang.srt.environ import envs
 from sglang.srt.runtime_context import get_platform
 
 from .scoring import (
     DeepGEMMPrefillData,
     PagedDecodeScores,
+    decode_candidate_width,
     decode_scores,
     dense_prefill_topk,
+    get_deep_gemm_decode_data,
     get_deep_gemm_prefill_data,
     prefill_requests,
     score_tiles,
     select_decode,
+    select_decode_candidates,
     write_decode,
     write_prefill,
 )
@@ -84,6 +90,8 @@ class DenseBlocksBackend:
         use_deep_gemm_consume: bool,
         selector: TopKSelector,
         use_sm90_deep_gemm_consume: bool = False,
+        use_decode_candidate_only_scores: bool = False,
+        use_deep_gemm_decode_publish: bool = False,
     ) -> None:
         self.token_to_kv_pool = token_to_kv_pool
         self.req_to_token = req_to_token
@@ -93,6 +101,8 @@ class DenseBlocksBackend:
         self.use_deep_gemm_consume = use_deep_gemm_consume
         self.use_sm90_deep_gemm_consume = use_sm90_deep_gemm_consume
         self.selector = selector
+        self.use_decode_candidate_only_scores = use_decode_candidate_only_scores
+        self.use_deep_gemm_decode_publish = use_deep_gemm_decode_publish
 
     def publish_prefill(self, inputs: PrefillInputs):
         if self.use_deep_gemm_publish:
@@ -125,7 +135,70 @@ class DenseBlocksBackend:
                 return
         self._torch_consume_prefill(inputs, published)
 
+    def _deep_gemm_publish_decode(self, inputs: DecodeInputs) -> Optional[BlockIds]:
+        metadata = inputs.paged_metadata
+        bs = inputs.req_rows.shape[0]
+        inputs.reset_outputs()
+        lmax = min(
+            metadata.max_compressed_seq_len,
+            self.req_to_token.shape[1] // inputs.compress_ratio,
+        )
+        if bs == 0 or lmax == 0:
+            return None
+        data = get_deep_gemm_decode_data(inputs, self.token_to_kv_pool)
+        seq_lens = metadata.compressed_seq_lens.reshape(-1)
+        chunked = isinstance(metadata.deep_gemm_metadata, list)
+        chunks = (
+            list(metadata.row_chunks())
+            if chunked
+            else [(slice(None), metadata.deep_gemm_metadata)]
+        )
+        topk_plans = metadata.topk_metadata_chunks if chunked else None
+        blocks_chunks = []
+        for chunk_idx, (rows, plan) in enumerate(chunks):
+            q, lens, table, indices = data.paged_logits_args(metadata, rows)
+            logits = deep_gemm_fp4_paged_mqa_logits(
+                q,
+                data.k_cache,
+                data.weights[rows],
+                lens,
+                table,
+                plan,
+                metadata.max_compressed_seq_len,
+                indices=indices,
+            )
+            self.selector.paged_from_metadata(
+                logits,
+                metadata,
+                inputs.out_page_indices,
+                rows=rows if chunked else None,
+                plan=topk_plans[chunk_idx] if topk_plans is not None else None,
+            )
+            row_lens = seq_lens[rows].to(torch.int32)
+            blocks_chunks.append(
+                self.selector.amax_blocks(
+                    logits, row_lens, (row_lens + 7) // 8, self.topk_blocks
+                )
+            )
+        blocks = blocks_chunks[0] if len(blocks_chunks) == 1 else torch.cat(blocks_chunks)
+        candidate_only = self.use_decode_candidate_only_scores and (
+            0 < 2 * blocks.shape[1] * self.block_size <= lmax
+        )
+        return BlockIds(
+            blocks=blocks,
+            decode_mask=(
+                None
+                if candidate_only
+                else candidate_block_mask(blocks, lmax, self.block_size)
+            ),
+        )
+
     def publish_decode(self, inputs: DecodeInputs):
+        if (
+            self.use_deep_gemm_decode_publish
+            and inputs.paged_metadata.deep_gemm_metadata is not None
+        ):
+            return self._deep_gemm_publish_decode(inputs)
         d = decode_scores(
             inputs=inputs,
             token_to_kv_pool=self.token_to_kv_pool,
@@ -139,10 +212,18 @@ class DenseBlocksBackend:
             blocks = self.selector.amax_blocks(
                 d.scores, d.lens, (d.lens + 7) // 8, self.topk_blocks
             )
-            # Paged consumers read the blocks only through decode_mask, so order is free.
+            # Candidate-only consumers read the block ids directly, skipping the
+            # capacity-wide decode_mask allocation and fill.
+            candidate_only = self.use_decode_candidate_only_scores and (
+                0 < 2 * blocks.shape[1] * self.block_size <= d.lmax
+            )
             published = BlockIds(
                 blocks=blocks,
-                decode_mask=candidate_block_mask(blocks, d.lmax, self.block_size),
+                decode_mask=(
+                    None
+                    if candidate_only
+                    else candidate_block_mask(blocks, d.lmax, self.block_size)
+                ),
             )
         else:
             blocks = select_candidate_block_ids(
@@ -161,6 +242,28 @@ class DenseBlocksBackend:
         inputs: DecodeInputs,
         published: Optional[BlockIds],
     ) -> None:
+        if (
+            self.use_decode_candidate_only_scores
+            and published is not None
+            and published.decode_mask is None
+            and inputs.req_rows.shape[0] > 0
+            and decode_candidate_width(
+                inputs=inputs,
+                req_to_token=self.req_to_token,
+                num_blocks=published.blocks.shape[1],
+                block_size=self.block_size,
+            )
+        ):
+            assert published.blocks.shape[0] == inputs.req_rows.shape[0]
+            select_decode_candidates(
+                inputs=inputs,
+                token_to_kv_pool=self.token_to_kv_pool,
+                req_to_token=self.req_to_token,
+                blocks=published.blocks,
+                block_size=self.block_size,
+                selector=self.selector,
+            )
+            return
         d = decode_scores(
             inputs=inputs,
             token_to_kv_pool=self.token_to_kv_pool,

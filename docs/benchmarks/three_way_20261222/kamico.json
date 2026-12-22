@@ -1,0 +1,412 @@
+{
+  "arm": "kamico",
+  "mode": "dp8",
+  "notes": "Stock 42783e2d + kamico/start.sh flags (with mandatory NCCL_P2P_LEVEL=NODE safety override)",
+  "oasp_enabled": false,
+  "pre_gpus": [
+    {
+      "index": 0,
+      "mem_used_mib": 1,
+      "mem_total_mib": 97887,
+      "util_pct": 0,
+      "temp_c": 31.0
+    },
+    {
+      "index": 1,
+      "mem_used_mib": 1,
+      "mem_total_mib": 97887,
+      "util_pct": 0,
+      "temp_c": 28.73
+    },
+    {
+      "index": 2,
+      "mem_used_mib": 1,
+      "mem_total_mib": 97887,
+      "util_pct": 0,
+      "temp_c": 32.04
+    },
+    {
+      "index": 3,
+      "mem_used_mib": 1,
+      "mem_total_mib": 97887,
+      "util_pct": 0,
+      "temp_c": 30.96
+    },
+    {
+      "index": 4,
+      "mem_used_mib": 1,
+      "mem_total_mib": 97887,
+      "util_pct": 0,
+      "temp_c": 32.47
+    },
+    {
+      "index": 5,
+      "mem_used_mib": 1,
+      "mem_total_mib": 97887,
+      "util_pct": 0,
+      "temp_c": 32.47
+    },
+    {
+      "index": 6,
+      "mem_used_mib": 1,
+      "mem_total_mib": 97887,
+      "util_pct": 0,
+      "temp_c": 28.52
+    },
+    {
+      "index": 7,
+      "mem_used_mib": 1,
+      "mem_total_mib": 97887,
+      "util_pct": 0,
+      "temp_c": 30.26
+    }
+  ],
+  "timestamp_utc": "2026-12-22T13:44:08Z",
+  "cold_boot_s": 362.07,
+  "router_boot_s": 2.0,
+  "server_info": {
+    "context_length": 262144,
+    "max_total_num_tokens": 19613440,
+    "max_running_requests": 512,
+    "speculative_algorithm": "DSPARK",
+    "dp_size": 1,
+    "tp_size": 8
+  },
+  "suite": {
+    "greedy_5": {
+      "passed": 5,
+      "total": 5,
+      "cases": [
+        {
+          "idx": 0,
+          "ok": true,
+          "ttft_ms": 279.21,
+          "out_tok": 64,
+          "text_head": "Alright, let's go step-by-step.\n\nWe want to compute:\n\n\\[\n347 \\times 289\n\\]\n\n---\n\n**Step 1: Break 289 into 300 − 11**\n\n\\[",
+          "error": null
+        },
+        {
+          "idx": 1,
+          "ok": true,
+          "ttft_ms": 286.45,
+          "out_tok": 23,
+          "text_head": "2, 3, 5, 7, 11, 13, 17, 19",
+          "error": null
+        },
+        {
+          "idx": 2,
+          "ok": true,
+          "ttft_ms": 212.7,
+          "out_tok": 27,
+          "text_head": "```python\nfactorial = lambda n: 1 if n == 0 else n * factorial(n - 1)\n```",
+          "error": null
+        },
+        {
+          "idx": 3,
+          "ok": true,
+          "ttft_ms": 217.25,
+          "out_tok": 2,
+          "text_head": "Paris",
+          "error": null
+        },
+        {
+          "idx": 4,
+          "ok": true,
+          "ttft_ms": 249.39,
+          "out_tok": 4,
+          "text_head": "72 km/h",
+          "error": null
+        }
+      ]
+    },
+    "prefill_4x2048": {
+      "n": 4,
+      "ok": 4,
+      "errors": [],
+      "wall_s": 2.13,
+      "agg_out_tok_s": 119.24,
+      "tot_in_tokens": 9696,
+      "tot_cached_tokens": 0,
+      "cache_hit_pct": 0.0,
+      "ttft_p50_ms": 1566.86,
+      "ttft_p95_ms": 1567.39,
+      "tpot_p50_ms": 8.55,
+      "user_tok_s_p50": 126.69,
+      "e2e_p50_ms": 2104.84
+    },
+    "c1_decode_512_256": {
+      "median_tok_s": 54.71,
+      "median_ttft_ms": 735.3,
+      "median_tpot_ms": 7.82,
+      "runs": [
+        {
+          "n": 1,
+          "ok": 1,
+          "errors": [],
+          "wall_s": 1.166,
+          "agg_out_tok_s": 54.04,
+          "tot_in_tokens": 702,
+          "tot_cached_tokens": 0,
+          "cache_hit_pct": 0.0,
+          "ttft_p50_ms": 735.3,
+          "ttft_p95_ms": 735.3,
+          "tpot_p50_ms": 6.94,
+          "user_tok_s_p50": 146.35,
+          "e2e_p50_ms": 1165.78
+        },
+        {
+          "n": 1,
+          "ok": 1,
+          "errors": [],
+          "wall_s": 0.816,
+          "agg_out_tok_s": 94.39,
+          "tot_in_tokens": 702,
+          "tot_cached_tokens": 0,
+          "cache_hit_pct": 0.0,
+          "ttft_p50_ms": 221.42,
+          "ttft_p95_ms": 221.42,
+          "tpot_p50_ms": 7.82,
+          "user_tok_s_p50": 129.57,
+          "e2e_p50_ms": 815.67
+        },
+        {
+          "n": 1,
+          "ok": 1,
+          "errors": [],
+          "wall_s": 1.681,
+          "agg_out_tok_s": 54.71,
+          "tot_in_tokens": 702,
+          "tot_cached_tokens": 0,
+          "cache_hit_pct": 0.0,
+          "ttft_p50_ms": 783.72,
+          "ttft_p95_ms": 783.72,
+          "tpot_p50_ms": 9.86,
+          "user_tok_s_p50": 102.49,
+          "e2e_p50_ms": 1681.39
+        }
+      ]
+    },
+    "c16_decode_1k_256": {
+      "n": 16,
+      "ok": 16,
+      "errors": [],
+      "wall_s": 3.018,
+      "agg_out_tok_s": 370.5,
+      "tot_in_tokens": 21984,
+      "tot_cached_tokens": 0,
+      "cache_hit_pct": 0.0,
+      "ttft_p50_ms": 1849.6,
+      "ttft_p95_ms": 1948.89,
+      "tpot_p50_ms": 10.71,
+      "user_tok_s_p50": 96.45,
+      "e2e_p50_ms": 2422.27
+    },
+    "c64_decode_1k_256": {
+      "n": 64,
+      "ok": 64,
+      "errors": [],
+      "wall_s": 5.594,
+      "agg_out_tok_s": 849.19,
+      "tot_in_tokens": 87936,
+      "tot_cached_tokens": 0,
+      "cache_hit_pct": 0.0,
+      "ttft_p50_ms": 3498.23,
+      "ttft_p95_ms": 3740.61,
+      "tpot_p50_ms": 20.49,
+      "user_tok_s_p50": 50.25,
+      "e2e_p50_ms": 4952.48
+    },
+    "c128_decode_1k_256": {
+      "n": 128,
+      "ok": 128,
+      "errors": [],
+      "wall_s": 9.233,
+      "agg_out_tok_s": 963.61,
+      "tot_in_tokens": 175872,
+      "tot_cached_tokens": 0,
+      "cache_hit_pct": 0.0,
+      "ttft_p50_ms": 5132.78,
+      "ttft_p95_ms": 6440.92,
+      "tpot_p50_ms": 52.61,
+      "user_tok_s_p50": 19.82,
+      "e2e_p50_ms": 8311.75
+    },
+    "c256_decode_1k_256": {
+      "n": 256,
+      "ok": 256,
+      "errors": [],
+      "wall_s": 16.816,
+      "agg_out_tok_s": 1057.04,
+      "tot_in_tokens": 351744,
+      "tot_cached_tokens": 0,
+      "cache_hit_pct": 0.0,
+      "ttft_p50_ms": 8273.81,
+      "ttft_p95_ms": 12578.74,
+      "tpot_p50_ms": 116.34,
+      "user_tok_s_p50": 8.74,
+      "e2e_p50_ms": 15719.54
+    },
+    "long_32k_c1": {
+      "n": 1,
+      "ok": 1,
+      "errors": [],
+      "wall_s": 16.784,
+      "agg_out_tok_s": 4.47,
+      "tot_in_tokens": 42929,
+      "tot_cached_tokens": 0,
+      "cache_hit_pct": 0.0,
+      "ttft_p50_ms": 16328.81,
+      "ttft_p95_ms": 16328.81,
+      "tpot_p50_ms": 6.15,
+      "user_tok_s_p50": 164.86,
+      "e2e_p50_ms": 16783.74
+    },
+    "multiturn_18k_prime": {
+      "n": 8,
+      "ok": 8,
+      "errors": [],
+      "wall_s": 6.209,
+      "agg_out_tok_s": 41.23,
+      "tot_in_tokens": 176584,
+      "tot_cached_tokens": 20480,
+      "cache_hit_pct": 11.6,
+      "ttft_p50_ms": 5853.4,
+      "ttft_p95_ms": 5858.15,
+      "tpot_p50_ms": 11.29,
+      "user_tok_s_p50": 106.97,
+      "e2e_p50_ms": 6129.76
+    },
+    "multiturn_18k_c32_cached": {
+      "n": 32,
+      "ok": 32,
+      "errors": [],
+      "wall_s": 3.539,
+      "agg_out_tok_s": 531.22,
+      "tot_in_tokens": 762240,
+      "tot_cached_tokens": 704512,
+      "cache_hit_pct": 92.43,
+      "ttft_p50_ms": 1987.2,
+      "ttft_p95_ms": 2482.33,
+      "tpot_p50_ms": 26.74,
+      "user_tok_s_p50": 43.25,
+      "e2e_p50_ms": 3284.48
+    },
+    "gpu_telemetry_loaded": [
+      {
+        "index": 0,
+        "mem_used_mib": 92991,
+        "mem_total_mib": 97887,
+        "util_pct": 68,
+        "temp_c": 49.99
+      },
+      {
+        "index": 1,
+        "mem_used_mib": 92505,
+        "mem_total_mib": 97887,
+        "util_pct": 54,
+        "temp_c": 44.75
+      },
+      {
+        "index": 2,
+        "mem_used_mib": 93015,
+        "mem_total_mib": 97887,
+        "util_pct": 100,
+        "temp_c": 51.65
+      },
+      {
+        "index": 3,
+        "mem_used_mib": 92951,
+        "mem_total_mib": 97887,
+        "util_pct": 79,
+        "temp_c": 48.12
+      },
+      {
+        "index": 4,
+        "mem_used_mib": 92951,
+        "mem_total_mib": 97887,
+        "util_pct": 100,
+        "temp_c": 50.61
+      },
+      {
+        "index": 5,
+        "mem_used_mib": 92951,
+        "mem_total_mib": 97887,
+        "util_pct": 100,
+        "temp_c": 51.04
+      },
+      {
+        "index": 6,
+        "mem_used_mib": 92951,
+        "mem_total_mib": 97887,
+        "util_pct": 67,
+        "temp_c": 43.71
+      },
+      {
+        "index": 7,
+        "mem_used_mib": 92951,
+        "mem_total_mib": 97887,
+        "util_pct": 100,
+        "temp_c": 48.52
+      }
+    ]
+  },
+  "ok": true,
+  "post_gpus": [
+    {
+      "index": 0,
+      "mem_used_mib": 1,
+      "mem_total_mib": 97887,
+      "util_pct": 0,
+      "temp_c": 41.93
+    },
+    {
+      "index": 1,
+      "mem_used_mib": 1,
+      "mem_total_mib": 97887,
+      "util_pct": 0,
+      "temp_c": 37.59
+    },
+    {
+      "index": 2,
+      "mem_used_mib": 1,
+      "mem_total_mib": 97887,
+      "util_pct": 0,
+      "temp_c": 43.38
+    },
+    {
+      "index": 3,
+      "mem_used_mib": 1,
+      "mem_total_mib": 97887,
+      "util_pct": 0,
+      "temp_c": 41.88
+    },
+    {
+      "index": 4,
+      "mem_used_mib": 1,
+      "mem_total_mib": 97887,
+      "util_pct": 0,
+      "temp_c": 43.56
+    },
+    {
+      "index": 5,
+      "mem_used_mib": 1,
+      "mem_total_mib": 97887,
+      "util_pct": 0,
+      "temp_c": 43.56
+    },
+    {
+      "index": 6,
+      "mem_used_mib": 1,
+      "mem_total_mib": 97887,
+      "util_pct": 0,
+      "temp_c": 37.0
+    },
+    {
+      "index": 7,
+      "mem_used_mib": 1,
+      "mem_total_mib": 97887,
+      "util_pct": 0,
+      "temp_c": 40.77
+    }
+  ]
+}

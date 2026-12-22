@@ -40,8 +40,7 @@ def fused_recurrent_gated_delta_rule_fwd_kernel(
     IS_VARLEN: tl.constexpr,
     IS_KDA: tl.constexpr,
 ):
-    # Sequence-heads on grid axis 0: axes 1 and 2 stop at 65535.
-    i_nh, i_v, i_k = tl.program_id(0), tl.program_id(1), tl.program_id(2)
+    i_k, i_v, i_nh = tl.program_id(0), tl.program_id(1), tl.program_id(2)
     i_n, i_hv = i_nh // HV, i_nh % HV
     i_h = i_hv // (HV // H)
     if IS_VARLEN:
@@ -151,7 +150,7 @@ def fused_recurrent_gated_delta_rule_fwd(
     else:
         final_state = None
 
-    grid = (N * HV, NV, NK)
+    grid = (NK, NV, N * HV)
     fused_recurrent_gated_delta_rule_fwd_kernel[grid](
         q=q,
         k=k,
@@ -212,8 +211,7 @@ def fused_recurrent_gated_delta_rule_packed_decode_kernel(
     SOFTPLUS_THRESHOLD: tl.constexpr,
     USE_QK_L2NORM_IN_KERNEL: tl.constexpr,
 ):
-    # Sequence-heads on grid axis 0: axis 1 stops at 65535.
-    i_nh, i_v = tl.program_id(0), tl.program_id(1)
+    i_v, i_nh = tl.program_id(0), tl.program_id(1)
     i_n, i_hv = i_nh // HV, i_nh % HV
     i_h = i_hv // (HV // H)
 
@@ -386,7 +384,7 @@ def fused_recurrent_gated_delta_rule_packed_decode(
     stride_indices_seq = ssm_state_indices.stride(0)
 
     NV = triton.cdiv(V, BV)
-    grid = (B * HV, NV)
+    grid = (NV, B * HV)
     fused_recurrent_gated_delta_rule_packed_decode_kernel[grid](
         mixed_qkv=mixed_qkv,
         a=a,
@@ -956,8 +954,7 @@ def fused_recurrent_gated_delta_rule_update_fwd_kernel(
     CACHE_INTERMEDIATE_STATES: tl.constexpr,
     HAS_EAGLE_TREE_CUSTOM_ATTN_MASK: tl.constexpr,
 ):
-    # Sequence-heads on grid axis 0: axes 1 and 2 stop at 65535.
-    i_nh, i_v, i_k = tl.program_id(0), tl.program_id(1), tl.program_id(2)
+    i_k, i_v, i_nh = tl.program_id(0), tl.program_id(1), tl.program_id(2)
     i_n, i_hv = i_nh // HV, i_nh % HV
     i_h = i_hv // (HV // H)
     if IS_VARLEN:
@@ -1140,7 +1137,7 @@ def fused_recurrent_gated_delta_rule_update_fwd(
     else:
         o = q.new_empty(NK, *v.shape)
 
-    grid = (N * HV, NV, NK)
+    grid = (NK, NV, N * HV)
 
     # prepare retrieve next token buffer strides if provided
     if retrieve_parent_token is not None:

@@ -177,10 +177,12 @@ class MoeRunner:
         elif (
             runner_backend.is_flashinfer_trtllm()
             or runner_backend.is_flashinfer_trtllm_routed()
-            or runner_backend.is_flashinfer_cutedsl()
-            or runner_backend.is_flashinfer_cutlass()
         ):
-            self.runner_core = None  # Fused path only.
+            self.runner_core = None  # FlashInfer TRT-LLM only supports fused path
+        elif runner_backend.is_flashinfer_cutedsl():
+            self.runner_core = None  # FlashInfer CuteDSL only supports fused path
+        elif runner_backend.is_flashinfer_cutlass():
+            self.runner_core = None  # FlashInfer CUTLASS only supports fused path
         elif runner_backend.is_flashinfer_mxfp4():
             self.runner_core = None  # FlashInfer MXFP4 only supports fused path
             # Import flashinfer_cutlass here (not at module top, to avoid a circular

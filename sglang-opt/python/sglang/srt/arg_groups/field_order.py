@@ -386,9 +386,9 @@ POSITIONAL_FIELD_ORDER = (
     "max_lora_rank",
     "lora_target_modules",
     "lora_paths",
-    "max_host_loras",
-    "max_device_loras",
-    "device_lora_eviction_policy",
+    "max_loaded_loras",
+    "max_loras_per_batch",
+    "lora_eviction_policy",
     "lora_backend",
     "max_lora_chunk_size",
     "experts_shared_outer_loras",
@@ -537,6 +537,7 @@ POSITIONAL_FIELD_ORDER = (
     "enable_megamoe_for_layernorm_sp",
     "enable_http_worker_reuseport",
     "prefill_decode_interval_min_bs",
+    "prefill_decode_interval_max_wait_ms",
     "unified_cache_external_linker_config",
     "enable_return_aux_hidden_states",
     "aux_hidden_state_capture",
@@ -609,7 +610,5 @@ POSITIONAL_FIELD_ORDER = (
     "enable_flashindexer",
     "training_free_loop",
     "shared_experts_dwdp_size",
-    "max_running_requests_cap",
-    "mm_preprocessing_device",
 )
 # fmt: on

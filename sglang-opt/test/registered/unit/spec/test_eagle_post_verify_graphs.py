@@ -442,7 +442,6 @@ class TestSideStreamCommitWritesTheForwardSlots(CustomTestCase):
             get_mamba_indices=lambda rows: mapping[rows]
         )
         linear._state_ids = IdSpace(key=("mamba", None))
-        linear._request_ids = IdSpace(key=("request", None))
         linear.state_pool = SimpleNamespace(
             replayssm_is_kda=False,
             replayssm_is_mamba2=False,
@@ -501,7 +500,6 @@ class TestSideStreamCommitWritesTheForwardSlots(CustomTestCase):
                     model_config=None,
                     model=None,
                     attn_backend=hybrid,
-                    runner_ids=SimpleNamespace(request_ids=lambda: linear._request_ids),
                     token_to_kv_pool=SimpleNamespace(
                         layer_router=SimpleNamespace(
                             part_view=lambda part: SimpleNamespace(

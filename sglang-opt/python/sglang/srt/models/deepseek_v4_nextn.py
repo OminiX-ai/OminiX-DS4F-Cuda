@@ -46,10 +46,9 @@ from sglang.srt.model_loader.auto_loader import WeightsMapper
 from sglang.srt.models import deepseek_v4_boundary as hc_boundary
 from sglang.srt.models.deepseek_common.utils import _is_cuda, _is_npu
 from sglang.srt.models.deepseek_v4 import (
-    sm120_mxfp8_wo_a_enabled,
     DeepseekV4DecoderLayer,
     DeepseekV4ForCausalLM,
-    _DeepSeekV4QuantTargetMapper,
+    sm120_mxfp8_wo_a_enabled,
     wo_a_fp8_gemm_enabled,
 )
 from sglang.srt.runtime_context import get_context, get_parallel
@@ -252,14 +251,13 @@ class DeepseekV4ForCausalLMNextN(DeepseekV4ForCausalLM):
         if mapper is None:
             return None
         # The draft builds mtp.0 as model.decoder, with e_proj/h_proj beside it.
-        prefixes = {
-            "mtp.0.e_proj": "model.e_proj",
-            "mtp.0.h_proj": "model.h_proj",
-            "mtp.0.": "model.decoder.",
-        }
-        if isinstance(mapper, _DeepSeekV4QuantTargetMapper):
-            return _DeepSeekV4QuantTargetMapper(orig_to_new_prefix=prefixes)
-        return mapper | WeightsMapper(orig_to_new_prefix=prefixes)
+        return mapper | WeightsMapper(
+            orig_to_new_prefix={
+                "mtp.0.e_proj": "model.e_proj",
+                "mtp.0.h_proj": "model.h_proj",
+                "mtp.0.": "model.decoder.",
+            }
+        )
 
     def __init__(
         self,

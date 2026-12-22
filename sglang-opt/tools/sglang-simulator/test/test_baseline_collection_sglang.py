@@ -11,8 +11,6 @@ from pathlib import Path
 import pytest
 import requests
 
-pytestmark = pytest.mark.gpu
-
 ADMIN_API_KEY = "sk-admin-for-test"
 
 

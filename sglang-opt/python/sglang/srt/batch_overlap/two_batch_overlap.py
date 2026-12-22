@@ -343,7 +343,7 @@ class TboCudaGraphRunnerPlugin:
         )
 
     def capture_one_batch_size(self, batch: ForwardBatch, num_tokens: int):
-        if not is_tbo_enabled():
+        if not is_tbo_enabled() or envs.SGLANG_OPT_SM120_DSV41_PREFILL_TBO.get():
             return
         token_num_per_seq = get_token_num_per_seq(
             forward_mode=batch.forward_mode, spec_info=batch.spec_info
@@ -442,6 +442,15 @@ class TboDPAttentionPreparer:
                 and enable_a2a_moe
                 and (resolved_deepep_mode.is_low_latency())
             )
+            if (
+                local_can_run_tbo
+                and envs.SGLANG_OPT_SM120_DSV41_PREFILL_TBO.get()
+                and (
+                    getattr(local_batch, "encoder_swa_replay", False)
+                    or getattr(local_batch, "encoder_swa_reset", None) is not None
+                )
+            ):
+                local_can_run_tbo = False
         else:
             self.local_tbo_split_seq_index = 0
             local_can_run_tbo = True
@@ -463,6 +472,13 @@ class TboDPAttentionPreparer:
             and local_can_run_tbo_aggregated
             and forward_mode_agree
         )
+        if (
+            can_run_tbo
+            and envs.SGLANG_OPT_SM120_DSV41_PREFILL_TBO.get()
+            and global_forward_mode is not None
+            and not global_forward_mode.is_extend_without_speculative()
+        ):
+            can_run_tbo = False
 
         tbo_split_seq_index = self.local_tbo_split_seq_index if can_run_tbo else None
         global_forward_mode = global_forward_mode if can_run_tbo else None

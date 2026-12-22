@@ -1,8 +1,4 @@
 name: Build and Push Development Docker Images
-#
-# Nightly NVIDIA GPU images, published to lmsysorg/sglang-nightly:
-#   dev, dev-cu13, nightly-dev-{date}-{sha}, nightly-dev-cu13-{date}-{sha}
-# AgentX images go through release-agentx-image.yml instead.
 
 on:
   workflow_dispatch:
@@ -18,7 +14,7 @@ on:
       image_repo:
         description: "Docker Hub repo to push to. Use lmsysorg/sglang-staging for testing."
         required: false
-        default: "lmsysorg/sglang-nightly"
+        default: "lmsysorg/sglang"
       build_only:
         description: "Build and validate one Linux AMD64 CUDA 13 image locally on the runner without logging in or pushing."
         required: false
@@ -149,7 +145,7 @@ jobs:
       checkout_ref: ${{ needs.prepare.outputs.checkout_ref }}
       extra_build_args: ${{ needs.prepare.outputs.extra_build_args }}
       tag_config: ${{ needs.prepare.outputs.tag_config }}
-      image_repo: ${{ inputs.image_repo || 'lmsysorg/sglang-nightly' }}
+      image_repo: ${{ inputs.image_repo || 'lmsysorg/sglang' }}
     secrets: inherit
 
   build-only:
@@ -216,7 +212,7 @@ jobs:
     uses: ./.github/workflows/_docker-cleanup-nightly.yml
     with:
       tag_prefixes: '["nightly-dev", "nightly-dev-cu13"]'
-      image_repo: ${{ inputs.image_repo || 'lmsysorg/sglang-nightly' }}
+      image_repo: ${{ inputs.image_repo || 'lmsysorg/sglang' }}
     secrets: inherit
 
   build-overlay:
@@ -239,7 +235,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Build and push overlay image (amd64 + arm64)
         env:
-          REPO: ${{ inputs.image_repo || 'lmsysorg/sglang-nightly' }}
+          REPO: ${{ inputs.image_repo || 'lmsysorg/sglang' }}
           TAGS: ${{ needs.prepare.outputs.overlay_tags_json }}
           CUDA: ${{ matrix.cuda }}
           # Injected via env to keep Dockerfile quotes/$ verbatim.

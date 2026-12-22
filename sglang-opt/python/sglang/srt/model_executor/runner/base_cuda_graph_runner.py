@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, List, Optional, Sequence, Tuple
 
 from sglang.srt.configs.model_config import is_deepseek_dsa
 from sglang.srt.dllm.config import DllmConfig
+from sglang.srt.environ import envs
 from sglang.srt.layers.cp.cp_decode_attn_tp import can_defer_cp_decode_attn_tp
 from sglang.srt.layers.dp_attention import get_cuda_graph_batch_size_alignment
 from sglang.srt.model_executor.runner.base_runner import BaseRunner
@@ -109,7 +110,10 @@ def get_batch_sizes_to_capture(
     # TBO splits each request's rows across two micro-batches, so the
     # alignment constraint applies per request rather than per token row.
     alignment_width = captured_req_width
-    if get_exec().overlap.enable_two_batch_overlap:
+    if (
+        get_exec().overlap.enable_two_batch_overlap
+        and not envs.SGLANG_OPT_SM120_DSV41_PREFILL_TBO.get()
+    ):
         alignment_width = 1
 
     # pad `num_max_requests` to avoid being filtered out

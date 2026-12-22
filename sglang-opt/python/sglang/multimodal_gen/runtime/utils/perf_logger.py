@@ -64,10 +64,6 @@ class RequestMetrics:
         self.stages: Dict[str, float] = {}
         self.denoising_stages: set[str] = set()
         self.steps: list[float] = []
-        # Warmup only: step durations keyed by the stage that is running,
-        # which sets active_stage_name.
-        self.steps_by_stage: Dict[str, list[float]] = {}
-        self.active_stage_name: str | None = None
         self.total_duration_ms: float = 0.0
         self.suppress_stage_breakdown: bool = False
         # Set on the first request after a failed request-based warmup: its
@@ -90,12 +86,7 @@ class RequestMetrics:
         """Records the duration of a denoising step in execution order."""
         if self.suppress_stage_breakdown:
             return
-        duration_ms = duration_s * 1000
-        self.steps.append(duration_ms)
-        if self.active_stage_name is not None:
-            self.steps_by_stage.setdefault(self.active_stage_name, []).append(
-                duration_ms
-            )
+        self.steps.append(duration_s * 1000)
 
     def record_memory_snapshot(self, checkpoint_name: str, snapshot: MemorySnapshot):
         if self.suppress_stage_breakdown:

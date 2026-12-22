@@ -5,7 +5,6 @@ import triton
 
 from sglang.srt.model_executor.forward_context import ForwardContext, forward_context
 from sglang.srt.model_executor.forward_mode import ForwardMode
-from sglang.test.kits.attention_unittest import mla_cases
 from sglang.test.kits.attention_unittest.attention_methods.mla_attention import (
     MLA_ATOL,
     MLA_RTOL,
@@ -69,108 +68,145 @@ register_cuda_ci(est_time=21, stage="base-b", runner_config="1-gpu-large")
 @unittest.skipIf(not torch.cuda.is_available(), "CUDA is required")
 class TestFlashMLAAttentionBackendCorrectness(CustomTestCase):
     CASES = (
-        mla_cases.extend(
-            "flashmla",
-            "mla_extend_zero_prefix_exact_flashmla_page",
+        MLAAttentionCase(
+            name="mla_extend_zero_prefix_exact_flashmla_page",
+            backend="flashmla",
+            forward_mode=ForwardMode.EXTEND,
+            num_heads=4,
+            page_size=64,
             prefix_lens=(0,),
             extend_lens=(64,),
-            page_size=FLASHMLA_PAGE_SIZE,
         ),
-        mla_cases.extend(
-            "flashmla",
-            "mla_extend_flashmla_input_page_edges",
+        # Sequence length one below / exactly at / one above the page
+        # boundary with zero prefix (Required input case: "Sequence length
+        # one token below and one token above a page boundary").
+        MLAAttentionCase(
+            name="mla_extend_flashmla_input_page_edges",
+            backend="flashmla",
+            forward_mode=ForwardMode.EXTEND,
+            num_heads=4,
+            page_size=64,
             prefix_lens=(0, 0, 0),
             extend_lens=(63, 64, 65),
-            page_size=FLASHMLA_PAGE_SIZE,
         ),
-        mla_cases.extend(
-            "flashmla",
-            "mla_extend_prefix_exact_flashmla_page",
+        # Prefix length exactly equal to one page (Required input case).
+        MLAAttentionCase(
+            name="mla_extend_prefix_exact_flashmla_page",
+            backend="flashmla",
+            forward_mode=ForwardMode.EXTEND,
+            num_heads=4,
+            page_size=64,
             prefix_lens=(64,),
             extend_lens=(2,),
-            page_size=FLASHMLA_PAGE_SIZE,
         ),
-        mla_cases.extend(
-            "flashmla",
-            "mla_extend_total_exact_flashmla_page",
+        # Prefix plus extend length exactly equal to one page (Required
+        # input case).
+        MLAAttentionCase(
+            name="mla_extend_total_exact_flashmla_page",
+            backend="flashmla",
+            forward_mode=ForwardMode.EXTEND,
+            num_heads=4,
+            page_size=64,
             prefix_lens=(32,),
             extend_lens=(32,),
-            page_size=FLASHMLA_PAGE_SIZE,
         ),
-        mla_cases.extend(
-            "flashmla",
-            "mla_extend_cross_flashmla_page_boundary",
+        MLAAttentionCase(
+            name="mla_extend_cross_flashmla_page_boundary",
+            backend="flashmla",
+            forward_mode=ForwardMode.EXTEND,
+            num_heads=4,
+            page_size=64,
             prefix_lens=(63,),
             extend_lens=(2,),
-            page_size=FLASHMLA_PAGE_SIZE,
         ),
-        mla_cases.extend(
-            "flashmla",
-            "mla_extend_ragged_flashmla_page_boundary",
+        MLAAttentionCase(
+            name="mla_extend_ragged_flashmla_page_boundary",
+            backend="flashmla",
+            forward_mode=ForwardMode.EXTEND,
+            num_heads=4,
+            page_size=64,
             prefix_lens=(0, 32, 64),
             extend_lens=(63, 32, 1),
-            page_size=FLASHMLA_PAGE_SIZE,
         ),
-        mla_cases.decode(
-            "flashmla",
-            "mla_decode_flashmla_page_boundary",
+        MLAAttentionCase(
+            name="mla_decode_flashmla_page_boundary",
+            backend="flashmla",
+            forward_mode=ForwardMode.DECODE,
+            num_heads=4,
+            page_size=64,
             prefix_lens=(61, 62, 63),
-            page_size=FLASHMLA_PAGE_SIZE,
         ),
-        mla_cases.decode(
-            "flashmla",
-            "mla_decode_flashmla_bsz1_nonzero_prefix",
+        # Decode with nonzero prefix at batch-size 1 (Required input case).
+        MLAAttentionCase(
+            name="mla_decode_flashmla_bsz1_nonzero_prefix",
+            backend="flashmla",
+            forward_mode=ForwardMode.DECODE,
+            num_heads=4,
+            page_size=64,
             prefix_lens=(31,),
-            page_size=FLASHMLA_PAGE_SIZE,
         ),
     )
     CUDA_GRAPH_CASES = (
-        mla_cases.decode(
-            "flashmla",
-            "runner_cuda_graph_decode_flashmla_page_boundary",
+        MLAAttentionCase(
+            name="runner_cuda_graph_decode_flashmla_page_boundary",
+            backend="flashmla",
+            forward_mode=ForwardMode.DECODE,
+            num_heads=4,
+            page_size=64,
             prefix_lens=(61, 62, 63),
-            page_size=FLASHMLA_PAGE_SIZE,
         ),
     )
     SPLIT_OP_CASES = (
         (
-            mla_cases.extend(
-                "flashmla",
-                "runner_split_op_mla_flashmla_ragged_page_boundary",
+            MLAAttentionCase(
+                name="runner_split_op_mla_flashmla_ragged_page_boundary",
+                backend="flashmla",
+                forward_mode=ForwardMode.EXTEND,
+                num_heads=4,
+                page_size=64,
                 prefix_lens=(0, 32, 64),
                 extend_lens=(63, 32, 1),
-                page_size=FLASHMLA_PAGE_SIZE,
             ),
             96,
         ),
     )
     EAGLE_VERIFY_CASES = (
         (
-            mla_cases.verify(
-                "flashmla",
-                "runner_eagle_verify_mla_flashmla_chain",
-                page_size=FLASHMLA_PAGE_SIZE,
+            MLAAttentionCase(
+                name="runner_eagle_verify_mla_flashmla_chain",
+                backend="flashmla",
+                forward_mode=ForwardMode.TARGET_VERIFY,
+                num_heads=4,
+                page_size=64,
+                prefix_lens=(4, 7),
+                extend_lens=(3, 3),
             ),
             1,
         ),
     )
     EAGLE_VERIFY_CUDA_GRAPH_CASES = (
         (
-            mla_cases.verify(
-                "flashmla",
-                "runner_cuda_graph_eagle_verify_mla_flashmla_chain",
-                page_size=FLASHMLA_PAGE_SIZE,
+            MLAAttentionCase(
+                name="runner_cuda_graph_eagle_verify_mla_flashmla_chain",
+                backend="flashmla",
+                forward_mode=ForwardMode.TARGET_VERIFY,
+                num_heads=4,
+                page_size=64,
+                prefix_lens=(4, 7),
+                extend_lens=(3, 3),
             ),
             1,
         ),
     )
     EAGLE_DRAFT_RUNNER_CASES = (
         (
-            mla_cases.decode(
-                "flashmla",
-                "runner_eagle_draft_decode_mla_flashmla_cuda_graph_chain",
+            MLAAttentionCase(
+                name="runner_eagle_draft_decode_mla_flashmla_cuda_graph_chain",
+                backend="flashmla",
+                forward_mode=ForwardMode.DECODE,
+                num_heads=4,
+                page_size=64,
                 prefix_lens=(4, 7),
-                page_size=FLASHMLA_PAGE_SIZE,
             ),
             1,
             3,
@@ -188,8 +224,24 @@ class TestFlashMLAAttentionBackendCorrectness(CustomTestCase):
     # rationale. FlashMLA crashes on both EXTEND layouts (illegal
     # memory access) and on DECODE with interleaved_pages (shape
     # mismatch). Documented as LAYOUT_KNOWN_FAILURES.
-    LAYOUT_ROBUSTNESS_CASES = mla_cases.layout_cases(
-        "flashmla", page_size=FLASHMLA_PAGE_SIZE
+    LAYOUT_ROBUSTNESS_CASES = (
+        MLAAttentionCase(
+            name="layout_mla_extend_prefix_exact_page",
+            backend="flashmla",
+            forward_mode=ForwardMode.EXTEND,
+            num_heads=4,
+            page_size=64,
+            prefix_lens=(64,),
+            extend_lens=(2,),
+        ),
+        MLAAttentionCase(
+            name="layout_mla_decode_page_boundary",
+            backend="flashmla",
+            forward_mode=ForwardMode.DECODE,
+            num_heads=4,
+            page_size=64,
+            prefix_lens=(62, 63, 64),
+        ),
     )
     LAYOUT_KNOWN_FAILURES = {
         ("layout_mla_extend_prefix_exact_page", "interleaved_pages"): (

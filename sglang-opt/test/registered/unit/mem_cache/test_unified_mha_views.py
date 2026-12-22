@@ -20,9 +20,8 @@ Addressing law under test:
     t = page * page_size + slot      (the physical token id IS the kernel id)
 """
 
-from sglang.srt.mem_cache.kv.decl import MHAGeometry
 from sglang.test.ci.ci_register import register_cpu_ci
-from sglang.test.unified_allocator_fixtures import arena_of, draft_part
+from sglang.test.unified_allocator_fixtures import arena_of
 
 register_cpu_ci(est_time=3, suite="base-a-test-cpu")
 
@@ -36,6 +35,7 @@ from sglang.srt.mem_cache import memory_pool as mem_pool
 from sglang.srt.mem_cache.kv.alloc.id_space import IdSpaceKind
 from sglang.srt.mem_cache.kv.layout.mha import DraftMHAView, MHASubPoolSpec, MHAView
 from sglang.srt.mem_cache.layout.fused_draft import (
+    DenseDraftRegion,
     FusedDraftPlacement,
 )
 from sglang.srt.mem_cache.layout.paged_view import paged_view
@@ -259,8 +259,11 @@ def _make_pool(ps=1, full_spec=None, device=_DEV):
         enable_memory_saver=False,
         page_size=ps,
         fused_draft=(
-            FusedDraftPlacement.from_parts({"full": full.draft_part})
-            if full.draft_part is not None
+            FusedDraftPlacement.from_counts(
+                counts={"full": [full.draft_region.lane_num]},
+                regions={"full": full.draft_region},
+            )
+            if full.draft_region is not None
             else None
         ),
     )
@@ -362,9 +365,8 @@ class TestMHAView(CustomTestCase):
     def test_prefix_valid_writes_preserve_other_arena_bytes(self):
         """Prefix commits must reach fused draft rows and preserve every other byte;
         the CPU path must retain physical locations through its masked write."""
-        part = draft_part(
-            MHAGeometry(head_num=_H, head_dim=_D, v_head_dim=_D, kv_cache_dtype=_DTYPE),
-            lanes=2,
+        region = DenseDraftRegion(
+            lane_num=2, head_num=_H, head_dim=_D, store_dtype=_DTYPE
         )
         spec = MHASubPoolSpec(
             name="full",
@@ -373,7 +375,7 @@ class TestMHAView(CustomTestCase):
             head_dim=_D,
             store_dtype=_DTYPE,
             grow_direction="down",
-            draft_part=part,
+            draft_region=region,
         )
         for ps in (1, 4):
             arena = _make_pool(ps, full_spec=spec)

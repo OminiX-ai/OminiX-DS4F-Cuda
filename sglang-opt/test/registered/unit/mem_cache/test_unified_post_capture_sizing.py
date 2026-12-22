@@ -31,19 +31,13 @@ from unittest.mock import patch
 import msgspec
 import torch
 
-from sglang.srt.mem_cache.kv.decl import (
-    FullLifetime,
-    MHAGeometry,
-    MLAGeometry,
-    StateLifetime,
-    WindowLifetime,
-)
+from sglang.srt.mem_cache.kv.decl import FullLifetime, StateLifetime, WindowLifetime
 from sglang.srt.mem_cache.kv.layout.mha import DraftMHAView
 from sglang.srt.mem_cache.kv.sizing import KVSizingInputs, size_plan
 from sglang.srt.mem_cache.layout.fused_draft import (
+    DenseDraftRegion,
     FusedDraftPlacement,
 )
-from sglang.srt.mem_cache.layout.token_major import draft_rows
 from sglang.srt.mem_cache.memory_pool import KVWriteLoc
 from sglang.srt.runtime_context import get_parallel
 from sglang.test.ci.ci_register import register_cuda_ci
@@ -310,18 +304,19 @@ def _draft_mla_reference(reader, table, query, cache, factor, rank):
 class TestUnifiedPostCaptureSizing(CustomTestCase):
     def test_mla_window_context_writes_use_the_window_physical_rows(self):
         """Full and window MLA lanes use independent physical locations on replay."""
+        from sglang.srt.mem_cache.layout.fused_draft import MLADraftRegion
         from sglang.srt.mem_cache.unified_draft_pool import routed_draft_pool
         from sglang.srt.models.dflash import DFlashMLAAttention
 
-        region = MLAGeometry(
-            kv_lora_rank=8, qk_rope_head_dim=8, kv_cache_dtype=torch.float16
+        region = MLADraftRegion(
+            lane_num=1, kv_lora_rank=8, qk_rope_head_dim=8, store_dtype=torch.float16
         )
         bundle = _bundle(
             total_bytes=1 << 20,
             post_capture_active=False,
             fused_draft=FusedDraftPlacement.from_counts(
                 counts={"full": [1], "draft_swa": [1]},
-                geometries={"full": region, "draft_swa": region},
+                regions={"full": region, "draft_swa": region},
                 lifetimes={"draft_swa": WindowLifetime(window=32)},
             ),
         )
@@ -609,12 +604,12 @@ class TestUnifiedPostCaptureSizing(CustomTestCase):
             with self.subTest(draft_windows=draft_windows):
                 placement = FusedDraftPlacement.from_counts(
                     counts={name: [1] for name in draft_windows},
-                    geometries={
-                        name: MHAGeometry(
+                    regions={
+                        name: DenseDraftRegion(
+                            lane_num=1,
                             head_num=1,
                             head_dim=64,
-                            v_head_dim=64,
-                            kv_cache_dtype=torch.float16,
+                            store_dtype=torch.float16,
                         )
                         for name in draft_windows
                     },
@@ -715,13 +710,13 @@ class TestUnifiedPostCaptureSizing(CustomTestCase):
         from sglang.srt.mem_cache.unified_radix_cache import UnifiedRadixCache
         from sglang.srt.runtime_context import get_memory
 
-        region = MHAGeometry(
-            head_num=1, head_dim=8, v_head_dim=8, kv_cache_dtype=torch.float16
+        region = DenseDraftRegion(
+            lane_num=1, head_num=1, head_dim=8, store_dtype=torch.float16
         )
         draft_windows = {"window_32": 32, "window_16": 16}
         placement = FusedDraftPlacement.from_counts(
             counts={name: [1] for name in draft_windows},
-            geometries={name: region for name in draft_windows},
+            regions={name: region for name in draft_windows},
             lifetimes={
                 name: WindowLifetime(window=window)
                 for name, window in draft_windows.items()
@@ -1326,9 +1321,13 @@ class TestUnifiedPostCaptureSizing(CustomTestCase):
     def test_retraction_restores_complete_entries_at_new_dcp_coordinates(self):
         placement = FusedDraftPlacement.from_counts(
             counts={"full": [2]},
-            geometries={
-                "full": MHAGeometry(
-                    head_num=1, head_dim=3, v_head_dim=5, kv_cache_dtype=torch.bfloat16
+            regions={
+                "full": DenseDraftRegion(
+                    lane_num=2,
+                    head_num=1,
+                    head_dim=3,
+                    v_head_dim=5,
+                    store_dtype=torch.bfloat16,
                 )
             },
         )
@@ -1499,14 +1498,14 @@ class TestUnifiedPostCaptureSizing(CustomTestCase):
     def test_short_draft_rows_store_and_replay_without_touching_host(self):
         for dtype in (torch.float16, torch.bfloat16, torch.float32):
             with self.subTest(dtype=dtype):
-                region = MHAGeometry(
-                    head_num=1, head_dim=3, v_head_dim=5, kv_cache_dtype=dtype
+                region = DenseDraftRegion(
+                    lane_num=2, head_num=1, head_dim=3, v_head_dim=5, store_dtype=dtype
                 )
                 bundle = _bundle(
                     total_bytes=1 << 20,
                     post_capture_active=False,
                     fused_draft=FusedDraftPlacement.from_counts(
-                        counts={"full": [2]}, geometries={"full": region}
+                        counts={"full": [2]}, regions={"full": region}
                     ),
                 )
                 arena = bundle.arena
@@ -1542,7 +1541,7 @@ class TestUnifiedPostCaptureSizing(CustomTestCase):
                 torch.testing.assert_close(view.k_buffer[1][loc], k)
                 torch.testing.assert_close(view.v_buffer[1][loc], v)
                 changed = torch.zeros_like(arena.raw, dtype=torch.bool)
-                for part in draft_rows(spec.draft_part, spec.draft_offset_in_entry()):
+                for part in region.parts(spec.draft_offset_in_entry()):
                     for row in (8, 13):
                         lo = row * spec.entry_bytes() + part.layer_offset_bytes(1)
                         changed[lo : lo + part.row_bytes()] = True
@@ -1556,17 +1555,20 @@ class TestUnifiedPostCaptureSizing(CustomTestCase):
                 self.subTest(dcp=factor),
                 get_parallel().override(attn_dcp_size=factor),
             ):
-                region = MHAGeometry(
-                    head_num=1, head_dim=3, v_head_dim=5, kv_cache_dtype=torch.float16
+                region = DenseDraftRegion(
+                    lane_num=1,
+                    head_num=1,
+                    head_dim=3,
+                    v_head_dim=5,
+                    store_dtype=torch.float16,
+                    token_replicas=factor,
                 )
                 bundle = _bundle(
                     total_bytes=1 << 20,
                     post_capture_active=False,
                     chain="state",
                     fused_draft=FusedDraftPlacement.from_counts(
-                        counts={"full": [1]},
-                        geometries={"full": region},
-                        token_replicas={"full": factor},
+                        counts={"full": [1]}, regions={"full": region}
                     ),
                 )
                 alloc = bundle.token_to_kv_pool_allocator
@@ -1626,14 +1628,18 @@ class TestUnifiedPostCaptureSizing(CustomTestCase):
                 self.subTest(dcp=factor),
                 get_parallel().override(attn_dcp_size=factor),
             ):
-                region = MHAGeometry(
-                    head_num=1, head_dim=3, v_head_dim=5, kv_cache_dtype=torch.float16
+                region = DenseDraftRegion(
+                    lane_num=1,
+                    head_num=1,
+                    head_dim=3,
+                    v_head_dim=5,
+                    store_dtype=torch.float16,
+                    token_replicas=factor,
                 )
                 placement = FusedDraftPlacement.from_counts(
                     counts={"full": [1], "swa": [1]},
-                    geometries={"full": region, "swa": region},
+                    regions={"full": region, "swa": region},
                     lifetimes={"swa": WindowLifetime(window=32)},
-                    token_replicas={"full": factor, "swa": factor},
                 )
                 bundle = _bundle(
                     total_bytes=1 << 20,
@@ -1683,12 +1689,12 @@ class TestUnifiedPostCaptureSizing(CustomTestCase):
                 self.assertEqual(alloc.verify_byte_accounting(), [])
 
     def test_two_window_chain_resizes_after_capture(self):
-        region = MHAGeometry(
-            head_num=1, head_dim=3, v_head_dim=5, kv_cache_dtype=torch.float16
+        region = DenseDraftRegion(
+            lane_num=1, head_num=1, head_dim=3, v_head_dim=5, store_dtype=torch.float16
         )
         placement = FusedDraftPlacement.from_counts(
             counts={"draft_swa": [1]},
-            geometries={"draft_swa": region},
+            regions={"draft_swa": region},
             lifetimes={"draft_swa": WindowLifetime(window=32)},
         )
         captured = _bundle(

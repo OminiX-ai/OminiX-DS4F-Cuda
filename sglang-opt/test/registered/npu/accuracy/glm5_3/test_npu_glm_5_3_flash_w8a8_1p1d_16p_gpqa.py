@@ -164,10 +164,6 @@ GLM_5_3_FLASH_PD_SEP_PREFILL_ARGS = [
     "mooncake",
     "--enable-cache-report",
     *GLM_5_3_FLASH_PD_SEP_SPECULATIVE_ARGS,
-    "--reasoning-parser",
-    "glm45",
-    "--tool-call-parser",
-    "glm47",
 ]
 
 GLM_5_3_FLASH_PD_SEP_DECODE_ARGS = [
@@ -222,10 +218,6 @@ GLM_5_3_FLASH_PD_SEP_DECODE_ARGS = [
     "--mamba-track-interval",
     512,
     *GLM_5_3_FLASH_PD_SEP_SPECULATIVE_ARGS,
-    "--reasoning-parser",
-    "glm45",
-    "--tool-call-parser",
-    "glm47",
 ]
 
 

@@ -148,6 +148,14 @@ def make_candidate_indexer(
             and envs.SGLANG_OPT_DSV41_SM90_DEEPGEMM_PREFILL.get()
         ),
         selector=selector,
+        use_decode_candidate_only_scores=(
+            envs.SGLANG_OPT_DSV41_DECODE_CANDIDATE_ONLY_SCORES.get()
+        ),
+        use_deep_gemm_decode_publish=(
+            current_arch().is_sm(12)
+            and candidate_block_size == CANDIDATE_BLOCK_SIZE
+            and envs.SGLANG_OPT_DSV41_DECODE_DEEPGEMM_CANDIDATE_SOURCE.get()
+        ),
     )
     # Without candidate blocks no layer is a candidate source or consumer.
     # Stays strict SM100 on purpose: the sparse-table path needs DeepGEMM's
