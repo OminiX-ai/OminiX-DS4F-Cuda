@@ -94,17 +94,32 @@ Controlled cold-boot comparison on `arena-gpu2` (325 W TDP, identical CLI: `DP8+
 | **`GSM8K (n=200)` / `Mixed-Prefix (n=100)`** | — | `99.0%` / `99.0%` | **`99.5%` (`199/200`) / `99.0%`** | — | **`+0.5 pp`** |
 | **OASP L1 Physical KV Pin (`4K warm_only`)** | Supported | N/A | **`3.78 ms` (`68.29×` vs `258.1 ms`) · `99.9%` hit · `0` leaks** | **`+84%` pinnable pool** | **Exclusive** |
 
-### 2. Native OASP L1 vs. Stateless OpenAI HTTP (KV Churn & Priority Contention)
+### 2. Native OASP v3 vs. Stateless OpenAI HTTP (Ascend-Aligned `throughput` `DP2 / TP4 / EP4`)
 
-Measured on the live 8× RTX PRO 6000 server with `--oasp-kv-pin` and Rust OASP Gateway ([Raw A/B JSONs](docs/benchmarks/)):
+Measured on the live 8× RTX PRO 6000 server using [`scripts/bench_oasp_kv_pressure.py`](scripts/bench_oasp_kv_pressure.py) and [`scripts/bench_topology_sweep.py`](scripts/bench_topology_sweep.py) ([Full OASP v3 & Topology Report](docs/benchmarks/OASP_DYNAMIC_ROUTING_AND_TOPOLOGY_REPORT.md) · [Raw JSONs](docs/benchmarks/oasp_v3_topology_20261224/)):
 
-| Scenario & Metric | Stateless OpenAI HTTP | **Native OASP (`oasp/1.0-draft`)** | **Gain** |
+#### A. Multi-Tenant 30K KV-Eviction Pressure A/B (`131K`/DP HBM Window, `2` Agents across DP0 & DP1, `10×34K` Churn/Wave, `reasoning_effort=low`)
+
+| Metric (Resumed Turns 1–3 after KV Churn) | Stateless OpenAI HTTP (`sgl-router`) | **Native OASP v3 (`/v1/oasp/chat` + HBM Pin)** | **Native OASP v3 Gain** |
 | :--- | :---: | :---: | :---: |
-| **DP8 `warm_only` Fast-Path (4K prefix)** | `258.12 ms` (cold prefill) | **`3.78 ms`** (`0` GPU compute) | **`68.29×` faster** |
-| **KV Churn — Resumed TTFT P50 (`thinking=low`)** | `2,389.8 ms` | **`261.4 ms`** (`98.9%` hit) | **`9.14×` faster** |
-| **KV Churn — Resumed Wire Payload (6 turns)** | `324.55 KB` | **`2.83 KB`** | **`114.7×` smaller** |
-| **Queue Contention Priority TTFT** | `2,585.6 ms` | **`275.6 ms`** (`prio=220 vs 20`) | **`9.38×` faster** |
-| **DP8 Sticky `cache_salt` Prefix Hit Rate** | `8.33%` (non-sticky) | **`98.8%–99.9%`** | **`12×` hit rate** |
+| **Resumed TTFT (p50 / mean)** | `1,905.6 ms` / `1,901.9 ms` | **`154.7 ms` / `154.2 ms`** | **`12.33×` faster TTFT** |
+| **Resumed Full-Turn Latency (p50 / mean)** | `2,135.0 ms` / `2,126.7 ms` | **`418.5 ms` / `401.2 ms`** | **`5.30×` faster turn** |
+| **KV Cache Retention** | `0.00%` (evicted every wave) | **`99.17%`** (`34.3K` tok pinned on DP0 & DP1) | **`+99.17 pp`** |
+| **Resumed Client→GW Wire (6 turns)** | `595.25 KB` | **`2.94 KB`** (`~605 B` GW→Engine delta) | **`202.47×` smaller (`-99.5%`)** |
+| **Dynamic Multi-DP Placement & Cleanup** | — | **`2/2` pins (`dp0: 1, dp1: 1`) · `0` leaks post-drop** | **100% Balanced · Zero Leaks** |
+
+#### B. Shared-Prefix Concurrency Sweep (`~2,956` prompt, `256` out — Zero KV Eviction)
+
+| Topology & Concurrency | OpenAI HTTP | **Native OASP v3** | **OASP vs OpenAI** | **User p50** | **TTFT p50** | **DP Spread** |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`throughput` (`DP2/TP4/EP4`) `C=1`** | `267.8 tok/s` | **`273.7 tok/s`** | **`+2.2%`** | `328.2 tok/s` | **`155.1 ms`** | `dp0: 1` |
+| **`throughput` (`DP2/TP4/EP4`) `C=4`** | `596.8 tok/s` | **`800.8 tok/s`** | **`+34.2%`** | `257.9 tok/s` | **`263.1 ms`** (`-30.1%`) | `dp0: 2, dp1: 2` |
+| **`throughput` (`DP2/TP4/EP4`) `C=8`** | `931.8 tok/s` | **`1,245.5 tok/s`** | **`+33.7%`** | `201.0 tok/s` | **`280.3 ms`** (`-29.3%`) | `dp0: 4, dp1: 4` |
+| **`throughput` (`DP2/TP4/EP4`) `C=16`** | `1,448.5 tok/s` | **`2,015.8 tok/s`** | **`+39.2%`** | `154.1 tok/s` | **`329.6 ms`** (`-44.4%`) | `dp0: 8, dp1: 8` |
+| **`throughput` (`DP2/TP4/EP4`) `C=32`** | `2,188.6 tok/s` | **`3,105.7 tok/s`** | **`+41.9%`** | `123.8 tok/s` | **`482.7 ms`** (`-33.7%`) | `dp0: 16, dp1: 16` |
+| **`perf` (`DP1/TP8/EP8`) `C=1` / `C=8` / `C=16`** | `315.1` / `1,299.5` / `1,982.8` | **`336.6` / `1,383.0` / `2,035.7 tok/s`** | **`+6.8%` / `+6.4%` / `+2.7%`** | **`365.2`** / `207.4` / `159.6` | **`59.4 ms`** / `228.3 ms` | `dp0` (TP8) |
+| **`perf` (`DP1/TP8/EP8`) `C=64` (Direct)** | **`3,241.7 tok/s`** | `2,919.7 tok/s` | — | `68.2 tok/s` | `1,162.9 ms` | `dp0` (TP8) |
+| **`dp8` (`DP8/TP1/EP8`) `warm_only` (4K)** | `258.12 ms` | **`3.78 ms`** (`0` GPU compute) | **`68.29×` faster** | — | **`3.78 ms`** | `dp0..dp7` |
 
 ### 3. Single-Node 8×SM120 Topology Selection Guide (Aligned with `OminiX-DS4F-Ascend`)
 
@@ -227,8 +242,8 @@ OminiX-ds4f-Cuda/
 
 ## 📚 Documentation & Reports
 
-- **Latest 3-Way Merge Benchmark Report (2026-12-24)**: [docs/benchmarks/PHASE5_CAKEMIX_OASP_MERGE_REPORT.md](docs/benchmarks/PHASE5_CAKEMIX_OASP_MERGE_REPORT.md)
-- **Raw 8-GPU 3-Way JSON Archives**: [docs/benchmarks/phase5_cakemix_oasp_20261224/](docs/benchmarks/phase5_cakemix_oasp_20261224/)
+- **Dynamic Multi-Rank OASP v3 & Multi-Topology Report (2026-12-24)**: [docs/benchmarks/OASP_DYNAMIC_ROUTING_AND_TOPOLOGY_REPORT.md](docs/benchmarks/OASP_DYNAMIC_ROUTING_AND_TOPOLOGY_REPORT.md) · [Raw JSONs](docs/benchmarks/oasp_v3_topology_20261224/)
+- **3-Way Merge Benchmark Report (2026-12-24)**: [docs/benchmarks/PHASE5_CAKEMIX_OASP_MERGE_REPORT.md](docs/benchmarks/PHASE5_CAKEMIX_OASP_MERGE_REPORT.md) · [Raw JSONs](docs/benchmarks/phase5_cakemix_oasp_20261224/)
 - **Architecture Guide**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - **ADRs**: [ADR-0001: SM120 PCIe Safety & P0 Fixes](docs/adr/ADR-0001-sm120-hardware-safety-and-p0-fixes.md) · [ADR-0002: Card-Agnostic SM120 Kernels, Engram VMM & OASP KV Pin](docs/adr/ADR-0002-card-agnostic-sm120-kernels-engram-vmm-and-oasp-kv-pin.md)
 - **Historical Reports**: [P0–P3 3-Way Integration Guide](docs/benchmarks/THREE_WAY_INTEGRATION_README.md) · [Phase 1–6 Gain-Ranked Report](docs/benchmarks/FINAL_OPTIMIZATION_REPORT.md)
