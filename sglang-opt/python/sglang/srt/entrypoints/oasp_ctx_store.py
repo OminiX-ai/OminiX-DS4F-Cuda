@@ -32,6 +32,7 @@ class StoredOaspCtx:
     enable_thinking: bool
     prompt_text: str
     prompt_ids: List[int]
+    reasoning_effort: Optional[int] = None
     updated_at_ms: int = field(default_factory=lambda: int(time.time() * 1000))
 
 
@@ -76,6 +77,7 @@ def render_incremental_prompt(
     *,
     tools: Optional[List[Dict[str, Any]]] = None,
     enable_thinking: bool = False,
+    reasoning_effort: Optional[int] = None,
     parent: Optional[StoredOaspCtx] = None,
 ) -> Tuple[str, List[int], bool]:
     """Render chat template and incrementally encode only the suffix when safe.
@@ -88,22 +90,31 @@ def render_incremental_prompt(
         "tokenize": False,
         "add_generation_prompt": True,
         "enable_thinking": bool(enable_thinking),
+        "thinking": bool(enable_thinking),
     }
+    if reasoning_effort is not None and enable_thinking:
+        tpl_kwargs["reasoning_effort"] = int(reasoning_effort)
     if tools:
         tpl_kwargs["tools"] = tools
 
     try:
         prompt_text = tokenizer.apply_chat_template(messages, **tpl_kwargs)
     except TypeError:
-        # Fallback for tokenizers that do not accept enable_thinking kwarg
-        tpl_kwargs.pop("enable_thinking", None)
-        prompt_text = tokenizer.apply_chat_template(messages, **tpl_kwargs)
+        # Fallback for tokenizers that do not accept thinking/reasoning_effort kwargs
+        tpl_kwargs.pop("thinking", None)
+        tpl_kwargs.pop("reasoning_effort", None)
+        try:
+            prompt_text = tokenizer.apply_chat_template(messages, **tpl_kwargs)
+        except TypeError:
+            tpl_kwargs.pop("enable_thinking", None)
+            prompt_text = tokenizer.apply_chat_template(messages, **tpl_kwargs)
 
     if (
         parent is not None
         and parent.prompt_text
         and parent.prompt_ids
         and parent.enable_thinking == bool(enable_thinking)
+        and parent.reasoning_effort == reasoning_effort
         and (parent.tools or []) == (tools or [])
     ):
         pt = parent.prompt_text

@@ -128,6 +128,10 @@ async fn main() -> anyhow::Result<()> {
         rt.backend_name(),
         rt.settings.model_id
     );
+    use axum::serve::ListenerExt;
+    let listener = listener.tap_io(|tcp_stream| {
+        let _ = tcp_stream.set_nodelay(true);
+    });
     axum::serve(listener, transport::router(app))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;

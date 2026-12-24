@@ -21,6 +21,7 @@ pub struct OaspChatDelta<'a> {
     pub parent_ctx_id: Option<&'a str>,
     pub delta_messages: &'a [Value],
     pub output_ctx_id: Option<&'a str>,
+    pub store_prompt_only: bool,
     pub pin_ttl_ms: Option<u64>,
     pub pin_on_tool_calls_ttl_ms: Option<u64>,
     pub unpin_ctx_id: Option<&'a str>,
@@ -56,6 +57,7 @@ impl Sglang {
         }
         let http = Client::builder()
             .no_proxy()
+            .tcp_nodelay(true)
             .redirect(reqwest::redirect::Policy::none())
             .default_headers(headers)
             .connect_timeout(Duration::from_secs(5))
@@ -132,11 +134,29 @@ impl Sglang {
         ))
     }
 
-    fn enable_thinking(generation: &Value) -> bool {
-        matches!(
-            generation["reasoning_effort"].as_str(),
-            Some("low" | "medium" | "high")
-        )
+    pub fn parse_thinking(v: &Value) -> (bool, Option<u64>) {
+        if let Some(n) = v.as_u64() {
+            return (n > 0, Some(n));
+        }
+        if let Some(b) = v.as_bool() {
+            return (b, Some(if b { 50 } else { 0 }));
+        }
+        match v.as_str() {
+            Some("low" | "medium" | "high" | "max") => (true, None),
+            Some("none" | "off") => (false, Some(0)),
+            _ => (false, None),
+        }
+    }
+
+    fn chat_template_kwargs(generation: &Value) -> (bool, Value) {
+        let (thinking, budget) = Self::parse_thinking(&generation["reasoning_effort"]);
+        let mut ctk = json!({"enable_thinking": thinking, "thinking": thinking});
+        if thinking {
+            if let Some(b) = budget {
+                ctk["reasoning_effort"] = json!(b);
+            }
+        }
+        (thinking, ctk)
     }
 
     async fn refresh_dp_snapshots_inner(&self) -> Result<()> {
@@ -214,17 +234,24 @@ impl Sglang {
                         snaps[dp].max_pinned_tokens =
                             item["max_pinned_tokens"].as_u64().unwrap_or(0);
                         snaps[dp].total_kv_tokens = item["total_kv_tokens"].as_u64().unwrap_or(0);
-                        let free = item["free_kv_tokens"].as_u64().unwrap_or_else(|| {
-                            let avail = item["available_kv_tokens"].as_u64().unwrap_or(0);
-                            let evict = item["evictable_tokens"].as_u64().unwrap_or(0);
+                        let protected = item["protected_tokens"].as_u64().unwrap_or(0);
+                        let avail = item["available_kv_tokens"].as_u64().unwrap_or(0);
+                        let evict = item["evictable_tokens"].as_u64().unwrap_or(0);
+                        let reported_free = item["free_kv_tokens"].as_u64().unwrap_or_else(|| {
                             if avail > 0 || evict > 0 {
                                 avail.saturating_add(evict)
                             } else {
-                                snaps[dp]
-                                    .total_kv_tokens
-                                    .saturating_sub(item["protected_tokens"].as_u64().unwrap_or(0))
+                                snaps[dp].total_kv_tokens.saturating_sub(protected)
                             }
                         });
+                        let total = snaps[dp].total_kv_tokens;
+                        let free = if total > 0
+                            && avail.saturating_add(evict).saturating_add(protected) < total / 2
+                        {
+                            total.saturating_sub(protected)
+                        } else {
+                            reported_free
+                        };
                         snaps[dp].free_kv_tokens = free;
                     }
                 }
@@ -447,7 +474,8 @@ impl Sglang {
         mut delta: impl FnMut(&str, &str),
     ) -> Result<Completion> {
         let salt = self.cache_salt(epoch, principal)?;
-        let enable_thinking = Self::enable_thinking(generation);
+        let (enable_thinking, ctk) = Self::chat_template_kwargs(generation);
+        let ignore_eos = generation["ignore_eos"].as_bool().unwrap_or(false);
         let tools = crate::tools::declarations(&generation["tools"])?;
         let mut calls = crate::tools::Calls::default();
         let (endpoint, mut body) = if let Some(od) = oasp_delta.filter(|_| self.supports_kv_pin) {
@@ -458,10 +486,13 @@ impl Sglang {
                 "cache_salt": salt,
                 "max_tokens": max,
                 "temperature": 0.0,
-                "chat_template_kwargs": {"enable_thinking": enable_thinking},
+                "chat_template_kwargs": ctk,
                 "stream": true,
                 "stream_options": {"include_usage": true},
             });
+            if ignore_eos {
+                b["ignore_eos"] = json!(true);
+            }
             if let Some(pid) = od.parent_ctx_id {
                 b["parent_ctx_id"] = json!(pid);
                 b["delta_messages"] = json!(od.delta_messages);
@@ -470,6 +501,9 @@ impl Sglang {
             }
             if let Some(ocid) = od.output_ctx_id {
                 b["output_ctx_id"] = json!(ocid);
+                if od.store_prompt_only {
+                    b["store_prompt_only"] = json!(true);
+                }
             }
             if let Some(ttl) = od.pin_ttl_ms {
                 b["pin_ttl_ms"] = json!(ttl);
@@ -482,13 +516,14 @@ impl Sglang {
             }
             ("v1/oasp/chat", b)
         } else {
-            (
-                "v1/chat/completions",
-                json!({"model":self.model,"rid":rid,"cache_salt":salt,
-                    "messages":messages,"max_tokens":max,"temperature":0.0,
-                    "chat_template_kwargs":{"enable_thinking":enable_thinking},
-                    "stream":true,"stream_options":{"include_usage":true}}),
-            )
+            let mut b = json!({"model":self.model,"rid":rid,"cache_salt":salt,
+                "messages":messages,"max_tokens":max,"temperature":0.0,
+                "chat_template_kwargs":ctk,
+                "stream":true,"stream_options":{"include_usage":true}});
+            if ignore_eos {
+                b["ignore_eos"] = json!(true);
+            }
+            ("v1/chat/completions", b)
         };
         if let Some(prio) = priority {
             body["priority"] = json!(prio);

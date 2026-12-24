@@ -2357,8 +2357,17 @@ async def internal_oasp_chat(request: Request):
         else None
     )
 
-    chat_template_kwargs = body.get("chat_template_kwargs") or {}
-    enable_thinking = bool(chat_template_kwargs.get("enable_thinking", False))
+    chat_template_kwargs = dict(body.get("chat_template_kwargs") or {})
+    enable_thinking = bool(
+        chat_template_kwargs.get("enable_thinking", chat_template_kwargs.get("thinking", False))
+    )
+    reasoning_effort_raw = chat_template_kwargs.get("reasoning_effort")
+    reasoning_effort_int = (
+        int(reasoning_effort_raw)
+        if isinstance(reasoning_effort_raw, (int, float))
+        else None
+    )
+    store_prompt_only = bool(body.get("store_prompt_only", False))
     tools = body.get("tools") or []
 
     parent_ctx = _OASP_CTX_STORE.get(parent_ctx_id) if parent_ctx_id else None
@@ -2393,6 +2402,7 @@ async def internal_oasp_chat(request: Request):
                 full_messages,
                 tools=tools or None,
                 enable_thinking=enable_thinking,
+                reasoning_effort=reasoning_effort_int,
                 parent=parent_ctx,
             )
             if used_inc:
@@ -2401,6 +2411,13 @@ async def internal_oasp_chat(request: Request):
             logger.warning("OASP incremental render fallback to serving_chat: %s", exc)
             prompt_ids = None
 
+    ctk_out: dict[str, Any] = {
+        "enable_thinking": enable_thinking,
+        "thinking": enable_thinking,
+    }
+    if reasoning_effort_int is not None and enable_thinking:
+        ctk_out["reasoning_effort"] = reasoning_effort_int
+
     chat_payload: dict[str, Any] = {
         "model": body.get("model") or "default",
         "messages": [{"role": "user", "content": ""}] if prompt_ids is not None else full_messages,
@@ -2408,11 +2425,13 @@ async def internal_oasp_chat(request: Request):
         "temperature": body.get("temperature", 0.0),
         "stream": True,
         "stream_options": {"include_usage": True},
-        "chat_template_kwargs": {"enable_thinking": enable_thinking},
+        "chat_template_kwargs": ctk_out,
         "rid": body.get("rid"),
         "cache_salt": salt or None,
         "routed_dp_rank": target_dp,
     }
+    if body.get("ignore_eos") is not None:
+        chat_payload["ignore_eos"] = bool(body["ignore_eos"])
     if prompt_ids is not None:
         chat_payload["input_ids"] = prompt_ids
     if body.get("priority") is not None:
@@ -2461,7 +2480,7 @@ async def internal_oasp_chat(request: Request):
                         ]
                         if acc_reasoning:
                             assistant_msg["reasoning_content"] = "".join(acc_reasoning)
-                    next_messages = full_messages + [assistant_msg]
+                    next_messages = full_messages if store_prompt_only else (full_messages + [assistant_msg])
                     if output_ctx_id and prompt_ids is not None:
                         _OASP_CTX_STORE.put(
                             _StoredOaspCtx(
@@ -2473,6 +2492,7 @@ async def internal_oasp_chat(request: Request):
                                 enable_thinking=enable_thinking,
                                 prompt_text=prompt_text,
                                 prompt_ids=prompt_ids,
+                                reasoning_effort=reasoning_effort_int,
                             )
                         )
                     eff_pin_ttl = pin_ttl_ms

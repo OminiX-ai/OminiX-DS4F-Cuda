@@ -1,0 +1,220 @@
+{
+  "run_id": "dbac478c",
+  "timestamp_utc": "2026-12-24T12:04:19Z",
+  "python": "3.12.16",
+  "platform": "Linux-6.8.0-155-generic-x86_64-with-glibc2.39",
+  "api_base": "http://127.0.0.1:8000/v1",
+  "oasp_url": "ws://127.0.0.1:18193/v1/oasp/ws",
+  "protocols_requested": [
+    "http",
+    "oasp"
+  ],
+  "gpu_count": 8,
+  "args": {
+    "preset": "standard",
+    "protocol": "both",
+    "api_base": "http://127.0.0.1:8000/v1",
+    "oasp_url": "ws://127.0.0.1:18193/v1/oasp/ws",
+    "api_key": "dev-admin",
+    "model": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+    "trace": "/scratch/merge_cmp_20261224/gaac-baseline/bench/trace/official_trace.jsonl",
+    "manifest": "/scratch/merge_cmp_20261224/gaac-baseline/bench/trace/manifest.json",
+    "no_verify": false,
+    "mode": "sweep",
+    "concurrency": "1,2,4,8,16,32,64",
+    "base_sessions": 16,
+    "start_turn_offset": 8,
+    "turns_per_chain": 3,
+    "min_chains": 16,
+    "max_chains": 64,
+    "speed": 1.0,
+    "no_pause": false,
+    "pace_max_concurrency": 64,
+    "effort_budget": 75,
+    "oasp_pin": true,
+    "oasp_pin_ttl_s": 600.0,
+    "http_cache_salt": false,
+    "flush_cache": true,
+    "slo_ttft_short_s": 2.0,
+    "slo_ttft_long_s": 10.0,
+    "slo_long_prompt_tokens": 8192,
+    "slo_tpot_ms": 50.0,
+    "timeout": 600.0,
+    "rpc_timeout": 30.0,
+    "gpu_count": 8,
+    "out_dir": "/scratch/merge_cmp_20261224/gaac_baseline_runs/official_both",
+    "label": "ominix-ds4f-cuda-dp2",
+    "run_id": null,
+    "save_requests": true,
+    "allow_short_output": false,
+    "apply_pauses": true
+  },
+  "trace_meta": {
+    "event_type": "trace_meta",
+    "schema_version": "gaac-infra-trace/1.0",
+    "trace_id": "official-44-agent-shape-v1",
+    "model_family": "deepseek-v4.1-flash",
+    "reasoning_effort": "medium",
+    "session_count": 44,
+    "turn_count": 2370,
+    "shared_root_tokens": 1114,
+    "root_content_tokens": 1087,
+    "filler_char": "述",
+    "replay_filler_alphabet": "魅叟枭麟麝匾",
+    "prompt_overhead_constants": {
+      "system_and_suffix": 27,
+      "user": 3,
+      "assistant": 1
+    },
+    "materialization": "bench/replay_official.py materializes prompts with deterministic pseudo-random slices of a cyclic buffer over the 6-character alphabet 魅叟枭麟麝匾 (1 token/char, zero BPE merges on DeepSeek-V4.1-Flash; different seed offsets per chain avoid unintended cross-chain prefix sharing). messages[0] = system(slice of root_content_tokens); for turn t use prior user/assistant items plus current user. Token accounting verified exact for 2367/2370 turns (3 context-compaction turns clamped u>=1; max abs delta 165).",
+    "prompt_exact_turns": 2367,
+    "prompt_max_abs_delta_tokens": 165,
+    "u_min": 1,
+    "source_note": "Shape-only official trace from recorded 44-task GAAC baseline HTTP runs; contains token counts/prefix/arrival order only, no prompt or response text.",
+    "pause_note": "Intra-task tool pause derived from recorded task wall_sec minus reference decode at 100.0 tok/s (per-turn .log timestamps unavailable).",
+    "arrival_note": "arrival_s = real recorded arrival offsets with inter-batch idle gaps > 600s collapsed to 5s; recorded_offset_s = unmodified offset from first task start.",
+    "compacted_arrival_span_s": 5706.288,
+    "recorded_batch_span_s": 35886.07,
+    "sha256": "5c617c17bac20e660bafde1f60d78611d78d5d91816243b16ce6d3e0693bd1fa",
+    "bytes": 138416
+  },
+  "preflight": {
+    "http": {
+      "models": {
+        "object": "list",
+        "data": [
+          {
+            "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+            "object": "model",
+            "owned_by": "sglang"
+          }
+        ]
+      },
+      "cache_report": {
+        "supported": false,
+        "second_cached_tokens": 0,
+        "second_prompt_tokens": 11
+      }
+    },
+    "oasp": {
+      "models": {
+        "object": "list",
+        "data": [
+          {
+            "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+            "object": "model",
+            "owned_by": "sglang"
+          }
+        ]
+      },
+      "cache_report": {
+        "supported": false,
+        "second_cached_tokens": 0,
+        "second_prompt_tokens": 11
+      },
+      "oasp_hello": {
+        "accepted_profiles": [
+          "oasp.core.v1"
+        ],
+        "engine_epoch_id": "ep_9bbab954ec13425191a8e619316a2687",
+        "engine_state": {
+          "active_tasks": 0,
+          "dp_size": 2,
+          "engine_epoch_id": "ep_9bbab954ec13425191a8e619316a2687",
+          "implementation": {
+            "backend": "sglang",
+            "dp_routing": "fits_first_dynamic",
+            "kv_managed_by": "sglang",
+            "slots_scope": "gateway_inflight",
+            "tier_migration": false
+          },
+          "max_inflight": 512,
+          "replicas": [
+            {
+              "active_slots": 0,
+              "counters": {
+                "cancellations_total": 0,
+                "reused_tokens_total": 0
+              },
+              "dp_idx": 0,
+              "id": "sglang-dp0",
+              "kv_occupancy": {
+                "free_kv_tokens": 291584,
+                "max_pinned_tokens": 2788032,
+                "pinned_contexts": 0,
+                "pinned_tokens": 0,
+                "total_kv_tokens": 3717376
+              },
+              "max_slots": 256,
+              "models": [
+                "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+              ],
+              "overload": false,
+              "stored_contexts": 0,
+              "waiting_count": 0
+            },
+            {
+              "active_slots": 0,
+              "counters": {
+                "cancellations_total": 0,
+                "reused_tokens_total": 0
+              },
+              "dp_idx": 1,
+              "id": "sglang-dp1",
+              "kv_occupancy": {
+                "free_kv_tokens": 248320,
+                "max_pinned_tokens": 2698560,
+                "pinned_contexts": 0,
+                "pinned_tokens": 0,
+                "total_kv_tokens": 3598080
+              },
+              "max_slots": 256,
+              "models": [
+                "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+              ],
+              "overload": false,
+              "stored_contexts": 0,
+              "waiting_count": 0
+            }
+          ],
+          "ts_ms": 1798114490729
+        },
+        "experimental_features": [
+          "sglang_text",
+          "group_coordination",
+          "pin_leases"
+        ],
+        "limits": {
+          "idempotency_ttl_ms": 900000,
+          "max_class": "interactive",
+          "max_pinned_tokens": 5242880,
+          "max_priority": 255,
+          "replay_capacity_events": 2048,
+          "replay_ttl_ms": 300000
+        },
+        "models": [
+          {
+            "context_window": 262144,
+            "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+            "kv_tiers": [
+              "l1"
+            ],
+            "modality": "llm",
+            "preemption_modes": [],
+            "supports_constraints": []
+          }
+        ],
+        "principal_id": "admin",
+        "protocol": "oasp/1.0-draft",
+        "server": {
+          "name": "ominix-ds4f-cuda",
+          "version": "0.2.0"
+        }
+      }
+    }
+  },
+  "protocols_completed": [
+    "http",
+    "oasp"
+  ]
+}

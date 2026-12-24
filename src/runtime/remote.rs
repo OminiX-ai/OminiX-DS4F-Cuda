@@ -25,13 +25,23 @@ pub(super) fn validate_task(
             g.keys().any(|k| {
                 !matches!(
                     k.as_str(),
-                    "max_output_tokens" | "temperature" | "tools" | "tool_choice" | "reasoning_effort"
+                    "max_output_tokens"
+                        | "temperature"
+                        | "tools"
+                        | "tool_choice"
+                        | "reasoning_effort"
+                        | "ignore_eos"
                 )
             })
         })
-        || p.pointer("/generation/reasoning_effort")
-            .and_then(Value::as_str)
-            .is_some_and(|e| !matches!(e, "none" | "low" | "medium" | "high"))
+        || p.pointer("/generation/reasoning_effort").is_some_and(|e| {
+            !e.is_null()
+                && !e.is_u64()
+                && !e.is_boolean()
+                && !e
+                    .as_str()
+                    .is_some_and(|s| matches!(s, "none" | "off" | "low" | "medium" | "high" | "max"))
+        })
     {
         return Err(RpcError::new(
             -32602,
@@ -137,10 +147,11 @@ impl Runtime {
         };
 
         let resolve_thinking = || -> bool {
-            match p["reasoning_effort"].as_str() {
-                Some("low" | "medium" | "high") => true,
-                Some("none") => false,
-                _ => ctx_enable_thinking,
+            let v = &p["reasoning_effort"];
+            if v.is_null() {
+                ctx_enable_thinking
+            } else {
+                crate::sglang::Sglang::parse_thinking(v).0
             }
         };
 
@@ -197,13 +208,22 @@ impl Runtime {
                 }))
             }
             "ctx.unpin" => {
-                client
-                    .unpin_kv(cid, &principal.id, &self.epoch, home_dp_rank, false)
-                    .await
-                    .map_err(|e| RpcError::new(-32603, format!("SGLang kv unpin: {e}")))?;
+                let needs_remote_unpin = {
+                    let st = self.store.lock().unwrap();
+                    st.contexts
+                        .get(cid)
+                        .is_some_and(|c| c.engine_synced || c.pending_pin_ttl_ms.is_none())
+                };
+                if needs_remote_unpin {
+                    client
+                        .unpin_kv(cid, &principal.id, &self.epoch, home_dp_rank, false)
+                        .await
+                        .map_err(|e| RpcError::new(-32603, format!("SGLang kv unpin: {e}")))?;
+                }
                 let mut st = self.store.lock().unwrap();
                 if let Some(ctx) = st.contexts.get_mut(cid) {
                     ctx.pinned_until = 0;
+                    ctx.pending_pin_ttl_ms = None;
                 }
                 Ok(json!({"ok": true, "ctx_id": cid, "dp_rank": home_dp_rank}))
             }
@@ -320,8 +340,8 @@ impl Runtime {
         if (wants_eager || wants_pin) && !client.supports_kv_pin {
             return Err(RpcError::new(-32602,"SGLang supports logical forks only (none/lazy). Eager warming and pin are unavailable"));
         }
-        if wants_pin && (!wants_eager || p["pin"]["tier"].as_str().is_some_and(|v| v != "l1")) {
-            return Err(RpcError::new(-32602, "fork pin requires eager physical l1"));
+        if wants_pin && p["pin"]["tier"].as_str().is_some_and(|v| v != "l1") {
+            return Err(RpcError::new(-32602, "only physical l1 pin tier is supported"));
         }
         if messages.is_empty() {
             return Err(RpcError::new(-32602, "empty context"));
@@ -335,21 +355,32 @@ impl Runtime {
             crate::tools::declarations(&p["tools"])
                 .map_err(|e| RpcError::new(-32602, e.to_string()))?
         };
-        let count = client
-            .count(&messages, &tools)
-            .await
-            .map_err(|e| RpcError::new(-32603, format!("SGLang tokenize: {e}")))?;
+        let est_chars: usize = messages.iter().map(|m| m.to_string().len()).sum();
+        let est_count = (est_chars / 3).max(1);
+        let count = if wants_eager || est_count > self.settings.context_limit / 2 {
+            client
+                .count(&messages, &tools)
+                .await
+                .map_err(|e| RpcError::new(-32603, format!("SGLang tokenize: {e}")))?
+        } else {
+            est_count
+        };
         if count > self.settings.context_limit {
             return Err(context_error(count, self.settings.context_limit));
         }
         let cid = id("ctx");
-        let (parent_dp, parent_tokens, parent_thinking) = {
+        let (parent_dp, parent_tokens, parent_thinking, parent_synced_anc) = {
             let st = self.store.lock().unwrap();
             let p_info = if let Some(ref parent) = parent {
                 let pc = checked_context(&st, parent, principal)?;
-                (pc.home_dp_rank, pc.token_count, pc.enable_thinking)
+                let anc = if pc.engine_synced {
+                    Some((parent.clone(), pc.messages.len()))
+                } else {
+                    pc.synced_ancestor.clone()
+                };
+                (pc.home_dp_rank, pc.token_count, pc.enable_thinking, anc)
             } else {
-                (None, 0, false)
+                (None, 0, false, None)
             };
             if wants_pin {
                 let now = now_ms();
@@ -365,16 +396,17 @@ impl Runtime {
             }
             p_info
         };
-        let warm_thinking = match p["reasoning_effort"].as_str() {
-            Some("low" | "medium" | "high") => true,
-            Some("none") => false,
-            _ => parent_thinking,
+        let warm_thinking = if p["reasoning_effort"].is_null() {
+            parent_thinking
+        } else {
+            crate::sglang::Sglang::parse_thinking(&p["reasoning_effort"]).0
         };
         let mut cached_tokens: u64 = 0;
         let mut pinned_until: u64 = 0;
         let mut warm_fast_path = false;
         let mut tier = "cold";
         let mut assigned_dp: Option<usize> = parent_dp;
+        let mut pending_pin_ttl: Option<u64> = None;
         if wants_eager {
             let rid = format!("warm_{cid}");
             let pin_ttl = if wants_pin {
@@ -418,6 +450,12 @@ impl Runtime {
                         .unwrap_or_else(|| now_ms() + ttl_ms);
                 }
             }
+        } else if wants_pin {
+            // Defer physical pin on lazy/none fork until the first task.submit(ctx_id) runs inline on /v1/oasp/chat!
+            let ttl_ms = p["pin"]["ttl_ms"].as_u64().unwrap_or(60_000).clamp(1, 600_000);
+            pending_pin_ttl = Some(ttl_ms);
+            pinned_until = now_ms() + ttl_ms;
+            tier = "l1";
         }
         let mut st = self.store.lock().unwrap();
         st.contexts.insert(
@@ -436,6 +474,8 @@ impl Runtime {
                 enable_thinking: warm_thinking,
                 last_rid: None,
                 engine_synced: wants_eager,
+                synced_ancestor: if wants_eager { None } else { parent_synced_anc },
+                pending_pin_ttl_ms: pending_pin_ttl,
             },
         );
         let replica_id = assigned_dp
@@ -463,13 +503,14 @@ impl Runtime {
                 parent_tokens,
                 parent_pinned,
                 keep_ctx,
+                input_ctx_for_drop,
                 pin_ttl,
                 tool_wait_ttl,
             ) = {
                 let mut st = rt.store.lock().unwrap();
                 emit(&mut st, &tid, json!({"type":"task.queued"}), capacity);
                 let t = &st.tasks[&tid];
-                let (p_dp, p_toks, p_msg_len, p_pinned, p_synced) = t
+                let (p_dp, p_toks, p_msg_len, p_pinned, p_synced, p_anc, p_pending_pin) = t
                     .parent
                     .as_ref()
                     .and_then(|pid| st.contexts.get(pid))
@@ -478,17 +519,20 @@ impl Runtime {
                             c.home_dp_rank,
                             c.token_count,
                             c.messages.len(),
-                            c.pinned_until > 0,
+                            c.pinned_until > 0 && c.engine_synced,
                             c.engine_synced,
+                            c.synced_ancestor.clone(),
+                            c.pending_pin_ttl_ms,
                         )
                     })
-                    .unwrap_or((None, 0, 0, false, false));
-                let delta_msgs = if p_synced && p_msg_len > 0 && p_msg_len <= t.messages.len() {
-                    t.messages[p_msg_len..].to_vec()
+                    .unwrap_or((None, 0, 0, false, false, None, None));
+                let (synced_parent_id, delta_msgs) = if p_synced && p_msg_len > 0 && p_msg_len <= t.messages.len() {
+                    (t.parent.clone(), t.messages[p_msg_len..].to_vec())
+                } else if let Some((anc_id, anc_len)) = p_anc.filter(|(_, l)| *l > 0 && *l <= t.messages.len()) {
+                    (Some(anc_id), t.messages[anc_len..].to_vec())
                 } else {
-                    t.messages.clone()
+                    (None, t.messages.clone())
                 };
-                let synced_parent_id = if p_synced { t.parent.clone() } else { None };
                 let keep = t
                     .params
                     .pointer("/cache/on_complete")
@@ -498,12 +542,14 @@ impl Runtime {
                     .params
                     .pointer("/cache/pin_ttl_ms")
                     .and_then(Value::as_u64)
-                    .filter(|v| *v > 0);
+                    .filter(|v| *v > 0)
+                    .or(p_pending_pin);
                 let tool_wait_ttl = t
                     .params
                     .pointer("/cache/pin_on_tool_calls_ttl_ms")
                     .and_then(Value::as_u64)
                     .filter(|v| *v > 0);
+                let input_ctx_for_drop = if !keep { t.parent.clone() } else { None };
                 (
                     t.cancel.subscribe(),
                     t.messages.clone(),
@@ -518,14 +564,19 @@ impl Runtime {
                     synced_parent_id,
                     p_dp,
                     p_toks,
-                    p_pinned,
+                    p_pinned && keep,
                     keep,
+                    input_ctx_for_drop,
                     pin_ttl,
                     tool_wait_ttl,
                 )
             };
-            // Pre-allocate output_ctx_id so engine `/v1/oasp/chat` can store & pin atomically in <1ms!
-            let pre_ctx_id = if keep_ctx { Some(id("ctx")) } else { None };
+            // Pre-allocate output_ctx_id (or reuse input ctx_id with store_prompt_only when on_complete="drop")
+            let (pre_ctx_id, store_prompt_only) = if keep_ctx {
+                (Some(id("ctx")), false)
+            } else {
+                (input_ctx_for_drop.clone(), true)
+            };
             // Approximate prompt tokens from serialized message length (~4 chars/token) for fits-first check
             let est_chars: usize = messages
                 .iter()
@@ -544,6 +595,7 @@ impl Runtime {
                         parent_ctx_id: parent_id.as_deref(),
                         delta_messages: &delta_messages,
                         output_ctx_id: pre_ctx_id.as_deref(),
+                        store_prompt_only,
                         pin_ttl_ms: pin_ttl,
                         pin_on_tool_calls_ttl_ms: tool_wait_ttl,
                         unpin_ctx_id: if parent_pinned {
@@ -666,10 +718,10 @@ impl Runtime {
                             .as_array()
                             .cloned()
                             .unwrap_or_default();
-                        let enable_thinking = matches!(
-                            t.params.pointer("/generation/reasoning_effort").and_then(Value::as_str),
-                            Some("low" | "medium" | "high")
-                        );
+                        let enable_thinking = crate::sglang::Sglang::parse_thinking(
+                            &t.params["generation"]["reasoning_effort"],
+                        )
+                        .0;
                         let parent_pinned = t.parent.as_ref().and_then(|pid| {
                             st.contexts
                                 .get(pid)
@@ -742,6 +794,8 @@ impl Runtime {
                             enable_thinking,
                             last_rid: Some(tid.to_owned()),
                             engine_synced: inline_handled,
+                            synced_ancestor: None,
+                            pending_pin_ttl_ms: None,
                         };
                         st.contexts.insert(cid.clone(), c);
                         if let Some(pid) = clear_parent_pin {
@@ -751,6 +805,28 @@ impl Runtime {
                         }
                         Some(cid)
                     } else {
+                        // on_complete == "drop" (e.g. gaac-baseline replay_official.py pattern):
+                        // Record home_dp_rank + engine_synced on the input ctx_id so subsequent ctx.fork(parent=input_cid)
+                        // stays 100% sticky on the exact DP rank and hits incremental delta tokenization!
+                        if let Some(input_cid) = t.parent.clone() {
+                            if let Some(ictx) = st.contexts.get_mut(&input_cid) {
+                                ictx.home_dp_rank = Some(routed_dp);
+                                ictx.token_count = tokens as usize;
+                                ictx.last_rid = Some(tid.to_owned());
+                                if inline_handled {
+                                    ictx.engine_synced = true;
+                                    ictx.synced_ancestor = None;
+                                    ictx.pending_pin_ttl_ms = None;
+                                    if let Some(ref ip) = inline_pin {
+                                        if ip["pinned"].as_bool() == Some(true) {
+                                            ictx.pinned_until = ip["pinned_until_ms"]
+                                                .as_u64()
+                                                .unwrap_or_else(|| now_ms() + pin_ttl.unwrap_or(60_000));
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         None
                     };
                     for item in output.iter().filter(|item| item["type"] == "function_call") {
@@ -767,6 +843,7 @@ impl Runtime {
                     });
                     json!({"type":"task.completed","usage":usage,"output_ctx_id":ctx,
                         "dp_rank":routed_dp,"replica_id":format!("sglang-dp{routed_dp}"),
+                        "finish_reason":completion.reason,
                         "cache_retention":retention_val,
                         "status":if completion.reason=="length"{"incomplete"}else{"completed"},
                         "output":output})

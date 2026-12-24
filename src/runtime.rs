@@ -122,6 +122,8 @@ struct Context {
     enable_thinking: bool,
     last_rid: Option<String>,
     engine_synced: bool,
+    synced_ancestor: Option<(String, usize)>,
+    pending_pin_ttl_ms: Option<u64>,
 }
 struct Subscriber {
     out: Out,
@@ -737,6 +739,8 @@ impl Runtime {
                     enable_thinking: false,
                     last_rid: None,
                     engine_synced: false,
+                    synced_ancestor: None,
+                    pending_pin_ttl_ms: None,
                 },
             );
         }
@@ -844,7 +848,7 @@ impl Runtime {
                     for k in &drops {
                         if let Some(x) = st.contexts.remove(k) {
                             freed += x.token_count;
-                            if self.is_remote() && x.pinned_until > 0 {
+                            if self.is_remote() && (x.pinned_until > 0 || x.engine_synced) {
                                 remote_unpins.push((k.clone(), x.owner, x.home_dp_rank));
                             }
                         }
@@ -1762,6 +1766,8 @@ fn finish(
                     enable_thinking: false,
                     last_rid: None,
                     engine_synced: false,
+                    synced_ancestor: None,
+                    pending_pin_ttl_ms: None,
                 },
             );
             Some(cid)

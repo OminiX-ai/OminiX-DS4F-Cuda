@@ -1,0 +1,28 @@
+{
+  "trials": [
+    {
+      "trial": 1,
+      "prompt_tokens": 127954,
+      "cached_tokens": 0,
+      "ttft_s": 6.7769,
+      "e2e_s": 6.8553
+    },
+    {
+      "trial": 2,
+      "prompt_tokens": 127954,
+      "cached_tokens": 0,
+      "ttft_s": 6.5391,
+      "e2e_s": 6.6065
+    },
+    {
+      "trial": 3,
+      "prompt_tokens": 127954,
+      "cached_tokens": 0,
+      "ttft_s": 6.755,
+      "e2e_s": 6.8333
+    }
+  ],
+  "median_ttft_s": 6.755,
+  "min_ttft_s": 6.5391,
+  "max_ttft_s": 6.7769
+}

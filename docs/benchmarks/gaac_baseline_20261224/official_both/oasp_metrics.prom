@@ -1,0 +1,26 @@
+# TYPE ominix_pinned_kv_tokens gauge
+ominix_pinned_kv_tokens 0
+# TYPE ominix_pinned_contexts gauge
+ominix_pinned_contexts 0
+# TYPE ominix_protected_kv_tokens gauge
+ominix_protected_kv_tokens 0
+# TYPE ominix_evictable_kv_tokens gauge
+ominix_evictable_kv_tokens 2951680
+# TYPE ominix_total_kv_tokens gauge
+ominix_total_kv_tokens 7315456
+# TYPE ominix_oasp_warm_requests_total counter
+ominix_oasp_warm_requests_total 0
+# TYPE ominix_oasp_warm_fast_path_total counter
+ominix_oasp_warm_fast_path_total 0
+# TYPE ominix_oasp_pin_requests_total counter
+ominix_oasp_pin_requests_total 0
+# TYPE ominix_oasp_unpin_requests_total counter
+ominix_oasp_unpin_requests_total 1448
+# TYPE ominix_oasp_chat_requests_total counter
+ominix_oasp_chat_requests_total 544
+# TYPE ominix_oasp_chat_incremental_tok_hits_total counter
+ominix_oasp_chat_incremental_tok_hits_total 360
+# TYPE ominix_oasp_chat_inline_pins_total counter
+ominix_oasp_chat_inline_pins_total 544
+# TYPE ominix_oasp_stored_contexts gauge
+ominix_oasp_stored_contexts 0

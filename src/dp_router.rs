@@ -129,9 +129,10 @@ impl DpRouter {
         let loads: Vec<usize> = (0..self.dp_size)
             .map(|d| {
                 let s = &replicas[d];
-                s.running
-                    .saturating_add(s.waiting)
-                    .saturating_add(self.inflight[d].load(Ordering::Relaxed))
+                let local = self.inflight[d].load(Ordering::Relaxed);
+                // Avoid double-counting gateway-admitted requests already reported in SGLang's
+                // running counter; take max(running, local_inflight) + waiting.
+                s.running.max(local).saturating_add(s.waiting)
             })
             .collect();
         let min_load = loads.iter().copied().min().unwrap_or(0);
@@ -150,7 +151,18 @@ impl DpRouter {
         };
 
         if let Some(p) = preferred_dp.filter(|&p| p < self.dp_size) {
-            let sticky_slack = if cached_prefix_tokens >= 512 { 4 } else { 2 };
+            // Fits-First strict affinity for long warm agent histories (>=16K cached tokens):
+            // re-prefilling 16K-64K tokens on another DP rank costs 1.5-5s and triggers
+            // ping-pong thrashing under transient burst skew, so stay sticky whenever KV fits.
+            let sticky_slack = if cached_prefix_tokens >= 16_384 {
+                usize::MAX / 4
+            } else if cached_prefix_tokens >= 4_096 {
+                if self.dp_size <= 2 { 64 } else { 8 }
+            } else if cached_prefix_tokens >= 512 {
+                4
+            } else {
+                2
+            };
             if fits(p) && loads[p] <= min_load.saturating_add(sticky_slack) {
                 return p;
             }
@@ -336,5 +348,24 @@ mod tests {
             leases.push(router.acquire_lease(dp));
         }
         assert_eq!(counts, [4, 4]);
+    }
+
+    #[test]
+    fn long_warm_prefix_stays_sticky_under_high_concurrency_skew() {
+        let router = DpRouter::new(2);
+        let mut snaps = uniform_snaps(2, 3_700_000, 1_500_000);
+        snaps[0].running = 22;
+        snaps[1].running = 16;
+        router.update_snapshots(snaps);
+        let mut leases = Vec::new();
+        for _ in 0..22 {
+            leases.push(router.acquire_lease(0));
+        }
+        for _ in 0..16 {
+            leases.push(router.acquire_lease(1));
+        }
+        // 30K warm prefix on DP0 with transient +6 load skew must NOT migrate and thrash KV cache
+        let dp = router.select_target_dp(Some(0), 32_000, 30_000);
+        assert_eq!(dp, 0, "30K warm continuation must stay sticky on DP0");
     }
 }

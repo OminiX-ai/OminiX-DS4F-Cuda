@@ -216,6 +216,83 @@ python3 scripts/launch_unified_ds4f.py --mode perf --with-oasp-gateway
 
 ---
 
+## 🎯 GAAC Official Baseline (`gaac-org/gaac-baseline`) Integration & Results
+
+`OminiX-DS4F-Cuda` natively supports the official [gaac-org/gaac-baseline](https://github.com/gaac-org/gaac-baseline) trace replay harness (`bench.sh` / `bench/replay_official.py`) over both **OpenAI HTTP** (`sgl-router :8000`) and **Native OASP v3 WebSocket** (`ws://127.0.0.1:18193/v1/oasp/ws`), including `ignore_eos=True`, integer `reasoning_effort` budgets (`75`), deferred inline HBM pinning on `ctx.fork(warm="none", pin=...)`, `on_complete="drop"` multi-turn DP stickiness + incremental delta tokenization, `TCP_NODELAY` WebSocket/HTTP transport, and `finish_reason` reporting.
+
+### How to Run `gaac-baseline` Against `OminiX-DS4F-Cuda`
+
+```bash
+# 1. Start the best unified 8-GPU stack (Dual-NUMA DP2/TP4/EP4 + sgl-router + Rust OASP v3 gateway)
+bash scripts/ominix-cuda-ctl.sh start throughput
+
+# 2. Run official C=1..64 HTTP vs Native OASP v3 trace replay (--max-chains 64 is required for C=64)
+cd /path/to/gaac-baseline
+./bench.sh \
+  --protocol both \
+  --api-base http://127.0.0.1:8000/v1 \
+  --oasp-url ws://127.0.0.1:18193/v1/oasp/ws \
+  --api-key dev-admin \
+  --model deepseek-ai/DeepSeek-V4.1-Flash-1214 \
+  --concurrency 1,2,4,8,16,32,64 \
+  --max-chains 64 \
+  --gpu-count 8 \
+  --label ominix-ds4f-cuda-dp2 \
+  --out-dir bench-runs/ominix-dp2-both
+```
+
+### Official Infra Scoreboard (8× SM120, `throughput` `DP2 / TP4 / EP4`, 2026-12-24)
+
+Measured on the frozen `official-44-agent-shape-v1` trace (`base_sessions=16`, `start_turn_offset=8`, `turns_per_chain=3`, `--max-chains 64`, `ignore_eos=True`, `reasoning_effort=75`, `0` failed requests, `0` short outputs):
+
+#### 1. `gaac-baseline` README Infra Scoreboard Mapping (`二、推理性能 infra`)
+
+| Metric (`gaac-baseline` Scoreboard) | OpenAI HTTP (`sgl-router`) | Native OASP v3 (`--oasp-pin`) | Native OASP v3 (`--no-oasp-pin` @ C=32/64) |
+|---|---:|---:|---:|
+| **64-Concurrency Output Throughput (`out_tok/s`)** | **922.8** | 855.0 (`v3`) / 771.2 (`v2`) | **904.4** |
+| **Per-GPU Throughput (`out_tok/s / 8 GPUs`)** | **115.3** | 106.9 (`v3`) / 96.4 (`v2`) | **113.1** |
+| **32-Concurrency Output Throughput (`out_tok/s`)** | 609.5 | **794.4 (+30.3%)** | **789.2 (+29.5%)** |
+| **16-Concurrency Output Throughput (`out_tok/s`)** | **583.1** | 531.6 (595.2 pre-fix) | — |
+| **Single-Stream (`C=1`) Throughput (`out_tok/s`)** | 213.6 | **223.0 (+4.4%)** | — |
+| **64-Concurrency TTFT P50 / P95** | **0.51 s / 33.23 s** | 4.48 s / 35.12 s* | **0.54 s / 35.83 s** |
+| **64-Concurrency TPOT P50** | 39.8 ms | **26.6–29.6 ms (-25.6%~-33.2%)** | 42.6 ms |
+| **128K-Token Input Cold TTFT (3-trial median)** | **6.76 s** (min `6.54 s`, `127,954` tok) | — | — |
+| **1M-Token Input TTFT** | N/A (`--context-length 262144`) | N/A | N/A |
+| **Cache Hit Rate (`KV hit`, C=1..32 / C=64)** | 63.93%–64.07% / **64.14%** | 63.93%–63.16% / 51.48%* | **63.60%** (C=32) / **63.15%** (C=64) |
+| **Request Success Rate / Short Output Ratio** | **100.0% / 0.0%** (`528/528`) | **100.0% / 0.0%** (`528/528`) | **100.0% / 0.0%** (`288/288`) |
+| **C=1 → C=16 → C=32 → C=64 Scaling (0 timeouts)** | 213.6 → 583.1 → 609.5 → 922.8 | 223.0 → 531.6 → **794.4** → 855.0 | … → **789.2** → **904.4** |
+| **Output per GPU·hour (`tok/GPU·h` @ C=64)** | **415,256** (~10.21 tasks/GPU·h†) | 384,762 (~9.46 tasks/GPU·h†) | **406,990** (~10.01 tasks/GPU·h†) |
+
+<sub>*See Known Issues below for the exact root cause of the C=64 `--oasp-pin` KV-hit drop (SWA `window_128` lock contention). †Estimated equivalent tasks/GPU·h = `tok/GPU·h ÷ 40,666` avg output tokens/task from `gaac-baseline`. Quality scores (`一、质量`) require `octos` CLI + external judge not included in `gaac-baseline`.</sub>
+
+#### 2. Full Concurrency Breakdown (`C=1..64`, HTTP vs Native OASP v3)
+
+| Concurrency | HTTP `out_tok/s` | OASP v3 `out_tok/s` | Δ Throughput | HTTP TTFT P50 | OASP v3 TTFT P50 | HTTP KV Hit | OASP v3 KV Hit |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| **C=1** | 213.6 | **223.0** | **+4.4%** | 296.6 ms | **237.1 ms (-20.1%)** | 64.07% | 63.93% |
+| **C=2** | **412.3** | 403.3 | -2.2% | 309.2 ms | **257.0 ms (-16.9%)** | 63.93% | 63.93% |
+| **C=4** | **388.8** | 372.6 (475.0 r1) | -4.2% | 326.6 ms | **287.6 ms (-11.9%)** | 63.93% | 63.93% |
+| **C=8** | 549.3 | **578.8** | **+5.4%** | 379.6 ms | **291.7 ms (-23.2%)** | 63.93% | 63.93% |
+| **C=16** | **583.1** | 531.6 (595.2 r1) | -8.8% | 435.7 ms | **377.7 ms (-13.3%)** | 63.93% | 63.93% |
+| **C=32** | 609.5 | **794.4** (`789.2` no-pin) | **+30.3%** | 417.1 ms | 759.2 ms (**445.7 ms** no-pin) | 64.07% | 63.16% (**63.60%** no-pin) |
+| **C=64** | **922.8** | 855.0 (`904.4` no-pin) | -7.3% (`-2.0%` no-pin) | **506.4 ms** | 4,479.7 ms* (**543.6 ms** no-pin) | **64.14%** | 51.48%* (**63.15%** no-pin) |
+
+- **OASP Engine Health Counters (across all 1,792 live OASP turns)**: `ominix_oasp_chat_incremental_tok_hits_total = 1,192 / 1,192` (**100.0%** exact incremental delta tokenization on Turn 9/10 continuations), `ominix_oasp_chat_inline_pins_total = 1,792 / 1,792` (**100.0%** atomic inline pinning, `0` slow fallback HTTP pins), post-cleanup `active_pins = 0`, `stored_contexts = 0` (**0 leaks**).
+
+### Known Issues & Follow-up Fixes (Tracked for Next Iteration)
+
+1. **`C=64` OASP Physical Pinning SWA (`window_128`) Lock Contention (Root Cause Confirmed)**:
+   - **Symptom**: On DeepSeek-V4.1-Flash (hybrid SWA + Full Attention), running `gaac-baseline` at `C=64` with `--oasp-pin` drops `KV hit` from `63.15%` (`--no-oasp-pin`) to `50.97%`–`51.48%` and raises TTFT P50 from `543.6 ms` to `4,479.7 ms`. Disabling only pinning (`--no-oasp-pin`) immediately restores `KV hit = 63.15%`, `TTFT P50 = 543.6 ms`, and `904.4 tok/s`.
+   - **Root Cause**: `KvPinManager.pin()` calls `UnifiedRadixCache.lock(last_node)`, which locks **both** the 3.7M-token Full-Attention KV pool and the much smaller 205K-token SWA `window_128` sliding-window pool. At `C=64` (32 concurrently pinned chains per DP rank), locked SWA pages pressure the 205K `window_128` pool and force SWA eviction/miss on freshly unpinned Turn 9/10 transitions.
+   - **Planned Fix**: Immediately call `cache.release_swa(lock_handle)` after `cache.lock(last_node)` in `sglang-opt/python/sglang/srt/mem_cache/kv_pin_manager.py` (using `UnifiedRadixCache.release_swa()` in `unified_radix_cache.py:1721`) so OASP physical pins protect Full-Attention KV while leaving the SWA sliding window evictable.
+2. **High-Concurrency Prefill Chunk Size & `dp8` Topology Evaluation on `gaac-baseline`**:
+   - On `gaac-baseline`'s multi-session trace (16–64 distinct 26K–66K sessions, ~36% cold prefill per turn), `throughput` (`DP2/TP4/EP4`) currently defaults to `--chunked-prefill-size 8192` and `--context-length 262144` (`128K TTFT = 6.76 s`, 1M TTFT not enabled).
+   - **Planned Follow-up**: After landing the `release_swa()` fix, benchmark `dp2` with `--chunked-prefill-size 32768/65536` and `dp8` (`DP8/TP1/EP8`, CakeMix 266M KV) on `gaac-baseline` `C=1..64`, plus a `--context-length 1048576` run for 1M-token TTFT.
+3. **End-to-End Agent Quality (`一、质量 quality`)**:
+   - Local replay covers all infra metrics (`二、推理性能`); quality scoring over the 9 public tasks requires installing `octos` CLI + `python-pptx` and running external LLM judging (not bundled in `gaac-baseline`).
+
+---
+
 ## 📁 Repository Structure
 
 ```text
@@ -242,6 +319,7 @@ OminiX-ds4f-Cuda/
 
 ## 📚 Documentation & Reports
 
+- **GAAC Official Baseline (`gaac-org/gaac-baseline`) Evaluation Report (2026-12-24)**: [docs/benchmarks/GAAC_BASELINE_EVALUATION_REPORT.md](docs/benchmarks/GAAC_BASELINE_EVALUATION_REPORT.md) · [Raw JSONs/CSVs/SVGs](docs/benchmarks/gaac_baseline_20261224/)
 - **Dynamic Multi-Rank OASP v3 & Multi-Topology Report (2026-12-24)**: [docs/benchmarks/OASP_DYNAMIC_ROUTING_AND_TOPOLOGY_REPORT.md](docs/benchmarks/OASP_DYNAMIC_ROUTING_AND_TOPOLOGY_REPORT.md) · [Raw JSONs](docs/benchmarks/oasp_v3_topology_20261224/)
 - **3-Way Merge Benchmark Report (2026-12-24)**: [docs/benchmarks/PHASE5_CAKEMIX_OASP_MERGE_REPORT.md](docs/benchmarks/PHASE5_CAKEMIX_OASP_MERGE_REPORT.md) · [Raw JSONs](docs/benchmarks/phase5_cakemix_oasp_20261224/)
 - **Architecture Guide**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
