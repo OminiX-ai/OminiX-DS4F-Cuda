@@ -1,158 +1,226 @@
+<div align="center">
+
 # OminiX DS4F CUDA
 
-High-performance NVIDIA Blackwell (`SM120`) CUDA inference engine and native Rust **OASP (`oasp/1.0-draft`)** gateway for **`DeepSeek-V4.1-Flash-1214`** (`285.50 GiB` GPU weights + `188.83 GiB` CPU-offloaded Engram, 40 target layers + DSpark MTP, 384 FP4 routed experts) on **8× NVIDIA RTX PRO 6000 Blackwell Max-Q** (`96 GiB/GPU`, dual-socket PCIe Gen5, `1.0 TiB` host RAM).
+**Unified High-Performance NVIDIA Blackwell (`SM120`) Inference Engine & Native Rust OASP (`oasp/1.0-draft`) Gateway for `DeepSeek-V4.1-Flash-1214`**
 
-The NVIDIA CUDA counterpart to [OminiX-ds4f-ascend](https://github.com/OminiX-ai/OminiX-ds4f-ascend) (8× Huawei Ascend 910B1) and [OminiX-ds4f-cluster](https://github.com/OminiX-ai/OminiX-ds4f-cluster) (Apple Silicon MLX/Metal).
+[![Hardware](https://img.shields.io/badge/GPU-8%C3%97%20RTX%20PRO%206000%20Blackwell%20(SM120)-76b900?style=flat-square&logo=nvidia)](docs/ARCHITECTURE.md)
+[![Model](https://img.shields.io/badge/Model-DeepSeek--V4.1--Flash--1214%20(262K)-38bdf8?style=flat-square)](configs/models/1214.json)
+[![Protocol](https://img.shields.io/badge/Protocol-OpenAI%20%2B%20OASP%201.0--draft-818cf8?style=flat-square)](src/)
+[![GSM8K](https://img.shields.io/badge/GSM8K%20(n%3D200)-99.5%25-10b981?style=flat-square)](docs/benchmarks/PHASE5_CAKEMIX_OASP_MERGE_REPORT.md)
+[![KV Pool](https://img.shields.io/badge/DP8%20HBM%20KV%20Pool-266.05M%20Tokens-f59e0b?style=flat-square)](docs/benchmarks/PHASE5_CAKEMIX_OASP_MERGE_REPORT.md)
+[![License](https://img.shields.io/badge/License-MIT%20%2F%20Apache--2.0-blue?style=flat-square)](LICENSE-MIT)
 
-- **Architecture guide:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- **Phase 5 + Real CakeMix + OASP 3-Way Merge Benchmark Report (2026-12-24):** [docs/benchmarks/PHASE5_CAKEMIX_OASP_MERGE_REPORT.md](docs/benchmarks/PHASE5_CAKEMIX_OASP_MERGE_REPORT.md)
-  - **Raw 3-Way Same-Config 8-GPU JSONs (`maolin_p5` vs `ominix_orig` vs `merged`):** [docs/benchmarks/phase5_cakemix_oasp_20261224/](docs/benchmarks/phase5_cakemix_oasp_20261224/)
-- **Historical 3-Way Integration Guide (P0–P3):** [docs/benchmarks/THREE_WAY_INTEGRATION_README.md](docs/benchmarks/THREE_WAY_INTEGRATION_README.md)
-  - **Raw 3-Way + P0 8-GPU Benchmark JSONs (10 arms):** [docs/benchmarks/three_way_20261222/](docs/benchmarks/three_way_20261222/)
-- **Historical Phase 1–6 Optimization Report (Ranked by Measured Gain):** [docs/benchmarks/FINAL_OPTIMIZATION_REPORT.md](docs/benchmarks/FINAL_OPTIMIZATION_REPORT.md)
-  - **Raw 8-GPU Benchmark JSONs:** [3-Pair Engine Acceptance](docs/benchmarks/phase5_3pair_acceptance_8gpu_20261221.json) · [OASP A/B Thinking-ON (`low`)](docs/benchmarks/oasp_kv_pressure_8gpu_thinking_low_20261221.json) · [OASP A/B Thinking-OFF](docs/benchmarks/oasp_kv_pressure_8gpu_20261221.json) · [Priority & `/metrics`](docs/benchmarks/phase4_oasp_priority_metrics_8gpu_20261221.json) · [8-GPU Hierarchical Sparse RS](docs/benchmarks/phase6_step1_hier_rs_8gpu_20261222.json)
-- **ADRs:**
-  - [ADR-0001: SM120 Dual-Socket PCIe Safety & P0 Correctness Fixes](docs/adr/ADR-0001-sm120-hardware-safety-and-p0-fixes.md)
-  - [ADR-0002: Card-Agnostic SM120 Kernels, Engram CUDA VMM & OASP Physical KV Pinning](docs/adr/ADR-0002-card-agnostic-sm120-kernels-engram-vmm-and-oasp-kv-pin.md)
-- **Standalone Operator Library:** [OminiX-Cuda-ops](https://github.com/OminiX-ai/OminiX-Cuda-ops)
+[Highlights](#-highlights) • [Architecture](#-architecture) • [Benchmarks](#-benchmarks-8-rtx-pro-6000-blackwell-max-q) • [Optimizations](#-key-optimizations) • [Quick Start](#-quick-start) • [Repository Structure](#-repository-structure) • [Documentation](#-documentation--reports)
+
+</div>
 
 ---
 
-## Benchmarks (8× NVIDIA RTX PRO 6000 Blackwell Max-Q)
+**OminiX DS4F CUDA** is a unified, production-hardened inference stack for **`DeepSeek-V4.1-Flash-1214`** (`285.50 GiB` GPU weights + `188.83 GiB` CPU-offloaded Engram, 40 MLA/SWA layers + DSpark MTP, 384 MXFP4 routed experts, `262,144` full context) on **8× NVIDIA RTX PRO 6000 Blackwell Max-Q** (`96 GiB GDDR7/GPU`, dual-socket PCIe Gen5 without NVLink, `1.0 TiB` host RAM).
 
-All measurements enforce `NCCL_P2P_LEVEL=NODE`, `NCCL_IB_DISABLE=1`, `--context-length 262144`, and exclusive 8-GPU idle checks before launch and after teardown.
+It merges the complete **Phase 4 + Real CakeMix + Phase 5 SM120 kernel/communication stack** with the **OminiX Native Rust OASP (`oasp/1.0-draft`) Gateway**, **engine-level physical KV cache pinning**, **upstream HiCache L2 fixes**, and **dual DP8/TP8 serving modes** into a single codebase.
 
-### 0. Unified 3-Way Merged Champion (`OminiX DS4F CUDA`, P0–P3 + Final Verified)
+> Sibling OminiX platforms: [OminiX-Cuda-ops](https://github.com/OminiX-ai/OminiX-Cuda-ops) (standalone SM120 CUDA/Triton ops) · [OminiX-ds4f-ascend](https://github.com/OminiX-ai/OminiX-ds4f-ascend) (8× Ascend 910B1) · [OminiX-ds4f-cluster](https://github.com/OminiX-ai/OminiX-ds4f-cluster) (Apple Silicon MLX/Metal)
 
-Single unified codebase combining **`maolin Phase 3`** (zero-NCCL PCIe/SHM hierarchical comm + DMA overlap), **`kamico`** fast-boot/control flags, **Official SGLang `#53503` + `#55624` + `#55118` (SM120 FA4 `ldmatrix`) + `#54412` (Engram `preadv`) + `#60529/#59194/#56180` KV/HiCache fixes**, **`maolin 0002` SWA `#gate-lost-token` counter**, **`--enable-dynamic-chunking`**, **`--radix-eviction-policy priority`**, **`maolin PR #1`** SM120 FP8 block GEMV (auto-enabled in `--mode tp8`), and **native Rust OASP L1 physical KV pinning** (fixed across all 8 DP ranks via `get_parallel().dp_rank`). See [THREE_WAY_INTEGRATION_README.md](docs/benchmarks/THREE_WAY_INTEGRATION_README.md) for all 21 raw 8-GPU benchmark arms, KV Cache 10× post-churn TTFT results, config recipes, and avoidance rules.
+---
 
-| Arm / Profile | Cold Boot | `C=1` (`TPOT`) | `C=16` | `C=64` | `C=128` (`TPOT`) | `C=256` | `32K` TTFT (`/u`) | `18K C=32` | KV Churn / OASP / Burst |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `kamico` (stock DP8) | 362.1 s | 54.7 (`7.82 ms`) | 370.5 | 849.2 | 963.6 (`52.61 ms`) | 1,057.0 | 16.33 s (`164.9`) | 531.2 | — |
-| `maolin` (Phase 3 DP8) | 726.1 s | 116.1 (`4.86 ms`) | 341.2 | 1,231.5 | 1,403.3 (`32.82 ms`) | 2,151.2 | 12.48 s (`224.2`) | 739.9 | L0 (no pin) |
-| **`Merged DP8 + OASP` (Final Default)** | **350.1 s** (-52%) | 120.9 (**`4.06 ms`**) | **437.9** (`5.39 ms`) | **1,512.3** (`8.92 ms`) | **2,028.9** (`12.64 ms`) | **2,368.3** | 11.89 s (`221.4`) | **1,066.3** | **`10.0×` post-churn TTFT (`99.2%` hit) · `35×` warm · `192/192` burst `4,711 tok/s` · 0 leaks** |
-| **`Merged TP8 + PR#1 + OASP` (`C≤16`)** | 514.1 s | **154.4** (**`3.70 ms`**) | **440.4** | 707.2 | 359.0 (`232.08 ms`) | — | **7.16 s** (**`270.4`**) | 473.4 | **`30.24×` (`19.1 ms`) / `2.78×` prio / 0 leaks** |
+## ✨ Highlights
 
-> **One-command unified launch:** `python3 scripts/launch_unified_ds4f.py --mode dp8 --with-router --with-oasp-gateway` (default champion; pass `--mode tp8` for `C≤16` ultra-low-latency).
+- **Real CakeMix Mixed KV (`V41` + `V41_FP4`)**: Native SM120 footer `V41` (`528 B`) + lossless `V41_FP4` (`288 B`) secondary KV decoding expands per-replica HBM KV capacity from `18.07M` to **`33.26M` tokens (`+84.1%`, `266.05M` total across DP8)** with `0` OOMs.
+- **Zero-NCCL Phase 4 Dual-CE Hierarchical NUMA Comm**: 4-GPU intra-NUMA sparse PCIe-IPC + 2-rank cross-NUMA pinned `/dev/shm` with Dual-CE DMA overlap, 4-way striped solo/skew prefill, and 64-bit packed SHM AllGather — delivering **`+14.28%` All-22 geomean speedup** over our prior Phase 3 stack (`2,811.5 tok/s` at `C=128`, `4,896.4 tok/s` at `C=384`).
+- **Native Rust OASP (`oasp/1.0-draft`) Gateway + Physical KV Pinning**: Engine-integrated `KvPinManager` locks `UnifiedRadixCache` pages across all 8 DP replicas (`199.54M` pinnable tokens) with **`68.29×` `warm_only` fast-path (`258.12 ms → 3.78 ms`, 0 GPU compute)**, **`99.9%` prefix hit rate**, **`0` leaked pins**, and zero hot-path overhead for standard OpenAI requests.
+- **Verified Quality & Speculative Fidelity**: Incorporates `#55624` (V4.1 FP8 KV `amax` floor `114 → 105`), `#53503` (inline PTX packed FP4 indexer), `#56180` (in-place score reduction, `-1 GiB` transient VRAM), `#54412` (8-thread `os.preadv` Engram loader), `#60529`/`#59194` (HiCache L2 fixes), achieving **`99.5%` GSM8K (`199/200`)**, **`99.0%` Mixed-Prefix GSM8K (`99/100`)**, **`6/6` NIAH (24K/40K)**, and **`5e-6` cold-vs-warm KL**.
+- **Single-Codebase Dual Parallelism (`--mode dp8` / `--mode tp8`)**: Default `DP8+EP8` maximizes high-concurrency throughput & KV capacity (`C ≥ 16`); optional `--mode tp8` activates 4+4 PCIe-IPC AllReduce + hardened `sm120_fp8_block_gemv` (`M ≤ 16`) for ultra-low-latency single-stream (`C ≤ 16`) workloads.
 
-### 1. Pure Inference Engine: `OminiX DS4F CUDA` vs. Pure Upstream SGLang (`B0 9b0ad089`)
+---
 
-3 alternating cold-boot pairs (`B0_1 → opt_1 → B0_2 → opt_2 → B0_3 → opt_3`) on `TP8/EP8` with `--sm120-opt-profile`, reporting **3-pair medians** (peak in parentheses). Both engines are **5/5 deterministic** across cold boots; all workloads pass promotion gates (3/3 positive, median ≥ +3%, P95 ≤ 105%).
+## 🏗 Architecture
 
-| Workload | Pure SGLang (`B0`) | **OminiX DS4F CUDA** | **Speedup** | **TTFT p50** | **TPOT p50** |
+```text
+                       ┌───────────────────────────────────────────────┐
+                       │   Clients / Agent Frameworks / OpenAI / OASP  │
+                       └───────────────┬──────────────────┬────────────┘
+                                       │ OpenAI HTTP      │ WS / UDS (oasp/1.0-draft)
+                                       ▼                  ▼
+                       ┌──────────────────────┐  ┌──────────────────────────────┐
+                       │  sgl-router (:8000)  │  │ Rust OASP L1 Gateway (:18193)│
+                       │  cache_aware · DP8   │  │ ctx.pin · warm_only · /metrics│
+                       │  radix_tree · ZMQ KV │  │ priority · reasoning stream  │
+                       └──────────┬───────────┘  └──────────────┬───────────────┘
+                                  └──────────────┬──────────────┘
+                                                 ▼
+         ┌───────────────────────────────────────────────────────────────────────────┐
+         │              SGLang SM120 Unified Engine (sglang-opt, :30001)             │
+         │  • DP8+EP8 Attention/MoE + KvPinManager (199.5M pinnable / 266M total KV) │
+         │  • Real CakeMix KV (V41 528B + V41_FP4 288B) + PTX FP4 Indexer (#53503)   │
+         │  • Phase 4 Dual-CE Hierarchical NUMA Comm (0% NCCL decode/extend, 0 miss) │
+         │  • 3D Split-K MXFP8 · WOA_GROUP_M · Hardened Block-FP8 GEMV · mHC BF16x3  │
+         │  • In-Graph DSpark Verify Post-Fold + per_numa_vmm Engram (preadv #54412) │
+         └───────────────────────────────────────────────────────────────────────────┘
+                   │ NUMA 0 (PCIe Gen5 IPC)               │ NUMA 1 (PCIe Gen5 IPC)
+                   ▼                                      ▼
+           [ GPU 0 · GPU 1 · GPU 2 · GPU 3 ] ◄── /dev/shm ──► [ GPU 4 · GPU 5 · GPU 6 · GPU 7 ]
+```
+
+---
+
+## 📊 Benchmarks (8× RTX PRO 6000 Blackwell Max-Q)
+
+All measurements enforce `NCCL_P2P_LEVEL=NODE`, `NCCL_IB_DISABLE=1`, `unset NCCL_IB_HCA`, `--context-length 262144`, `8/8` GPU idle gates before launch and after teardown, and mandatory `15s` thermal/PCIe cooldown between heavy runs.
+
+### 1. Unified Champion vs. Prior OminiX & `gaac-sglang` Phase 5 (Same-Config 8-GPU Apples-to-Apples)
+
+Controlled cold-boot comparison on `arena-gpu2` (325 W TDP, identical CLI: `DP8+EP8`, `shortest-prefill-first aging=0.25`, `--stream-interval 1`, `--tokenizer-worker-num 1`, `--language-model-only`, `mem=0.80`, `chunk=65536`, `sgl-router --disable-circuit-breaker`) using the full 22-case suite + MLPerf/GenAI-Perf SLO Goodput + GSM8K. Raw JSONs archived in [docs/benchmarks/phase5_cakemix_oasp_20261224/](docs/benchmarks/phase5_cakemix_oasp_20261224/).
+
+| Metric / Workload | Prior `OminiX` (`87c407b4`) | `gaac-sglang` P5 (`152dd3b1`) | **Unified Champion (Confirmed)** | **vs. Prior OminiX** | **vs. `gaac-sglang` P5** |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **C=1 Decode** (256 in / 128 out) | 321.47 tok/s | **390.55 tok/s** (390.81) | **+21.57%** (1.22×) | **48.54 ms** (-11.5%) | **2.19 ms** (-18.6%) |
-| **Cold Prefix Prime** (768 in) | 96.13 ms TTFT | **86.55 ms TTFT** (86.08) | **-10.16% TTFT** | **86.55 ms** | — |
-| **C=8 Cold** (2048 in / 128 out) | 827.28 tok/s | **958.22 tok/s** (958.82) | **+15.83%** (1.16×) | **219.61 ms** (-9.9%) | **4.89 ms** (-17.5%) |
-| **C=16 Shared** (66.7% hit, 128 out) | 1,019.36 tok/s | **1,493.44 tok/s** (1,502.11) | **+43.79%** (1.44×) | **324.29 ms** (-8.3%) | **7.51 ms** (-37.3%) |
-| **C=4 Long Prefill** (4×2048 = 8192 in) | Crashes (`c2.cuh:476`) | **156.50 tok/s** (3/3 pass) | **Upstream crash fixed** | **395–499 ms** | **5.75–5.92 ms** |
-| **8-GPU Cold Boot Time** | 447.1 s | **381.1 s** (367.1 s) | **-66.0 s** (-14.8%) | — | — |
+| **Core-8 Geomean** | `1.0000×` | `1.1327×` | **`1.1463×`** *(2-run mean `1.1362×`)* | **`+14.63%`** | **`+1.20%`** |
+| **Core-9 Geomean** | `1.0000×` | `1.1352×` | **`1.1373×`** *(2-run mean `1.1320×`)* | **`+13.73%`** | **`+0.18%`** |
+| **All-22 Geomean** | `1.0000×` | `1.1135×` | **`1.1428×`** *(2-run mean `1.1376×`)* | **`+14.28%`** | **`+2.63%`** |
+| **8-GPU Cold Boot** | `598 s` | `524 s` | **`532 s`** | **`-66 s` (`-11.0%`)** | `+8 s` |
+| **HBM KV Capacity (per DP / Total)** | `18.07M` / `144.5M` | `33.26M` / `266.05M` | **`33.26M` / `266.05M`** | **`+84.1%`** | Parity |
+| **`decode_short_4k_c16`** (`tok/s`) | `883.3` | `1,001.1` | **`1,069.8`** *(R1: `1,098.7`)* | **`+21.11%`** | **`+6.86%`** |
+| **`decode_short_4k_c128`** (`tok/s` / `TPOT`) | `2,430.0` (`44.4 ms`) | `2,636.1` (`37.1 ms`) | **`2,811.5` (`35.3 ms`)** | **`+15.70%`** | **`+6.65%`** |
+| **`decode_short_4k_c256`** (`tok/s`) | `4,155.5` | `4,393.4` | **`4,297.6`** *(R1: **`4,569.6`**)* | **`+3.4%–10.0%`** | Parity (`+0.9%` mean) |
+| **`decode_short_4k_c384`** (`tok/s` / `TPOT`) | `4,578.7` (`45.2 ms`) | `4,969.6` (`43.1 ms`) | **`4,867.0` (`41.8 ms`)** *(R1: `4,896.4`)* | **`+6.30%`** | `-2.06%` (`-3.0%` TPOT) |
+| **`decode_long_32k_c64`** (`tok/s` / `TPOT`) | `675.8` (`43.1 ms`) | `732.8` (`39.6 ms`) | **`785.2` (`36.1 ms`)** | **`+16.19%`** | **`+7.15%`** |
+| **`decode_long_48k_c16`** (`tok/s` / `TTFT`) | `123.1` (`7.04 s`) | `143.4` (`7.23 s`) | **`170.2` (`5.37 s`)** | **`+38.26%`** | **`+18.69%`** |
+| **`prefill_32k_c1` / `64k_c1` TTFT P50** | `2.03 s` / `4.03 s` | `1.68 s` / `3.37 s` | **`1.68 s` / `3.37 s`** | **`-17.1%` / `-16.2%`** | Parity |
+| **`mixed_rate8` Goodput / ITL P99** | `20.31%` / `56.8 ms` | `45.31%` / `52.5 ms` | **`46.88%–51.56%` / `51.2–51.9 ms`** | **`2.31×–2.54×` Goodput** | **`+1.6–6.3 pp` Goodput** |
+| **`multiturn_warm_24k` TTFT / ITL P99** | `327.7 ms` / `436.4 ms` | `310.6 ms` / `445.0 ms` | **`269.4 ms` / `327.2 ms`** | **`-17.8%` / `-25.0%`** | **`-13.3%` / `-26.5%`** |
+| **`GSM8K (n=200)` / `Mixed-Prefix (n=100)`** | — | `99.0%` / `99.0%` | **`99.5%` (`199/200`) / `99.0%`** | — | **`+0.5 pp`** |
+| **OASP L1 Physical KV Pin (`4K warm_only`)** | Supported | N/A | **`3.78 ms` (`68.29×` vs `258.1 ms`) · `99.9%` hit · `0` leaks** | **`+84%` pinnable pool** | **Exclusive** |
 
-> **High-Concurrency `DP8/EP8` Snapshot (`--context 262144` max server context):** After fixing the CUDA `sm120_routed_mxfp8_gather` path in `moe_transport.py`, `DP8` scales to **1,529.61 tok/s** at C=32, **2,307.24 tok/s** at C=64, and **2,494.85 tok/s** at C=128 (`TP8/EP8` remains optimal for low-to-medium latency C=1..16).
+### 2. Native OASP L1 vs. Stateless OpenAI HTTP (KV Churn & Priority Contention)
 
-### 2. Native OASP (`oasp/1.0-draft`) vs. Stateless OpenAI HTTP (Same 8-GPU Engine)
+Measured on the live 8× RTX PRO 6000 server with `--oasp-kv-pin` and Rust OASP Gateway ([Raw A/B JSONs](docs/benchmarks/)):
 
-Controlled A/B on the exact same live 8× RTX PRO 6000 `--sm120-opt-profile --oasp-kv-pin` server (`max_total_tokens=131072`, `178.6K` tok/wave eviction churn, `16K` 4-branch fan-out, 0 leaked KV pins post-`ctx.drop`):
+| Scenario & Metric | Stateless OpenAI HTTP | **Native OASP (`oasp/1.0-draft`)** | **Gain** |
+| :--- | :---: | :---: | :---: |
+| **DP8 `warm_only` Fast-Path (4K prefix)** | `258.12 ms` (cold prefill) | **`3.78 ms`** (`0` GPU compute) | **`68.29×` faster** |
+| **KV Churn — Resumed TTFT P50 (`thinking=low`)** | `2,389.8 ms` | **`261.4 ms`** (`98.9%` hit) | **`9.14×` faster** |
+| **KV Churn — Resumed Wire Payload (6 turns)** | `324.55 KB` | **`2.83 KB`** | **`114.7×` smaller** |
+| **Queue Contention Priority TTFT** | `2,585.6 ms` | **`275.6 ms`** (`prio=220 vs 20`) | **`9.38×` faster** |
+| **DP8 Sticky `cache_salt` Prefix Hit Rate** | `8.33%` (non-sticky) | **`98.8%–99.9%`** | **`12×` hit rate** |
 
-| Scenario & Metric | Stateless OpenAI HTTP | **Native OASP (`thinking=OFF`)** | **Native OASP (`reasoning_effort=low`)** | **Best OASP Gain** |
-| :--- | :---: | :---: | :---: | :---: |
-| **KV Churn — Resumed TTFT p50** | 2,251.8 / 2,389.8 ms | **261.0 ms** (8.63×) | **261.4 ms** (9.14×) | **9.14× faster** (-89.1%) |
-| **KV Churn — Full Turn Mean** | 3,155.2 / 3,305.0 ms | **533.2 ms** (5.92×) | **508.1 ms** (6.50×) | **6.50× faster** (-84.6%) |
-| **KV Churn — Prefix Cache Hit** | 0.00% | **98.97%** | **98.86%** (47,616 tok pinned) | **+98.97 pp** |
-| **KV Churn — Resumed Wire (6 turns)** | 324.32 / 324.55 KB | **2.83 KB** (114.6×) | **2.83 KB** (114.7×) | **114.7× smaller** (-99.1%) |
-| **4-Branch Eager Fan-Out TTFT p50** | 1,294.5 / 1,723.5 ms | **266.4 ms** (4.86×) | **276.5 ms** (6.23×) | **6.23× faster** (-84.0%) |
-| **Queue Contention Priority TTFT** | 2,585.6 ms (max 3,989.6 ms) | — | **275.6 ms** (prio=220 vs 20) | **9.38×** (14.48× vs tail) |
-| **Repeat `warm_only` Latency** | 517.0–1,208.7 ms (cold) | — | **27.7–72.0 ms** (0 GPU compute) | **16.8×–18.6× faster** |
-| **DP8 Sticky `cache_salt` Hit Rate** | 8.33% (non-sticky) | **98.80%** | — | **11.86× hit rate** |
+### 3. Mode Selection Guide (`--mode dp8` vs `--mode tp8`)
 
----
-
-## Custom SM120 Kernels, Dual-NUMA Collectives & OASP Stack
-
-| # | Component | Scope & Mechanism | Hardware Verification | Speedup / Impact | Status |
-| :---: | :--- | :--- | :---: | :---: | :---: |
-| 1 | **4+4 Dual-NUMA PCIe-IPC AR** | FlashInfer `PcieIpcAllReduceWorkspace` + `NCCL_P2P_READ_ENABLE=1` (`NODE` safe) | 3-pair 8-GPU accepted | **+15.8% to +43.8%** E2E | Active (`TP8`) |
-| 2 | **`Sm120HierarchicalReduceScatter`** | 2-stage 8-GPU sparse RS: 4-GPU intra-NUMA IPC → 2-GPU cross-NUMA `/dev/shm` | 50× CG exact, `cos=0.999995` | **1.17×–2.25×** vs 8-GPU NCCL | Active (`DP8`) |
-| 3 | **Max-Q FP8 GEMM Fallback** | 7 Server-Edition `[32, 32]` FP8 GEMM configs for RTX PRO 6000 Max-Q | 37/37 unit tests + 8-GPU | **+5.8%–6.1%** over IPC alone | Active |
-| 4 | **`sm120_mhc_bf16x3`** | BF16×3 packed mHC Sinkhorn/projection (`MIN_TOKENS=32`) | `max_abs_err=0.0`, 50× CG | **1.69×** (M=2048), -23.8% prefill | Active |
-| 5 | **Engram `per_numa_vmm`** | CUDA Driver VMM `HOST_NUMA` 2 MiB huge pages + `SCM_RIGHTS` FD sharing | `numa_miss=0`, 100% 2 MiB | **1.09×–1.14×** (188.8 GiB) | Active |
-| 6 | **`sm120_routed_mxfp8_gather`** | Fused MXFP8 pack/unpack + 128×4 swizzle + `pad_id=384` | 100% bit-exact, 50× CG | **2.09×–2.15×**, -48.1% wire | Active (`DP>1`) |
-| 7 | **Shared 1D MXFP8 `lm_head`** | Reuses FP8 weights (`backend="auto"`, zero extra VRAM) | `cos=0.99930`, 50× CG | **1.56×–2.90×** | Active (`DP>1`) |
-| 8 | **`sm120_wo_a_mxfp8`** | Triton Swap-AB `tl.dot_scaled` MXFP8 `wo_a` + fused `wo_b` swizzle | `cos=0.99930`, -1.28 GiB | 1.54× microbench (regresses `TP8`) | Gated (`DP>1` only) |
-| 9 | **Native Rust OASP Gateway** | WS/UDS `oasp/1.0-draft`, physical `UnifiedRadixCache` pin, `warm_only`, `pin_on_tool_calls`, priority forwarding, `reasoning` streaming, `/metrics` | 8-GPU A/B, 0 leaks | **9.14×** TTFT, **114.7×** wire | Active (`--oasp-kv-pin`) |
+| Mode | Recommended Workload | Parallel Topology | Key Kernel Profile |
+| :--- | :--- | :--- | :--- |
+| **`--mode dp8` (Default)** | General serving, `C ≥ 16`, agentic multi-turn, long-context KV pool | `TP8 + EP8 + Attn-DP8 + DP LM Head` + `sgl-router` | Phase 4+5 + Real CakeMix (`266M` KV) + Dual-CE Hierarchical NUMA Comm + OASP L1 (`GEMV=0`) |
+| **`--mode tp8` (Optional)** | Ultra-low-latency single-stream (`C ≤ 16`, `32K` single-user TTFT `7.1 s`, `C=1` TPOT `3.70 ms`) | `TP8 + EP8` (direct, no router) | 4+4 Dual-NUMA PCIe-IPC AllReduce + Hardened `sm120_fp8_block_gemv` (`M ≤ 16`) + OASP L1 |
 
 ---
 
-## Reproducible End-to-End Setup & Verification
+## ⚙️ Key Optimizations
+
+| Layer | Component | Description | Status |
+| :--- | :--- | :--- | :---: |
+| **KV & Attention** | **Real CakeMix (`V41` + `V41_FP4`)** | Native SM120 footer `V41` + lossless `V41_FP4` mixed decode (`+84.1%` KV pool) | Default (`DP8`) |
+| **KV & Attention** | **Upstream `#55624` + `#53503` + `#56180`** | V4.1 FP8 KV `amax` floor `114→105`, inline PTX FP4 indexer, `-1 GiB` in-place score reduce | Default (Always-On) |
+| **KV & Attention** | **Upstream `#60529` + `#59194` + SWA Counter** | HiCache L2 shortfall reclaim, `_ongoing_backup_leaf` protection, `#gate-lost-token` telemetry | Default (Always-On) |
+| **Collectives** | **Phase 4 Dual-CE Hierarchical NUMA Comm** | 4-GPU intra-NUMA sparse PCIe-IPC + 2-rank cross-NUMA pinned SHM + Dual-CE DMA overlap (`0` cross-UPI P2P) | Default (`DP8`) |
+| **Collectives** | **4+4 Dual-NUMA PCIe-IPC AllReduce** | FlashInfer `PcieIpcAllReduceWorkspace` + `NCCL_P2P_READ_ENABLE=1` (`NODE` safe) | Default (`TP8`) |
+| **GEMM & MoE** | **3D Split-K MXFP8 & `WOA_GROUP_M`** | `sm120_mxfp8_splitk.py` (skinny-N `wqkv_a`), wire-speed `_quant_o`, MMA `tiny_gemm`, shared 1D MXFP8 `lm_head`, routed MXFP8 gather | Default (`DP8`) |
+| **GEMM & MoE** | **Hardened `sm120_fp8_block_gemv`** | SM120 PTX W8A16/W8A8 block-FP8 GEMV (`kMaxSlots=8` per-stream SplitState pool, `retired_ws` UAF guard, clamped SwiGLU) | Default (`TP8`) / Opt-In (`DP8`) |
+| **Runtime & DSpark** | **In-Graph Verify Post-Fold & `#54412` Engram** | Lock-free `ShmTagExchange`, compact in-graph `DsparkVerifyEpilogue`, dense decode CG grid (`bs=34/36/38`), 8-thread `preadv` `per_numa_vmm` Engram | Default (`DP8`) |
+| **Gateway & OASP** | **Native Rust OASP L1 + `KvPinManager`** | Zero-overhead `cache_salt` sticky routing, DP8 `dp_rank` physical KV pinning, `<4 ms` `warm_only`, Prometheus `/metrics` | Default (`--oasp-kv-pin`) |
+
+---
+
+## 🚀 Quick Start
 
 ### Prerequisites
-- **Hardware:** 8× NVIDIA RTX PRO 6000 Blackwell Max-Q (`SM120`, 96 GiB/GPU, dual-NUMA PCIe Gen5, ≥ 512 GiB host RAM).
-- **Mandatory Dual-Socket Safety Env:** Always set `NCCL_P2P_LEVEL=NODE`, `NCCL_IB_DISABLE=1`, and `unset NCCL_IB_HCA` (never `NCCL_P2P_LEVEL=SYS` on dual-socket SM120 PCIe).
-- **Software:** Linux, CUDA 13.0+, Python 3.12 (SGLang environment), Rust `1.94.1` (`rust-toolchain.toml`).
 
-### 1. Build Gateway & Run 0-GPU Unit Tests
+- **Hardware**: 8× NVIDIA RTX PRO 6000 Blackwell Max-Q (`SM120`, 96 GiB/GPU, dual-socket PCIe Gen5, ≥ 512 GiB host RAM).
+- **Software**: Linux x86_64, CUDA 13.0+, Python 3.12 (SGLang environment at `/opt/sglang/bin/python3`), Rust `1.94.1` (`rust-toolchain.toml`).
+- **Mandatory Hardware Safety Invariants** *(never use `NCCL_P2P_LEVEL=SYS` on dual-socket SM120 PCIe hosts)*:
+  ```bash
+  export NCCL_P2P_LEVEL=NODE
+  export NCCL_IB_DISABLE=1
+  unset NCCL_IB_HCA
+  export NCCL_P2P_READ_ENABLE=1
+  ```
+
+### 1. Build Rust OASP Gateway & Run 0-GPU CI
+
 ```bash
+# Build native Rust OASP gateway
 cargo test --locked --offline
 cargo build --release --locked --offline
 
-python3 -B -m unittest discover -s tests -p "test_*.py"
-python3 -B tests/sglang_gateway.py
+# Copy example auth config for local development
+cp configs/auth-dev.example.json configs/auth-dev.json
+
+# Run 0-GPU Python verification suite (18/18 tests)
+python3 -B -m unittest \
+  tests/test_kv_pin_manager.py \
+  tests/test_sm120_card_agnostic.py \
+  tests/test_sm120_p2_comm_wiring.py \
+  tests/test_merged_phase5_oasp.py
 ```
 
-### 2. Launch 8-GPU Engine & Native Rust OASP Gateway
-```bash
-export NCCL_P2P_LEVEL=NODE NCCL_IB_DISABLE=1
-unset NCCL_IB_HCA
+### 2. One-Command 8-GPU Launch
 
-# Terminal 1: Launch 8-GPU TP8/EP8 SM120-optimized SGLang engine
-python3 -B scripts/start_ds4f.py \
-  --engine opt \
+```bash
+# Default DP8+EP8 Champion + sgl-router (:8000) + Rust OASP Gateway (:18193)
+python3 scripts/launch_unified_ds4f.py \
+  --mode dp8 \
   --model-path /models/DeepSeek-V4.1-Flash-1214 \
-  --python /opt/sglang/bin/python3 \
-  --context 262144 --chunk 8192 --port 31010 \
-  --sm120-opt-profile --oasp-kv-pin --priority-scheduling
+  --with-router \
+  --with-oasp-gateway
 
-# Terminal 2: Launch Rust OASP Gateway (WS :18193, UDS, Prometheus /metrics)
-./target/release/ominix-ds4f-cuda \
-  --sglang-url http://127.0.0.1:31010 \
-  --auth-config configs/auth-dev.json \
-  --listen 127.0.0.1:18193 --uds .cache/oasp.sock
+# High-throughput mixed-load variant (shortest-prefill-first scheduling + OASP physical KV pin)
+python3 scripts/launch_unified_ds4f.py \
+  --mode dp8 \
+  --schedule-policy shortest-prefill-first \
+  --with-router \
+  --with-oasp-gateway
+
+# Ultra-low-latency TP8+EP8 mode (C <= 16, auto-enables hardened sm120_fp8_block_gemv)
+python3 scripts/launch_unified_ds4f.py \
+  --mode tp8 \
+  --with-oasp-gateway
 ```
 
-### 3. Reproduce 8-GPU Benchmarks
-```bash
-# Pure engine B0 vs opt (--sm120-opt-profile)
-python3 -u scripts/sglang_opt/bench_8gpu_ablation.py \
-  --name opt_1 --engine opt --sm120-opt-profile \
-  --log /tmp/opt_1.log --out /tmp/opt_1.json
+> Use `--dry-run` with any invocation above to print the exact resolved command line and environment toggles without starting the engine.
 
-# High-concurrency 262K max-context benchmark (bs=1..128)
-python3 -u scripts/sglang_opt/bench_8gpu_maxctx_highconc.py \
-  --name opt_maxctx_tp8 --engine opt --sm120-opt-profile \
-  --context 262144 --batches 1,16,32,64,128 \
-  --log /tmp/opt_262k.log --out /tmp/opt_262k.json
+---
 
-# Native OASP vs Stateless OpenAI HTTP A/B (thinking ON: reasoning_effort=low)
-python3 -u scripts/sglang_opt/bench_oasp_vs_openai_8gpu.py \
-  --sm120-opt-profile --phase1-graphs --reasoning-effort low --max-tokens 128 \
-  --out-json /tmp/oasp_ab_low.json
+## 📁 Repository Structure
+
+```text
+OminiX-ds4f-Cuda/
+├── src/                      # Native Rust OASP 1.0-draft gateway (WS/UDS, KV pin/warm, /metrics)
+├── sglang-opt/               # Unified SM120 SGLang engine (Phase 4+5, CakeMix, KvPinManager, HiCache fixes)
+├── scripts/
+│   ├── launch_unified_ds4f.py  # One-command DP8/TP8 + sgl-router + Rust OASP launcher
+│   ├── start_ds4f.py           # Legacy/ablation engine launcher
+│   └── sglang_opt/             # 8-GPU ablation, 262K concurrency, OASP A/B, and profiling harnesses
+├── configs/
+│   ├── models/1214.json        # Locked DeepSeek-V4.1-Flash-1214 checkpoint revision manifest
+│   └── auth-dev.example.json   # Sanitized OASP gateway bearer-token auth template
+├── docs/
+│   ├── ARCHITECTURE.md         # System & memory architecture guide
+│   ├── adr/                    # Hardware safety & kernel design ADRs (ADR-0001, ADR-0002)
+│   └── benchmarks/             # Full 3-way merge report & raw 8-GPU benchmark JSON archives
+└── tests/                    # 0-GPU CI tests (KvPinManager, merged Phase 5+OASP wiring, gateway)
 ```
 
 ---
 
-## Repository Layout
+## 📚 Documentation & Reports
 
-| Path | Role |
-| :--- | :--- |
-| `src/` | Native Rust OASP `1.0-draft` gateway (WS/UDS, context tree, KV pin/warm, priority forwarding, reasoning streaming, `/metrics`) |
-| `sglang-opt/` | Rebased `9b0ad089` SGLang SM120 engine (4+4 PCIe-IPC AR, `Sm120HierarchicalReduceScatter`, `kv_pin_manager`, Engram VMM, mHC BF16×3, prefill-graph fixes) |
-| `scripts/` | `start_ds4f.py` launcher, 8-GPU ablation / 262K high-concurrency / OASP A/B / profiler scripts, and `microbench/` probes |
-| `configs/models/1214.json` | Locked `DeepSeek-V4.1-Flash-1214` checkpoint revision manifest |
-| `docs/` | Architecture guide ([ARCHITECTURE.md](docs/ARCHITECTURE.md)), ADRs ([docs/adr/](docs/adr/)), and gain-ranked benchmark report & JSONs ([docs/benchmarks/](docs/benchmarks/)) |
-| `tests/` | Unit tests for gateway (`sglang_gateway.py`), KV pin manager, launcher, SM120 operators, and Rust SDK interop |
+- **Latest 3-Way Merge Benchmark Report (2026-12-24)**: [docs/benchmarks/PHASE5_CAKEMIX_OASP_MERGE_REPORT.md](docs/benchmarks/PHASE5_CAKEMIX_OASP_MERGE_REPORT.md)
+- **Raw 8-GPU 3-Way JSON Archives**: [docs/benchmarks/phase5_cakemix_oasp_20261224/](docs/benchmarks/phase5_cakemix_oasp_20261224/)
+- **Architecture Guide**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- **ADRs**: [ADR-0001: SM120 PCIe Safety & P0 Fixes](docs/adr/ADR-0001-sm120-hardware-safety-and-p0-fixes.md) · [ADR-0002: Card-Agnostic SM120 Kernels, Engram VMM & OASP KV Pin](docs/adr/ADR-0002-card-agnostic-sm120-kernels-engram-vmm-and-oasp-kv-pin.md)
+- **Historical Reports**: [P0–P3 3-Way Integration Guide](docs/benchmarks/THREE_WAY_INTEGRATION_README.md) · [Phase 1–6 Gain-Ranked Report](docs/benchmarks/FINAL_OPTIMIZATION_REPORT.md)
+- **Standalone SM120 Operator Library**: [OminiX-Cuda-ops](https://github.com/OminiX-ai/OminiX-Cuda-ops)
 
 ---
 
-## License
+## 📄 License
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).
