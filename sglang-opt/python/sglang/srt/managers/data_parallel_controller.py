@@ -953,9 +953,13 @@ class DataParallelController:
             logger.debug(f"Direct routing to DP rank {rank}")
             sock_send(self.workers[rank], req)
             return True
-        if envs.SGLANG_ENABLE_OASP_KV_PIN.get():
-            salt = getattr(req, "cache_salt", None)
-            if salt:
+        salt = getattr(req, "cache_salt", None)
+        if salt:
+            oasp_pin_enabled = getattr(self, "_oasp_kv_pin_enabled", None)
+            if oasp_pin_enabled is None:
+                oasp_pin_enabled = bool(envs.SGLANG_ENABLE_OASP_KV_PIN.get())
+                self._oasp_kv_pin_enabled = oasp_pin_enabled
+            if oasp_pin_enabled:
                 active = self._routable_workers()
                 if active:
                     import hashlib
