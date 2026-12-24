@@ -38,6 +38,11 @@ from sglang.srt.layers.linear import ReplicatedLinear
 from sglang.srt.layers.logits_processor import LogitsProcessorOutput
 from sglang.srt.layers.moe.utils import get_num_fused_shared_experts
 from sglang.srt.layers.quantization.base_config import QuantizationConfig
+from sglang.srt.layers.quantization.batch_invariant_quant import (
+    use_flashinfer_bi_quantizers,
+)
+from sglang.srt.layers.quantization.fp8 import Fp8LinearMethod
+from sglang.srt.layers.quantization.fp8_utils import Mxfp8DenseGemmBackend
 from sglang.srt.layers.quantization.modelslim.modelslim import (
     remap_dspark_weight_name_npu,
 )
@@ -63,11 +68,14 @@ from sglang.srt.models.deepseek_v4 import (
     DeepseekV4ForCausalLM,
     DeepseekV4PlatformDecoderLayer,
     MqaAttentionBase,
+    _apply_sm120_mxfp8_wo_a,
     _apply_wo_a_bf16_matmul,
     _dequant_fp8_wo_a_streaming,
     _fused_wo_a_arch_supported,
+    _sm120_wo_a_supports_fused_inv_rope,
     hc_head_torch,
     make_hc_head_params,
+    sm120_mxfp8_wo_a_enabled,
 )
 from sglang.srt.models.deepseek_v4_platform_stage import NonCudaDSparkMixin
 from sglang.srt.models.dspark import (
@@ -124,6 +132,7 @@ class DSparkAttention(MqaAttentionBase):
         prefix: str = "",
         alt_streams: Optional[List[torch.cuda.Stream]] = None,
     ) -> None:
+        use_sm120_wo_a = sm120_mxfp8_wo_a_enabled(quant_config, config=config)
         super().__init__(
             config,
             layer_id,
@@ -132,7 +141,7 @@ class DSparkAttention(MqaAttentionBase):
             compress_ratio=0,
             fuse_wqa_wkv=False,
             wo_a_fp8=False,
-            wo_a_keeps_quant_config=False,
+            wo_a_keeps_quant_config=True if use_sm120_wo_a else False,
             wo_b_reduce_results=True,
             rope_original_seq_len=0,
         )
@@ -269,6 +278,7 @@ class DSparkAttention(MqaAttentionBase):
         hidden_states: torch.Tensor,
         forward_batch: ForwardBatch,
         *,
+        x_quant=None,
         defer_all_reduce: bool = False,
     ) -> torch.Tensor:
         # Idle ranks have no draft KV rows or attention metadata, but still
@@ -281,6 +291,7 @@ class DSparkAttention(MqaAttentionBase):
         pool = _resolve_dspark_pool()
         attn_backend = get_attn_backend()
         rd = self.rope_head_dim
+        x_linear = x_quant if x_quant is not None else hidden_states
 
         enable_multi_stream = (
             self.alt_streams is not None
@@ -311,7 +322,7 @@ class DSparkAttention(MqaAttentionBase):
             stream_kv = self.alt_streams[0]
             stream_kv.wait_stream(current_stream)
             with torch.get_device_module().stream(stream_kv):
-                kv = self.kv_proj_only(hidden_states)
+                kv = self.kv_proj_only(x_linear)
                 self._store_block_kv(
                     kv=kv,
                     positions=positions,
@@ -319,10 +330,10 @@ class DSparkAttention(MqaAttentionBase):
                     attn_backend=attn_backend,
                     pool=pool,
                 )
-            q = self._compute_q(hidden_states, positions, q_out=q_out)
+            q = self._compute_q(x_linear, positions, q_out=q_out)
             current_stream.wait_stream(stream_kv)
         else:
-            kv = self.kv_proj_only(hidden_states)
+            kv = self.kv_proj_only(x_linear)
             self._store_block_kv(
                 kv=kv,
                 positions=positions,
@@ -330,7 +341,7 @@ class DSparkAttention(MqaAttentionBase):
                 attn_backend=attn_backend,
                 pool=pool,
             )
-            q = self._compute_q(hidden_states, positions, q_out=q_out)
+            q = self._compute_q(x_linear, positions, q_out=q_out)
 
         if q_padded is not None:
             q = q_padded
@@ -351,6 +362,42 @@ class DSparkAttention(MqaAttentionBase):
 
         if o.shape[1] != self.n_local_heads:
             o = o[:, : self.n_local_heads, :]
+
+        if (
+            _is_cuda
+            and self.use_sm120_mxfp8_wo_a
+            and not _is_npu
+        ):
+            fuse_sm120_inv_rope = _sm120_wo_a_supports_fused_inv_rope()
+            if not fuse_sm120_inv_rope:
+                fused_rope_inplace(
+                    o[..., -rd:], None, self.freqs_cis, positions=positions, inverse=True
+                )
+            o = o.reshape(
+                o.shape[0],
+                self.n_local_groups,
+                o.shape[1] * o.shape[2] // self.n_local_groups,
+            ).contiguous()
+            value = _apply_sm120_mxfp8_wo_a(
+                o,
+                self.wo_a.weight,
+                self._sm120_wo_a_mxfp8_sf,
+                self.n_local_groups,
+                self.o_lora_rank,
+                fuse_mxfp8_quant=self.use_flashinfer_mxfp8_wo_b_sm120,
+                freqs_cis=self.freqs_cis if fuse_sm120_inv_rope else None,
+                positions=positions if fuse_sm120_inv_rope else None,
+                head_dim=self.head_dim,
+                rope_dim=rd,
+            )
+            if not isinstance(value, Mxfp8SwizzledInput):
+                value = value.reshape(value.shape[0], value.shape[1] * value.shape[2])
+            out, _ = self.wo_b(value, skip_all_reduce=defer_all_reduce)
+            return (
+                mhc.AttnOutput(out)
+                if defer_all_reduce and self.attn_tp_size > 1
+                else out
+            )
 
         if (
             _is_cuda
@@ -437,9 +484,36 @@ class DSparkAttention(MqaAttentionBase):
             mhc.AttnOutput(out) if defer_all_reduce and self.attn_tp_size > 1 else out
         )
 
-    @staticmethod
-    def accepts_mxfp8_swizzled_input():
-        return False
+    def accepts_mxfp8_swizzled_input(self) -> bool:
+        cached = getattr(self, "_accepts_mxfp8_swizzled_input", None)
+        if cached is not None:
+            return cached
+        if self._is_npu_arch22 or not _is_cuda:
+            self._accepts_mxfp8_swizzled_input = False
+            return False
+        linears = [getattr(self, "wq_a", None), getattr(self, "wkv", None)]
+
+        def _takes_swizzled(linear) -> bool:
+            method = getattr(linear, "quant_method", None)
+            return bool(
+                linear is not None
+                and isinstance(method, Fp8LinearMethod)
+                and getattr(method, "mxfp8_dense_backend", None)
+                in (
+                    Mxfp8DenseGemmBackend.FLASHINFER_CUTEDSL,
+                    Mxfp8DenseGemmBackend.FLASHINFER_CUTLASS,
+                )
+                and (
+                    getattr(method, "use_mxfp8", False)
+                    or getattr(linear, "block_fp8_mxfp8_ready", False)
+                )
+            )
+
+        ok = all(_takes_swizzled(linear) for linear in linears)
+        if ok and use_flashinfer_bi_quantizers(linears[0].weight.device):
+            ok = False
+        self._accepts_mxfp8_swizzled_input = ok
+        return ok
 
     @staticmethod
     def accepts_deepgemm_mxfp8_input():
@@ -709,7 +783,11 @@ class DSparkV4CudaStage(DSparkV4StageMixin, DeepseekV4CudaDecoderLayer):
         self, hidden_states, positions, forward_batch, quantized
     ):
         return self.self_attn(
-            positions, hidden_states, forward_batch, defer_all_reduce=True
+            positions,
+            hidden_states,
+            forward_batch,
+            x_quant=quantized,
+            defer_all_reduce=True,
         )
 
     def forward(self, positions, hidden_states, forward_batch):
@@ -851,6 +929,10 @@ class DeepseekV4ForCausalLMDSpark(nn.Module):
                     for stage_id in range(self.num_stages)
                 ]
             )
+        self.use_sm120_mxfp8_wo_a = any(
+            getattr(stage.self_attn, "use_sm120_mxfp8_wo_a", False)
+            for stage in self.stages
+        )
         self.markov_head = DSparkV4MarkovHead(
             vocab_size=int(config.vocab_size),
             markov_rank=int(dspark_config.markov_rank),
@@ -1104,7 +1186,8 @@ class DeepseekV4ForCausalLMDSpark(nn.Module):
         params_dict = dict(self.named_parameters())
         loaded_params = set()
 
-        weights = _dequant_fp8_wo_a_streaming(weights)
+        if not self.use_sm120_mxfp8_wo_a:
+            weights = _dequant_fp8_wo_a_streaming(weights)
         n_routed_experts = _dspark_stage_config(self.config).n_routed_experts
 
         stacked_params_mapping = DEEPSEEK_V4_STACKED_PARAMS_MAPPING
@@ -1194,6 +1277,31 @@ class DeepseekV4ForCausalLMDSpark(nn.Module):
         self.post_load_weights()
 
     def post_load_weights(self, is_nextn=False, weight_names=None):
+        if self.use_sm120_mxfp8_wo_a:
+            from sglang.srt.layers.quantization.fp8_utils import (
+                block_fp8_scale_to_mxfp8_e8m0,
+            )
+
+            for stage in self.stages:
+                attn = stage.self_attn
+                if not getattr(attn, "use_sm120_mxfp8_wo_a", False):
+                    continue
+                G = attn.n_local_groups
+                R = attn.o_lora_rank
+                D = attn.wo_a.weight.shape[1]
+                assert attn.wo_a.weight.shape == (G * R, D), (
+                    f"DSpark SM120 MXFP8 wo_a expected weight shape {(G * R, D)}, "
+                    f"got {tuple(attn.wo_a.weight.shape)}"
+                )
+                weight_block_size = getattr(
+                    getattr(attn.wo_a, "quant_method", None),
+                    "weight_block_size",
+                    [32, 32],
+                )
+                scale_u8 = block_fp8_scale_to_mxfp8_e8m0(
+                    attn.wo_a.weight_scale_inv.data, (G * R, D), weight_block_size
+                )
+                attn._sm120_wo_a_mxfp8_sf = scale_u8.view(G, R, D // 32).contiguous()
         for stage in self.stages:
             stage.refresh_mhc_norm_weight_cache()
 

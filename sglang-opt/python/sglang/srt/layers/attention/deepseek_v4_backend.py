@@ -438,6 +438,31 @@ _bcg_prefill_graph_full_topk = eager_on_graph(True)(_prefill_graph_full_topk)
 _bcg_low_ratio_source_projections = eager_on_graph(True)(_low_ratio_source_projections)
 
 
+def _indexer_accepts_mxfp8_swizzled(indexer) -> bool:
+    from sglang.srt.layers.quantization.batch_invariant_quant import (
+        use_flashinfer_bi_quantizers,
+    )
+    from sglang.srt.layers.quantization.fp8 import Fp8LinearMethod
+    from sglang.srt.layers.quantization.fp8_utils import Mxfp8DenseGemmBackend
+
+    wq_b = getattr(indexer, "wq_b", None)
+    method = getattr(wq_b, "quant_method", None)
+    if not isinstance(method, Fp8LinearMethod):
+        return False
+    backend = getattr(method, "mxfp8_dense_backend", None)
+    if backend not in (
+        Mxfp8DenseGemmBackend.FLASHINFER_CUTEDSL,
+        Mxfp8DenseGemmBackend.FLASHINFER_CUTLASS,
+    ):
+        return False
+    if not (
+        getattr(method, "use_mxfp8", False)
+        or getattr(wq_b, "block_fp8_mxfp8_ready", False)
+    ):
+        return False
+    return not use_flashinfer_bi_quantizers(wq_b.weight.device)
+
+
 def _first_rows(act, n: int):
     """First ``n`` rows of ``act``, cut field by field for HIP's quantized activations
     (``Mxfp8Activation``, ``Fp8GridActivation``), which refuse a slice."""
@@ -3655,6 +3680,7 @@ class DeepseekV4AttnBackend(
         run_indexer: bool = True,
         index_q: Optional[Tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = None,
         compressor_ops: Optional[LowRatioCompressorOps] = None,
+        q_lora_quant=None,
     ) -> None:
         """Runs on every ratio 1/2 layer before its attention. ``index_q`` holds the
         decode indexer's projected queries for the rows of
@@ -3691,6 +3717,8 @@ class DeepseekV4AttnBackend(
                 x, positions = _first_rows(x, n), positions[:n]
                 if q_lora is not None:
                     q_lora = _first_rows(q_lora, n)
+                # Swizzled 128x4 MXFP8 scales cannot be sliced by row; fall back to BF16.
+                q_lora_quant = None
             req, pos = hoisted_req[:n], hoisted_pos[:n]
         if (
             forward_batch.forward_mode.is_extend()
@@ -3751,8 +3779,102 @@ class DeepseekV4AttnBackend(
             )
         if run_indexer and layer.indexer is not None:
             self._low_ratio_index_topk(
-                layer, x, q_lora, req, pos, forward_batch, index_q=index_q
+                layer,
+                x,
+                q_lora,
+                req,
+                pos,
+                forward_batch,
+                index_q=index_q,
+                q_lora_quant=q_lora_quant,
             )
+
+    def low_ratio_decode_score_scratch_numel(
+        self,
+        layer,
+        num_tokens: int,
+        forward_batch: ForwardBatch,
+    ) -> int:
+        """Exact 128B-aligned float32 element count for a low-ratio decode/verify
+        indexer score matrix, so multi-stream callers can allocate it on the main
+        stream before forking ``stream_sources`` (0 B extra side-stream CG pool)."""
+        if num_tokens <= 0 or layer.indexer is None:
+            return 0
+        plat = get_platform()
+        if not (plat.is_sm90 or plat.is_sm120):
+            return 0
+        mode = forward_batch.forward_mode
+        if not (mode.is_decode() or mode.is_target_verify()):
+            return 0
+        ratio = layer.compress_ratio
+        if ratio not in (1, 2):
+            return 0
+        from sglang.srt.model_executor.runner_utils.capture_mode import (
+            skip_candidate_filtering,
+            skip_low_ratio_indexer,
+        )
+
+        if skip_low_ratio_indexer(ratio):
+            return 0
+        hoisted_pos = getattr(self.forward_metadata, "low_ratio_pos_i64", None)
+        if hoisted_pos is not None:
+            num_tokens = min(num_tokens, int(hoisted_pos.shape[0]))
+        if num_tokens <= 0:
+            return 0
+        meta = (
+            self.forward_metadata.c1_indexer_metadata
+            if ratio == 1
+            else self.forward_metadata.c2_indexer_metadata
+        )
+        if meta is None:
+            return 0
+        skip_cand = skip_candidate_filtering()
+        is_source = (not skip_cand) and bool(layer.indexer.is_candidate_source)
+        is_consumer = (not skip_cand) and bool(layer.indexer.uses_candidates)
+        decode_candidates = getattr(self, "decode_candidates", None)
+        if is_source or is_consumer:
+            if isinstance(decode_candidates, SparseTableBackend):
+                return 0
+            if (
+                is_source
+                and getattr(decode_candidates, "use_deep_gemm_decode_publish", False)
+                and getattr(meta, "deep_gemm_metadata", None) is not None
+            ):
+                return 0
+        else:
+            full_topk = getattr(self, "full_topk_indexer", None)
+            if getattr(full_topk, "use_deep_gemm_decode", False):
+                return 0
+        req_cols = getattr(getattr(self, "req_to_token", None), "shape", (0, 0))[1]
+        if req_cols <= 0:
+            return 0
+        lmax = min(meta.max_compressed_seq_len, req_cols // ratio)
+        if lmax <= 0:
+            return 0
+        cols = lmax
+        published = self.forward_metadata.candidate_metadata
+        if (
+            is_consumer
+            and published is not None
+            and getattr(decode_candidates, "use_decode_candidate_only_scores", True)
+            and getattr(published, "decode_mask", None) is None
+        ):
+            blocks = getattr(published, "blocks", None)
+            if blocks is not None and blocks.ndim >= 2:
+                from sglang.kernels.ops.attention.dsv4.candidate_table import (
+                    CANDIDATE_BLOCK_SIZE,
+                )
+
+                cand_width = int(blocks.shape[1]) * CANDIDATE_BLOCK_SIZE
+                if 0 < 2 * cand_width <= lmax:
+                    cols = cand_width
+        from sglang.kernels.ops.attention.deep_select import (
+            get_input_stride_alignment_bytes,
+        )
+
+        align_elems = max(1, get_input_stride_alignment_bytes() // 4)
+        stride = ((cols + align_elems - 1) // align_elems) * align_elems
+        return num_tokens * stride
 
     def low_ratio_decode_index_positions(
         self, *, layer, positions: torch.Tensor, forward_batch: ForwardBatch
@@ -4265,12 +4387,24 @@ class DeepseekV4AttnBackend(
         *,
         rows_per_request=None,  # NOTE: only used in CP
         index_q=None,
+        q_lora_quant=None,
     ) -> None:
         is_source = layer.indexer.is_candidate_source
         is_consumer = layer.indexer.uses_candidates
         ratio = layer.compress_ratio
         published = self.forward_metadata.candidate_metadata
         mode = forward_batch.forward_mode
+        from sglang.srt.layers.quantization.mxfp8_input import Mxfp8SwizzledInput
+
+        q_lora_for_indexer = (
+            q_lora_quant
+            if (
+                isinstance(q_lora_quant, Mxfp8SwizzledInput)
+                and q_lora_quant.data.shape[0] == x.shape[0]
+                and _indexer_accepts_mxfp8_swizzled(layer.indexer)
+            )
+            else q_lora
+        )
         if mode.is_decode() or mode.is_target_verify():
             from sglang.srt.model_executor.runner_utils.capture_mode import (
                 skip_candidate_filtering,
@@ -4283,7 +4417,7 @@ class DeepseekV4AttnBackend(
                 is_source = is_consumer = False
 
             inputs = self._make_low_ratio_decode_indexer_inputs(
-                layer, x, q_lora, req, pos, mode, index_q=index_q
+                layer, x, q_lora_for_indexer, req, pos, mode, index_q=index_q
             )
             if is_source:
                 published = self.decode_candidates.publish_decode(inputs)
@@ -4296,7 +4430,7 @@ class DeepseekV4AttnBackend(
             inputs = self._make_low_ratio_prefill_indexer_inputs(
                 layer,
                 x,
-                q_lora,
+                q_lora_for_indexer,
                 req,
                 pos,
                 forward_batch,
@@ -4749,12 +4883,18 @@ class DeepseekV4AttnBackend(
                 from sglang.kernels.ops.attention.flash_mla_sm120 import (
                     SM120_DECODE_MAX_TOKENS,
                     flash_mla_with_kvcache_sm120,
+                    sm120_supports_native_heads,
                 )
 
-                # The 64-head pad only serves the decode kernel's h_q
-                # specialization; the prefill kernel takes any h_q, so drop it.
+                # The 64-head pad only serves V4's decode kernel h_q
+                # specialization; prefill and CakeMix V41 take native heads directly.
                 real_heads = layer.tp_q_head_num
-                if q.shape[0] > SM120_DECODE_MAX_TOKENS:
+                extra_bpt = (
+                    extra_k_cache.shape[-1] if extra_k_cache is not None else 0
+                )
+                if q.shape[0] > SM120_DECODE_MAX_TOKENS or sm120_supports_native_heads(
+                    swa_k_cache.shape[-1], real_heads, extra_bpt
+                ):
                     if q.shape[-2] > real_heads:
                         q = q[..., :real_heads, :].contiguous()
                     if attn_sink is not None and attn_sink.shape[0] > real_heads:

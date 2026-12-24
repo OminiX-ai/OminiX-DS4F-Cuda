@@ -854,3 +854,115 @@ def test_idle_rank_eager_late_dp_counts_released_state_no_crash():
             assert late_layer_seen_ids[0] is not None and late_layer_seen_ids[0].shape == (1024,)
         else:
             assert late_layer_seen_ids[0] is None
+
+
+def test_p4_routed_mxfp8_gather_records_ag_meta_and_nreal_hint():
+    """Verify Phase 4 routed-MXFP8 gather wiring:
+    1) MAX_LEN dense hierarchical_all_gather wraps ag_nreal_hint and records
+       note_routed_ag_meta(topk_ids_complete=True, n_real_ptr=n_real, rows=rows).
+    2) MAX_LEN sparse hierarchical_sparse_routed_ag records topk_ids_complete=False.
+    3) SUM_LEN varlen gather activates via p4_striped_ag_enabled=True even when
+       SGLANG_SM120_VARLEN_HIER_PREFILL=False, and calls note_routed_ag_meta
+       with n_real_ptr=None, rows=slot (no NameError!).
+    4) Dead-CTA branch skip in _unpack_and_swizzle_routed_rows_kernel.
+    """
+    import contextlib
+    import inspect
+
+    src = inspect.getsource(sm120_rmg._unpack_and_swizzle_routed_rows_kernel.fn)
+    assert "if pid1 * BLOCK < H:" in src
+    assert "if (pid1 + 1) * BLOCK > H:" in src
+
+    events = []
+
+    class _FakeKernel:
+        def __getitem__(self, grid):
+            return lambda *a, **kw: None
+
+    @contextlib.contextmanager
+    def _ag_nreal_hint(n_real, **kw):
+        events.append(("ag_nreal_hint", n_real, kw["rows"], kw["row_bytes"]))
+        yield
+
+    def _make_hier(*, sparse_max_len=False, striped_varlen=False):
+        return SimpleNamespace(
+            disabled=False,
+            supports_skip_ag_transpose=True,
+            island_size=4,
+            p4_striped_ag_enabled=striped_varlen,
+            ag_nreal_hint=_ag_nreal_hint,
+            should_sparse_routed_ag=lambda *a, **kw: sparse_max_len,
+            hierarchical_sparse_routed_ag=lambda *a, **kw: events.append(("sparse_ag",)),
+            should_hierarchical_ag=lambda *a, **kw: True,
+            hierarchical_all_gather=lambda *a, **kw: events.append(("hier_ag",)),
+            should_varlen_routed_ag=lambda *a, **kw: striped_varlen,
+            hierarchical_varlen_routed_ag=lambda *a, **kw: events.append(("varlen_ag", tuple(kw["sizes"]))),
+            note_routed_ag_meta=lambda **kw: events.append(
+                ("ag_meta", kw["topk_ids_complete"], kw["n_real_ptr"] is not None, kw["rows"])
+            ),
+        )
+
+    moe = SimpleNamespace(
+        topk=SimpleNamespace(topk_config=SimpleNamespace(top_k=6)),
+        experts=SimpleNamespace(num_experts=384),
+        gate=SimpleNamespace(weight=torch.empty((384, 128))),
+    )
+    local = torch.randn((32, 128), dtype=torch.bfloat16)
+    n_real = torch.tensor([12], dtype=torch.int32)
+    fb = SimpleNamespace(num_token_non_padded=n_real)
+
+    # 1) MAX_LEN dense hierarchical AG -> ag_nreal_hint + topk_ids_complete=True
+    events.clear()
+    fake_tp = SimpleNamespace(world_size=8, hierarchical_numa_comm=_make_hier(sparse_max_len=False))
+    with (
+        envs.SGLANG_SM120_SPARSE_IPC_AG.override(False),
+        patch.object(sm120_rmg, "_use_fused_routed_mxfp8_pack", return_value=True),
+        patch.object(sm120_rmg, "_note_dp_gather_in_prefill_graph"),
+        patch.object(sm120_rmg, "_route_local_cuda", return_value=(torch.zeros((32, 6), dtype=torch.int32), torch.ones((32, 6)))),
+        patch.object(sm120_rmg, "_quantize_and_pack_routed_rows_kernel", _FakeKernel()),
+        patch.object(sm120_rmg, "_unpack_and_swizzle_routed_rows_kernel", _FakeKernel()),
+        patch.object(sm120_rmg, "get_parallel", return_value=SimpleNamespace(tp_group=fake_tp)),
+    ):
+        sm120_rmg.gather_sm120_routed_mxfp8(moe, local, fb, None)
+    assert any(e[0] == "ag_nreal_hint" and e[2] == 32 for e in events)
+    assert ("ag_meta", True, True, 32) in events
+
+    # 2) MAX_LEN sparse AG -> topk_ids_complete=False
+    events.clear()
+    fake_tp = SimpleNamespace(world_size=8, hierarchical_numa_comm=_make_hier(sparse_max_len=True))
+    with (
+        envs.SGLANG_SM120_SPARSE_IPC_AG.override(True),
+        envs.SGLANG_SM120_SPARSE_IPC_AG_MIN_ROWS.override(1),
+        patch.object(sm120_rmg, "_use_fused_routed_mxfp8_pack", return_value=True),
+        patch.object(sm120_rmg, "_can_use_sparse_ag_for_moe", return_value=True),
+        patch.object(sm120_rmg, "_note_dp_gather_in_prefill_graph"),
+        patch.object(sm120_rmg, "_route_local_cuda", return_value=(torch.zeros((32, 6), dtype=torch.int32), torch.ones((32, 6)))),
+        patch.object(sm120_rmg, "_quantize_and_pack_routed_rows_kernel", _FakeKernel()),
+        patch.object(sm120_rmg, "_unpack_and_swizzle_routed_rows_kernel", _FakeKernel()),
+        patch.object(sm120_rmg, "get_parallel", return_value=SimpleNamespace(tp_group=fake_tp)),
+    ):
+        sm120_rmg.gather_sm120_routed_mxfp8(moe, local, fb, None)
+    assert ("sparse_ag",) in events
+    assert ("ag_meta", False, True, 32) in events
+
+    # 3) SUM_LEN varlen gather with p4_striped_ag_enabled=True (even with VARLEN_HIER_PREFILL=False)
+    events.clear()
+    fake_tp = SimpleNamespace(world_size=8, hierarchical_numa_comm=_make_hier(striped_varlen=True))
+    c1_sizes = [64, 0, 0, 0, 0, 0, 0, 0]
+    with (
+        envs.SGLANG_SM120_VARLEN_HIER_PREFILL.override(False),
+        envs.SGLANG_SM120_SPARSE_IPC_AG.override(False),
+        patch.object(sm120_rmg, "_use_fused_routed_mxfp8_pack", return_value=True),
+        patch.object(sm120_rmg, "_can_use_sparse_ag_for_moe", return_value=True),
+        patch.object(sm120_rmg, "_is_cuda_stream_capturing", return_value=False),
+        patch.object(sm120_rmg, "_note_dp_gather_in_prefill_graph"),
+        patch.object(sm120_rmg, "get_dp_global_num_tokens", return_value=c1_sizes),
+        patch.object(sm120_rmg, "dp_slot_in", return_value=0),
+        patch.object(sm120_rmg, "_route_local_cuda", return_value=(torch.zeros((32, 6), dtype=torch.int32), torch.ones((32, 6)))),
+        patch.object(sm120_rmg, "_quantize_and_pack_routed_rows_prefix_kernel", _FakeKernel()),
+        patch.object(sm120_rmg, "_unpack_and_swizzle_routed_rows_kernel", _FakeKernel()),
+        patch.object(sm120_rmg, "get_parallel", return_value=SimpleNamespace(tp_group=fake_tp)),
+    ):
+        sm120_rmg.gather_sm120_routed_mxfp8_varlen(moe, local, SimpleNamespace(), None)
+    assert ("varlen_ag", tuple(c1_sizes)) in events
+    assert ("ag_meta", False, False, 64) in events

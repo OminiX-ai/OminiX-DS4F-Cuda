@@ -290,21 +290,87 @@ class DSparkVerifyPlanner:
             self._ragged_verify_mode is RaggedVerifyMode.COMPACT and layout is not None
         )
 
+    def can_fold_dp_verify_tier_into_mlp_sync(self) -> bool:
+        """Whether this planner can precompute the local compact verify tier
+        before the MLP-sync gather and fold it into ``MLPSyncBatchInfo``,
+        eliminating the second per-step CPU barrier.
+
+        Requires ``carry_steps == 0`` (the default with overlap lag 2) so
+        computing the local budget before knowing ``is_extend_in_batch`` has no
+        carry-ring side effects if a peer turns out to be running prefill.
+        """
+        return (
+            self._dp_tier_gather_enabled
+            and self._budget_planner is not None
+            and self._budget_planner.carry_steps == 0
+        )
+
+    def prepare_local_verify_tier(
+        self, batch: Optional[ScheduleBatch], future_map: FutureMap
+    ) -> Optional[int]:
+        """Compute local budget and verify-tier token count before MLP-sync."""
+        if not self.can_fold_dp_verify_tier_into_mlp_sync():
+            return None
+        if (
+            batch is None
+            or batch.forward_mode.is_idle()
+            or batch.forward_mode.is_prebuilt()
+            or batch.batch_size() == 0
+        ):
+            return 0
+        if batch.forward_mode.is_extend():
+            return 0
+        draft_input = batch.spec_info
+        if draft_input is None:
+            return -1
+        if not self.plans_verify_budget(num_reqs=batch.batch_size()):
+            self._budget_planner.note_non_decode_step()
+            draft_input.verify_token_budget = None
+            batch.spec_verify_tier_num_tokens = (
+                batch.batch_size() * self.verify_num_draft_tokens
+            )
+            return int(batch.spec_verify_tier_num_tokens)
+        resolved = future_map.resolve_confidence_cpu(batch)
+        draft_input.verify_token_budget = self._budget_from_resolved(
+            resolved=resolved, req_pool_indices_cpu=batch.req_pool_indices_cpu
+        )
+        batch.spec_verify_tier_num_tokens = local_verify_tier_num_tokens(
+            bs=batch.batch_size(),
+            verify_token_budget=draft_input.verify_token_budget,
+            verify_num_draft_tokens=self.verify_num_draft_tokens,
+            min_verify_len=self._schedule_cfg.min_verify_len,
+        )
+        return int(batch.spec_verify_tier_num_tokens)
+
+    def confidence_budget_tier_provider(self):
+        if not self.can_fold_dp_verify_tier_into_mlp_sync():
+            return None
+        return self.prepare_local_verify_tier
+
     def prepare_verify_budget(
         self, batch: ScheduleBatch, future_map: FutureMap
     ) -> None:
         draft_input = batch.spec_info
         if self._budget_planner is None:
             return
+        if batch.forward_mode.is_extend() or batch.is_extend_in_batch:
+            if draft_input is not None:
+                draft_input.verify_token_budget = None
+            batch.spec_verify_tier_num_tokens = 0
+            batch.global_spec_verify_tier_num_tokens = None
+            batch._dspark_verify_tier_folded = False
+            self._budget_planner.note_non_decode_step()
+            return
+        if getattr(batch, "_dspark_verify_tier_folded", False):
+            # Local budget and cluster-wide tiers were already gathered inside
+            # the scheduler's MLP-sync exchange; skip the redundant barrier.
+            batch._dspark_verify_tier_folded = False
+            return
         if draft_input is None:
             local_tier_num_tokens = 0 if batch.batch_size() == 0 else -1
             self._maybe_gather_dp_verify_tier(
                 batch=batch, local_tier_num_tokens=local_tier_num_tokens
             )
-            return
-        if batch.forward_mode.is_extend() or batch.is_extend_in_batch:
-            self._budget_planner.note_non_decode_step()
-            self._maybe_gather_dp_verify_tier(batch=batch, local_tier_num_tokens=0)
             return
         if not self.plans_verify_budget(num_reqs=batch.batch_size()):
             self._budget_planner.note_non_decode_step()

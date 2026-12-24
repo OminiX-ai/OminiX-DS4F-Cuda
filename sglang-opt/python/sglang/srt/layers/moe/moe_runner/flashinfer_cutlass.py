@@ -8,6 +8,7 @@ small quant_info payload and route through ``MoeRunner``.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional
 
@@ -168,18 +169,46 @@ def _flashinfer_cutlass_fused_moe():
 
 
 # Matches the default tune_max_num_tokens of FlashInfer's cutlass_fused_moe.
+# Live SM120 silicon sweep (#24) proved that raising tune_max_num_tokens above
+# 8192 (e.g. 32768/65536) REGRESSES latency (+8.4% at 65K) AND explodes peak
+# workspace VRAM (+3.7 GB: 8.23 -> 11.92 GB), whereas keeping <= 8192 with
+# autotune(True) + use_fused_finalize=True beats untuned at every M in
+# [512..65536] (-3.7% to -31.9%) with zero extra VRAM.
 _FLASHINFER_DEFAULT_TUNE_MAX_NUM_TOKENS = 8192
+_SM120_CUTLASS_MOE_TUNE_MAX_TOKENS = int(
+    os.environ.get("SGLANG_SM120_CUTLASS_MOE_TUNE_MAX_NUM_TOKENS", "8192")
+)
+# Optional SM120 token-count cap for use_fused_finalize. Default 0 (unlimited):
+# live SM120 sweep (#24) showed autotuned use_fused_finalize=True beats False
+# by 1.4%-3.0% even at M=32K/65K (395us memset < 806us finalizeMoeRoutingKernel).
+_SM120_FUSED_FINALIZE_MAX_TOKENS = int(
+    os.environ.get("SGLANG_SM120_MOE_FUSED_FINALIZE_MAX_TOKENS", "0")
+)
 
 
-# Tune range: the DP-gathered prefill chunk, capped at FlashInfer's default;
+def _should_use_fused_finalize(num_tokens: int) -> bool:
+    if not envs.SGLANG_FLASHINFER_MOE_FUSED_FINALIZE.get():
+        return False
+    if is_sm120() and _SM120_FUSED_FINALIZE_MAX_TOKENS > 0:
+        return num_tokens <= _SM120_FUSED_FINALIZE_MAX_TOKENS
+    return True
+
+
+# Tune range: the DP-gathered prefill chunk, capped at FlashInfer's default
+# (overridable on SM120 via SGLANG_SM120_CUTLASS_MOE_TUNE_MAX_NUM_TOKENS);
 # PD decode servers run no prefill, so they size it per call.
 def _cutlass_moe_tune_max_num_tokens(num_tokens: int) -> int:
     if get_disagg().disaggregation_mode == "decode":
         return next_power_of_2(num_tokens)
     prefill_tokens = max_prefill_buffer_tokens() or get_schedule().max_prefill_tokens
+    cap = (
+        max(1, _SM120_CUTLASS_MOE_TUNE_MAX_TOKENS)
+        if is_sm120()
+        else _FLASHINFER_DEFAULT_TUNE_MAX_NUM_TOKENS
+    )
     return min(
         prefill_tokens * deployment_attn_dp_size(),
-        _FLASHINFER_DEFAULT_TUNE_MAX_NUM_TOKENS,
+        cap,
     )
 
 
@@ -390,7 +419,7 @@ def _run_flashinfer_cutlass(
         tune_max_num_tokens=_cutlass_moe_tune_max_num_tokens(x.shape[0]),
         activation_type=_activation_type(runner_config),
         enable_alltoall=enable_alltoall,
-        use_fused_finalize=envs.SGLANG_FLASHINFER_MOE_FUSED_FINALIZE.get(),
+        use_fused_finalize=_should_use_fused_finalize(x.shape[0]),
     )[0]
 
     if quant_info.quant_type in ("bf16", "fp8"):
@@ -646,7 +675,7 @@ def _fused_experts_flashinfer_mxfp4_cutlass(
         ),
         tune_max_num_tokens=_cutlass_moe_tune_max_num_tokens(x.shape[0]),
         output=out,
-        use_fused_finalize=envs.SGLANG_FLASHINFER_MOE_FUSED_FINALIZE.get(),
+        use_fused_finalize=_should_use_fused_finalize(x.shape[0]),
         **humming_kwargs,
     )
 

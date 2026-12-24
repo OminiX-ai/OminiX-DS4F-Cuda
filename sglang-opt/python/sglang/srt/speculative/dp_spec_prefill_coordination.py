@@ -21,9 +21,14 @@ class DPSpecPrefillCoordinationPlan(msgspec.Struct, frozen=True):
         plan = cls(counts, logprob_counts, prefills, draft_width, verify_width)
         if not plan.heterogeneous:
             return plan
+        prefill_mask = (
+            prefills.bool().tolist()
+            if isinstance(prefills, torch.Tensor)
+            else [bool(p) for p in prefills]
+        )
         return msgspec.structs.replace(
             plan,
-            dspark_prefill_mask=prefills.bool().tolist(),
+            dspark_prefill_mask=prefill_mask,
             dspark_draft_mask=[False] * len(counts),
         )
 
@@ -67,6 +72,7 @@ class DPSpecPrefillCoordinationPlan(msgspec.Struct, frozen=True):
         batch.global_num_tokens_for_logprob = logprobs
         batch.dp_spec_prefill_coordination_applied = True
         batch.dp_spec_prefill_coordination_prefills = prefill_mask
+        batch.global_spec_verify_tier_num_tokens = None
         batch.is_extend_in_batch = True
         batch.can_run_decode_cuda_graph = False
         batch.can_run_dp_prefill_cuda_graph = False

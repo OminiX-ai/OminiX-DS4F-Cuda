@@ -152,17 +152,26 @@ def test_sm120_wo_a_triton_config_tiers():
 
     assert select_sm120_wo_a_triton_config(16, 1024, 4096, tma_available=True) == (
         "inline",
-        32,
+        16,
+        64,
         128,
+        4,
+        3,
+        True,
+    )
+    assert select_sm120_wo_a_triton_config(32, 1024, 4096, tma_available=True) == (
+        "inline",
+        32,
+        64,
         128,
         4,
         3,
         True,
     )
     assert select_sm120_wo_a_triton_config(64, 1024, 4096, tma_available=True) == (
-        "inline",
-        32,
-        128,
+        "prequant",
+        64,
+        64,
         128,
         4,
         3,
@@ -175,7 +184,34 @@ def test_sm120_wo_a_triton_config_tiers():
         128,
         4,
         3,
-        False,
+        True,
+    )
+    assert select_sm120_wo_a_triton_config(160, 1024, 4096, tma_available=True) == (
+        "prequant",
+        64,
+        64,
+        128,
+        4,
+        3,
+        True,
+    )
+    assert select_sm120_wo_a_triton_config(1024, 1024, 4096, tma_available=True) == (
+        "prequant",
+        128,
+        64,
+        128,
+        4,
+        3,
+        True,
+    )
+    assert select_sm120_wo_a_triton_config(4096, 1024, 4096, tma_available=True) == (
+        "prequant",
+        128,
+        64,
+        128,
+        4,
+        3,
+        True,
     )
     assert select_sm120_wo_a_triton_config(8192, 1024, 4096, tma_available=True) == (
         "prequant",
@@ -191,7 +227,7 @@ def test_sm120_wo_a_triton_config_tiers():
     assert select_sm120_wo_a_triton_config(4096, 1024, 4096, tma_available=False)[-1] is False
 
 
-@pytest.mark.parametrize("T", [0, 1, 60, 108, 256])
+@pytest.mark.parametrize("T", [0, 1, 32, 60, 108, 256])
 @pytest.mark.parametrize("fuse_mxfp8_quant", [False, True])
 def test_apply_sm120_mxfp8_wo_a_dispatch_and_contracts(monkeypatch, T, fuse_mxfp8_quant):
     from sglang.kernels.ops.gemm import sm120_wo_a_mxfp8 as wo_a_mod
@@ -217,27 +253,32 @@ def test_apply_sm120_mxfp8_wo_a_dispatch_and_contracts(monkeypatch, T, fuse_mxfp
     monkeypatch.setattr(wo_a_mod, "_has_tma", lambda: False)
     monkeypatch.setattr(
         wo_a_mod,
-        "_quant_o_token_major",
-        lambda x: (
-            calls.append(("quant_o", x.shape, None, None))
+        "_quant_o_prequant",
+        lambda x, **kw: (
+            calls.append(("quant_o", x.shape, kw, None))
             or (
-                torch.zeros(x.shape, dtype=torch.float8_e4m3fn),
-                torch.full((x.shape[0], x.shape[1], x.shape[2] // 32), 127, dtype=torch.uint8),
+                torch.zeros(
+                    (x.shape[1], kw.get("t_pad_m") or x.shape[0], x.shape[2]),
+                    dtype=torch.float8_e4m3fn,
+                ),
+                torch.full(
+                    (x.shape[1], kw.get("t_pad_m") or x.shape[0], x.shape[2] // 32),
+                    127,
+                    dtype=torch.uint8,
+                ),
+                kw.get("t_pad_m") or x.shape[0],
             )
         ),
     )
     monkeypatch.setattr(
-        wo_a_mod, "_wo_a_mxfp8_swapab_bf16_kernel", _FakeKernel("bf16")
-    )
-    monkeypatch.setattr(
         wo_a_mod,
-        "_wo_a_mxfp8_swapab_fused_wob_quant_kernel",
-        _FakeKernel("prequant_fused"),
+        "_wo_a_mxfp8_swapab_prequant_kernel",
+        _FakeKernel("prequant"),
     )
     monkeypatch.setattr(
         wo_a_mod,
         "_wo_a_mxfp8_inline_quant_fused_wob_kernel",
-        _FakeKernel("inline_fused"),
+        _FakeKernel("inline"),
     )
 
     out = deepseek_v4._apply_sm120_mxfp8_wo_a(
@@ -254,7 +295,6 @@ def test_apply_sm120_mxfp8_wo_a_dispatch_and_contracts(monkeypatch, T, fuse_mxfp
         assert isinstance(out, torch.Tensor)
         assert out.shape == (T, G, R)
         assert out.dtype == torch.bfloat16
-        assert [c[0] for c in calls] == ["quant_o", "bf16"]
     else:
         assert isinstance(out, Mxfp8SwizzledInput)
         assert out.data.shape == (T, G * R)
@@ -263,10 +303,11 @@ def test_apply_sm120_mxfp8_wo_a_dispatch_and_contracts(monkeypatch, T, fuse_mxfp
         groups_pad = (((G * R) // 32 + 3) // 4) * 4
         assert out.scales.shape == (t_pad * groups_pad,)
         assert out.scales.dtype == torch.uint8
-        if T <= 64:
-            assert [c[0] for c in calls] == ["inline_fused"]
-        else:
-            assert [c[0] for c in calls] == ["quant_o", "prequant_fused"]
+
+    if T <= 32:
+        assert [c[0] for c in calls] == ["inline"]
+    else:
+        assert [c[0] for c in calls] == ["quant_o", "prequant"]
 
 
 def test_sm120_wo_a_triton_zero_tokens_and_wob_fusion_gate(monkeypatch):

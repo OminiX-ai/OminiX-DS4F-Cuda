@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 from enum import Enum
 from functools import lru_cache, partial
@@ -1118,12 +1119,132 @@ def can_serve_block_fp8_as_mxfp8(
     return not resolve_block_fp8_mxfp8_backend().is_unsupported()
 
 
-def _b12x_or_cutlass_mxfp8_linear(input, weight, *args, **kwargs):
-    # SM12x: b12x has small-M tiles and beats CUTLASS at every M, but needs
-    # K % 128 == 0.
-    backend = "b12x" if weight.shape[1] % 128 == 0 else "cutlass"
+_SM120_MXFP8_DENSE_BACKEND = os.environ.get(
+    "SGLANG_SM120_MXFP8_DENSE_BACKEND", "auto"
+).strip().lower()
+_SM120_MXFP8_AUTOTUNE = os.environ.get(
+    "SGLANG_SM120_MXFP8_AUTOTUNE", "1"
+).strip().lower() not in ("0", "false", "no", "off")
+# Minimum M to allow backend="auto" (including cuDNN) on SM120.
+# Default 0: backend selection MUST be identical between eager warmup and CUDA
+# Graph capture! Switching b12x (eager warmup) -> auto (capture) caused warm
+# autotune-cache reboots to skip eager cuDNN plan construction and crash inside
+# capture with CudnnPlanBuildInCaptureError (#98), and pushed lazy allocations
+# into the capture pool. Set =512 only to force b12x in BOTH warmup & capture
+# for M<512 while keeping auto:tun for M>=512 prefill.
+_SM120_MXFP8_AUTO_MIN_M = int(
+    os.environ.get(
+        "SGLANG_SM120_MXFP8_AUTO_MIN_M",
+        os.environ.get("SGLANG_SM120_MXFP8_EAGER_AUTO_MIN_M", "0"),
+    )
+)
+_SM120_MXFP8_EAGER_AUTO_MIN_M = _SM120_MXFP8_AUTO_MIN_M
+# Enabled by default on SM120 for the proven cold-L2 winning range (#50:
+# 1.12x-2.07x for M<=32 on wqkv_a/idx_wq_b/se_up/se_down and 1.06x for M<=16
+# on wide-K wo_b N>=5120, K>=8192). Set SGLANG_SM120_MXFP8_SPLITK=0 to disable.
+_SM120_MXFP8_SPLITK = os.environ.get(
+    "SGLANG_SM120_MXFP8_SPLITK", "1"
+).strip().lower() not in ("0", "false", "no", "off")
+_SM120_MXFP8_SPLITK_MAX_M = int(
+    os.environ.get("SGLANG_SM120_MXFP8_SPLITK_MAX_M", "32")
+)
+# Higher M cap for ultra-skinny-N layers (N <= 2048, e.g. wqkv_a N=1792):
+# live SM120 cold-L2 sweep (#114) proved 3D BM=32 split-K wins 20.5-24.6us vs
+# b12x_q=32.8-41.0us / cudnn=70.5-75.1us across M=40..80 (-450..-820us/step),
+# while keeping idx_wq_b (N=4096) / se_up / se_down capped at MAX_M=32.
+_SM120_MXFP8_SPLITK_SKINNY_N_MAX_M = int(
+    os.environ.get("SGLANG_SM120_MXFP8_SPLITK_SKINNY_N_MAX_M", "80")
+)
+_SM120_MXFP8_SPLITK_SKINNY_N_MAX_N = int(
+    os.environ.get("SGLANG_SM120_MXFP8_SPLITK_SKINNY_N_MAX_N", "2048")
+)
+_SM120_MXFP8_SPLITK_WIDE_K_MAX_M = int(
+    os.environ.get("SGLANG_SM120_MXFP8_SPLITK_WIDE_K_MAX_M", "16")
+)
+_SM120_MXFP8_SPLITK_MAX_N = int(
+    os.environ.get("SGLANG_SM120_MXFP8_SPLITK_MAX_N", "5120")
+)
+
+_CACHED_FLASHINFER_AUTOTUNER = None
+_FLASHINFER_AUTOTUNER_RESOLVED = False
+
+
+def _sm120_is_autotuning() -> bool:
+    global _CACHED_FLASHINFER_AUTOTUNER, _FLASHINFER_AUTOTUNER_RESOLVED
+    if not _FLASHINFER_AUTOTUNER_RESOLVED:
+        _FLASHINFER_AUTOTUNER_RESOLVED = True
+        try:
+            from flashinfer.autotuner import AutoTuner
+
+            _CACHED_FLASHINFER_AUTOTUNER = AutoTuner.get()
+        except Exception:
+            _CACHED_FLASHINFER_AUTOTUNER = None
+    return (
+        bool(_CACHED_FLASHINFER_AUTOTUNER.is_tuning_mode)
+        if _CACHED_FLASHINFER_AUTOTUNER is not None
+        else False
+    )
+
+
+def _sm120_select_mxfp8_dense_backend(
+    weight: torch.Tensor,
+    num_tokens: int,
+    *,
+    is_capturing: bool = False,
+    is_tuning: bool = False,
+    cudnn_reuses_graphs: bool = True,
+) -> str:
+    """Choose SM120 dense MXFP8 backend honoring ``SGLANG_SM120_MXFP8_DENSE_BACKEND``.
+
+    Live SM120 silicon sweep (#24) showed ``backend="auto"`` with autotuning
+    beats hardcoded ``b12x:pin`` by 13%-28% across all prefill shapes (M>=512)
+    and 7%-39% on decode lm_head / CUDA-graph decode with ``max_abs=0.0``.
+
+    CRITICAL CUDA-GRAPH INVARIANT (#98): Backend selection MUST NOT vary with
+    ``is_capturing`` or ``is_tuning``. Eager warmup before capture must execute
+    the exact same backend & cached cuDNN tactic as capture itself, otherwise
+    warm autotune-cache reboots hit ``CudnnPlanBuildInCaptureError`` on unbuilt
+    cuDNN plans and push lazy workspaces into the capture memory pool.
+    """
+    del is_capturing, is_tuning
+    k_ok_b12x = weight.shape[1] % 128 == 0
+    pref = _SM120_MXFP8_DENSE_BACKEND
+    if pref in ("cudnn", "cutlass"):
+        return pref
+    if pref == "b12x":
+        return "b12x" if k_ok_b12x else "cutlass"
+    if pref == "auto":
+        if not k_ok_b12x:
+            return "cutlass"
+        # Protect against cuDNN graph-per-M churn when override-shape reuse is
+        # unavailable, and honor any explicit M cutoff identically in warmup & capture.
+        if not cudnn_reuses_graphs:
+            return "cutlass" if num_tokens >= 512 else "b12x"
+        if _SM120_MXFP8_AUTO_MIN_M > 0 and num_tokens < _SM120_MXFP8_AUTO_MIN_M:
+            return "b12x"
+        return "auto"
+    return "b12x" if k_ok_b12x else "cutlass"
+
+
+def _b12x_or_cutlass_mxfp8_linear(
+    input, weight, *args, pin_tactic: Optional[bool] = None, **kwargs
+):
+    # SM12x: dispatch identically across eager warmup, autotune, and CUDA Graph
+    # capture so cached cuDNN execution plans are always built eagerly before
+    # capture (#98).
+    num_tokens = input.numel() // input.shape[-1] if input.numel() else 0
+    cudnn_reuse = _cudnn_mxfp8_reuses_graphs() if input.is_cuda else True
+    backend = _sm120_select_mxfp8_dense_backend(
+        weight,
+        num_tokens,
+        cudnn_reuses_graphs=cudnn_reuse,
+    )
+    if pin_tactic is None:
+        effective_pin = (backend == "b12x") or (not _SM120_MXFP8_AUTOTUNE)
+    else:
+        effective_pin = True if backend == "b12x" else pin_tactic
     return flashinfer_mxfp8_blockscaled_linear(
-        input, weight, *args, backend=backend, pin_tactic=True, **kwargs
+        input, weight, *args, backend=backend, pin_tactic=effective_pin, **kwargs
     )
 
 
@@ -2585,7 +2706,7 @@ def _mxfp8_linear_batch_invariant(
     previous GEMM. Never reads a shape or M."""
     return (
         device_ok
-        and backend in ("cutlass", "cute-dsl")
+        and backend in ("cutlass", "cute-dsl", "b12x", "cudnn", "auto")
         and output_dtype in (torch.bfloat16, torch.float16)
     )
 
@@ -2643,6 +2764,43 @@ def flashinfer_mxfp8_blockscaled_linear(
     device_ok = mode_on and bi.flashinfer_bi_quant_device_ok(input_2d.device)
     if mode_on and not device_ok:
         _log_mxfp8_device_fallback(input_2d.device)
+
+    if (
+        _SM120_MXFP8_SPLITK
+        and not mode_on
+        and input_2d.is_cuda
+        and weight.is_cuda
+        and get_platform().is_sm120
+        and output_dtype in (torch.bfloat16, torch.float16)
+        and backend in ("auto", "b12x", "cutlass", "cudnn")
+    ):
+        if not _sm120_is_autotuning():
+            from sglang.kernels.ops.gemm.sm120_mxfp8_splitk import (
+                can_use_sm120_mxfp8_splitk,
+                sm120_mxfp8_splitk_gemm,
+            )
+
+            if can_use_sm120_mxfp8_splitk(
+                input_2d,
+                weight,
+                weight_scale,
+                input_scale=input_scale,
+                max_m=_SM120_MXFP8_SPLITK_MAX_M,
+                max_n=_SM120_MXFP8_SPLITK_MAX_N,
+                wide_k_max_m=_SM120_MXFP8_SPLITK_WIDE_K_MAX_M,
+                skinny_n_max_m=_SM120_MXFP8_SPLITK_SKINNY_N_MAX_M,
+                skinny_n_max_n=_SM120_MXFP8_SPLITK_SKINNY_N_MAX_N,
+            ):
+                out_sk = sm120_mxfp8_splitk_gemm(
+                    input_2d,
+                    weight,
+                    weight_scale,
+                    input_scale=input_scale,
+                    bias=bias,
+                    out_dtype=output_dtype,
+                )
+                return out_sk.view(*output_shape)
+
     if input_scale is None:
         q_input, x_scale_u8 = flashinfer_mxfp8_quantize(
             input_2d,

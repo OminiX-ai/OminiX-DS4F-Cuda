@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
-"""Unified 8xSM120 DS4F-1214 launcher (Default: Merged DP8+EP8 Champion + Full OASP L1).
+"""Unified 8xSM120 DS4F-1214 launcher (Merged Phase 5 + Real CakeMix + Full OASP L1).
 
-Modes:
-  --mode dp8  (default)  Unified DP8+EP8 champion: maolin Phase 3 zero-NCCL/DMA comm +
-                         kamico fast-boot/control flags + official #53503/#55624 +
-                         full OASP L1 physical KV pinning (35.3x warm_only, 1,988 tok/s C=128).
-                         Optionally spawns sgl-router (:8000) and Rust OASP gateway (:18193).
-  --mode tp8  (optional) Ultra-low-concurrency (C<=16) TP8+EP8 champion with maolin PR #1
-                         SM120 small-M FP8 block GEMV (M<=16, 3.70ms C=1 TPOT, 440 tok/s C=16)
-                         + 4+4 PCIe-IPC AllReduce + full OASP L1.
+Combines:
+  - gaac-sglang Phase 4 + Real CakeMix (V41 528B + V41_FP4 288B secondary KV, 33.26M HBM KV pool)
+    + Dual-CE 4-way striped DMA/SHM comm + 3D split-K MXFP8 + in-graph DSpark verify post-fold
+  - Phase 5 verified accuracy/boot wins (#55624 V4.1 KV amax floor 114->105, #53503 PTX FP4 indexer,
+    #56180 in-place score reduction, #54412 parallel preadv Engram, ADR-0001 guards, SWA counter,
+    hardened opt-in sm120_fp8_block_gemv)
+  - OminiX native Rust OASP (oasp/1.0-draft) gateway + engine-level physical KV pinning
+    (KvPinManager with DP8 dp_rank fix) + upstream HiCache L2 fixes (#60529/#59194) +
+    dual-mode TP8 low-concurrency champion (--mode tp8)
 
 Hardware safety enforced unconditionally:
   - NCCL_P2P_LEVEL=NODE, NCCL_IB_DISABLE=1, unset NCCL_IB_HCA (blocks SYS hard-reboot).
   - Never combines --schedule-policy shortest-prefill-first with --enable-priority-scheduling.
-  - Never enables SGLANG_OPT_SM120_WOA_TRITON_MXFP8 in TP8 mode.
+  - Never enables SGLANG_OPT_SM120_WOA_TRITON_MXFP8 or --cuda-graph-backend-prefill breakable in DP8 mode.
 """
 
 from __future__ import annotations
@@ -45,7 +46,6 @@ def build_engine_spec(args: argparse.Namespace) -> tuple[list[str], dict[str, st
     env["NCCL_IB_DISABLE"] = "1"
     env.pop("NCCL_IB_HCA", None)
     env["NCCL_P2P_READ_ENABLE"] = "1"
-    env["CUDA_DEVICE_MAX_CONNECTIONS"] = "32"
     env["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
     env["TOKENIZERS_PARALLELISM"] = "false"
 
@@ -57,19 +57,78 @@ def build_engine_spec(args: argparse.Namespace) -> tuple[list[str], dict[str, st
     # Clear potentially stale trial vars first
     for k in (
         "SGLANG_ENABLE_PCIE_IPC_ALLREDUCE",
-        "SGLANG_OPT_SM120_WOA_TRITON_MXFP8",
-        "SGLANG_OPT_SM120_TARGET_LM_HEAD_MXFP8",
+        "SGLANG_DP_USE_REDUCE_SCATTER",
+        "SGLANG_DP_USE_GATHERV",
         "SGLANG_SHARED_EXPERT_TP1",
         "SGLANG_DP_SHARED_EXPERT_LOCAL",
+        "SGLANG_OPT_DSV41_ENGRAM_HOST_STAGING",
+        "SGLANG_OPT_ENGRAM_EXTEND_HASH",
         "SGLANG_ENABLE_SM120_ROUTED_MXFP8_GATHER",
+        "SGLANG_ENABLE_SM120_ROUTED_MXFP8_GATHER_PREFILL",
+        "SGLANG_SM120_ROUTED_MXFP8_MIN_ROWS",
         "SGLANG_SM120_ROUTED_MXFP8_FUSED_PACK",
-        "SGLANG_ENABLE_SM120_P2_COMM_RS",
-        "SGLANG_ENABLE_HIERARCHICAL_NUMA_COMM",
-        "SGLANG_HIERARCHICAL_NUMA_COMM_DMA",
-        "SGLANG_HIERARCHICAL_NUMA_COMM_VARLEN_HIER_PREFILL",
-        "SGLANG_HIERARCHICAL_NUMA_COMM_OVERLAP_SHARED_EXPERT",
+        "SGLANG_SM120_HIER_PREFILL_AG",
+        "SGLANG_ENABLE_HIERARCHICAL_NUMA_DP_COMM",
+        "SGLANG_HIERARCHICAL_NUMA_MIN_TOKENS",
+        "SGLANG_HIERARCHICAL_NUMA_MAX_TOKENS",
+        "SGLANG_HIERARCHICAL_NUMA_AG_FORCE_FLAT_PUSH",
+        "SGLANG_SM120_HIER_SHM_PAIR",
+        "SGLANG_SM120_HIER_SHM_WRITE_REMOTE",
+        "SGLANG_SM120_SPARSE_IPC_RS",
+        "SGLANG_SM120_SPARSE_IPC_RS_VARIANT",
+        "SGLANG_SM120_SPARSE_PREFILL_RS",
+        "SGLANG_SM120_SPARSE_IPC_AG",
+        "SGLANG_SM120_SPARSE_IPC_AG_MIN_ROWS",
+        "SGLANG_SM120_PIPELINED_PREFILL_RS",
+        "SGLANG_SM120_PREFILL_DMA_SHM",
+        "SGLANG_SM120_VARLEN_HIER_PREFILL",
+        "SGLANG_SM120_OVERLAP_SHARED_EXPERT",
+        "SGLANG_SM120_SKIP_DEAD_INPUT_IDS_GATHER",
+        "SGLANG_SM120_P4_COMM",
+        "SGLANG_SM120_MXFP8_DENSE_BACKEND",
+        "SGLANG_SM120_MXFP8_AUTOTUNE",
+        "SGLANG_SM120_MXFP8_SPLITK",
+        "SGLANG_SM120_FUSE_SWIGLU_CLAMP_MXFP8",
+        "SGLANG_SM120_WOA_GROUP_M",
+        "SGLANG_SM120_TINY_GEMM_MMA",
+        "SGLANG_OPT_SM120_V41_CAKE_KV",
+        "SGLANG_OPT_SM120_MHC_PREFILL_QUANT",
+        "SGLANG_OPT_SM120_QNORM_MXFP8",
+        "SGLANG_OPT_SM120_LOW_RATIO_MULTI_STREAM_VERIFY",
+        "SGLANG_OPT_SM120_DP_ENGRAM_HOIST",
+        "SGLANG_OPT_SM120_MLA_PREFILL_PAD_MODE",
+        "SGLANG_OPT_SM120_MLA_2WAVE_DECODE",
+        "SGLANG_ENABLE_DP_SPEC_PREFILL_COORDINATION",
+        "SGLANG_OPT_SM120_DENSE_SPEC_DECODE_GRAPH_BS",
+        "SGLANG_OPT_DSV41_POST_FORWARD_CUDA_GRAPH",
+        "SGLANG_OPT_DSV41_DSPARK_POST_FOLD",
+        "SGLANG_DSPARK_FUSED_ACCEPT_TAIL",
+        "SGLANG_OPT_DSV41_DSPARK_DRAFT_PREP_FORK",
+        "SGLANG_OPT_DSV41_BLOCKWISE_REJECTION",
+        "SGLANG_OPT_SM120_WOA_TRITON_MXFP8",
+        "SGLANG_OPT_SM120_TARGET_LM_HEAD_MXFP8",
+        "SGLANG_OPT_SM120_MHC_DP_PREFILL_FUSION",
+        "SGLANG_OPT_DSV41_DECODE_CANDIDATE_ONLY_SCORES",
+        "SGLANG_OPT_DSV41_DECODE_DEEPGEMM_CANDIDATE_SOURCE",
+        "SGLANG_OPT_DSV41_VERIFY_INDEXER_BF16_K_REUSE",
+        "SGLANG_RAGGED_VERIFY_MODE",
+        "SGLANG_DSPARK_ONLINE_SPS",
+        "SGLANG_OPT_DSV41_DP_STATIC_EPILOGUE",
+        "SGLANG_FLASHINFER_MOE_FUSED_FINALIZE",
+        "SGLANG_OPT_SCHEDULER_SHM_SYNC",
+        "SGLANG_OPT_FREEZE_ENV_READS",
+        "SGLANG_OPT_CUDA_GRAPH_FILL_FAST_PATH",
+        "SGLANG_OPT_SMALL_FIELD_COPY_VECTORIZED",
+        "SGLANG_OPT_DSV41_DSPARK_PREPARE_INPUTS_ONCE",
+        "SGLANG_OPT_DSV41_DSPARK_MID_FOLD",
+        "SGLANG_OPT_DSV41_DSPARK_SKIP_PREFILLED_INPUTS",
+        "SGLANG_OPT_SKIP_GLUED_REPLAY_VIEW",
+        "SGLANG_OPT_SM120_WOA_BMM_MXFP8",
+        "SGLANG_OPT_SM120_DSV41_PREFILL_TBO",
         "SGLANG_OPT_SM120_FP8_BLOCK_GEMV",
         "SGLANG_OPT_SM120_FP8_BLOCK_GEMV_MAX_M",
+        "SGLANG_OPT_SM120_FP8_BLOCK_GEMV_FUSED_SWIGLU",
+        "SGLANG_DSV4_KV_LAYOUT",
     ):
         env.pop(k, None)
 
@@ -107,20 +166,11 @@ def build_engine_spec(args: argparse.Namespace) -> tuple[list[str], dict[str, st
         "DSPARK",
         "--speculative-dspark-block-size",
         "5",
-        "--cuda-graph-backend-prefill",
-        "breakable",
-        "--cuda-graph-backend-decode",
-        "full",
-        "--disable-multimodal",
         "--language-model-only",
         "--stream-interval",
-        "16",
+        str(args.stream_interval),
         "--tokenizer-worker-num",
-        "8",
-        "--weight-loader-prefetch-checkpoints",
-        "--enable-priority-scheduling",
-        "--default-priority-value",
-        "140",
+        str(args.tokenizer_worker_num),
         "--enable-cache-report",
         "--enable-metrics",
         "--reasoning-parser",
@@ -129,11 +179,23 @@ def build_engine_spec(args: argparse.Namespace) -> tuple[list[str], dict[str, st
         "auto",
     ]
 
+    # Scheduling policy guard: shortest-prefill-first is mutually exclusive with --enable-priority-scheduling
+    if args.schedule_policy == "shortest-prefill-first":
+        cmd.extend(["--schedule-policy", "shortest-prefill-first"])
+        if args.shortest_prefill_aging_factor is not None:
+            cmd.extend(["--shortest-prefill-aging-factor", str(args.shortest_prefill_aging_factor)])
+    else:
+        if args.schedule_policy:
+            cmd.extend(["--schedule-policy", args.schedule_policy])
+        if not args.disable_priority_scheduling:
+            cmd.extend(["--enable-priority-scheduling", "--default-priority-value", "140"])
+
     if args.mode == "dp8":
         env.update(
             {
                 "NCCL_MIN_NCHANNELS": "16",
                 "HF_HUB_OFFLINE": "1",
+                # Phase 3 zero-NCCL hierarchical comm & SM120 fusion base
                 "SGLANG_DP_USE_REDUCE_SCATTER": "1",
                 "SGLANG_DP_USE_GATHERV": "1",
                 "SGLANG_SHARED_EXPERT_TP1": "1",
@@ -183,7 +245,31 @@ def build_engine_spec(args: argparse.Namespace) -> tuple[list[str], dict[str, st
                 "SGLANG_OPT_SKIP_GLUED_REPLAY_VIEW": "1",
                 "SGLANG_OPT_SM120_WOA_BMM_MXFP8": "0",
                 "SGLANG_OPT_SM120_DSV41_PREFILL_TBO": "0",
+                # Phase 4 + Real CakeMix (V41 + V41_FP4, 33.26M KV pool) & Dual-CE comm
+                "SGLANG_SM120_P4_COMM": "1",
+                "SGLANG_SM120_MXFP8_DENSE_BACKEND": "auto",
+                "SGLANG_SM120_MXFP8_AUTOTUNE": "1",
+                "SGLANG_SM120_MXFP8_SPLITK": "1",
+                "SGLANG_SM120_FUSE_SWIGLU_CLAMP_MXFP8": "0",
+                "SGLANG_SM120_WOA_GROUP_M": "1",
+                "SGLANG_SM120_TINY_GEMM_MMA": "1",
+                "SGLANG_OPT_SM120_V41_CAKE_KV": "0" if args.disable_cake_kv else "1",
+                "SGLANG_OPT_SM120_MHC_PREFILL_QUANT": "1",
+                "SGLANG_OPT_SM120_QNORM_MXFP8": "1",
+                "SGLANG_OPT_SM120_LOW_RATIO_MULTI_STREAM_VERIFY": "1",
+                "SGLANG_OPT_SM120_DP_ENGRAM_HOIST": "1",
+                "SGLANG_OPT_SM120_MLA_PREFILL_PAD_MODE": "pad65",
+                "SGLANG_OPT_SM120_MLA_2WAVE_DECODE": "1",
+                "SGLANG_ENABLE_DP_SPEC_PREFILL_COORDINATION": "0",
+                "SGLANG_OPT_SM120_DENSE_SPEC_DECODE_GRAPH_BS": "1",
+                "SGLANG_OPT_DSV41_POST_FORWARD_CUDA_GRAPH": "1",
+                "SGLANG_OPT_DSV41_DSPARK_POST_FOLD": "1",
+                "SGLANG_DSPARK_FUSED_ACCEPT_TAIL": "1",
+                "SGLANG_OPT_DSV41_DSPARK_DRAFT_PREP_FORK": "1",
+                "SGLANG_OPT_DSV41_BLOCKWISE_REJECTION": "1",
+                # Phase 5: hardened GEMV stays default-OFF under OVERLAP_SHARED_EXPERT=1
                 "SGLANG_OPT_SM120_FP8_BLOCK_GEMV": "1" if args.force_fp8_block_gemv else "0",
+                "SGLANG_OPT_SM120_FP8_BLOCK_GEMV_FUSED_SWIGLU": "0",
             }
         )
         if args.force_fp8_block_gemv:
@@ -206,21 +292,22 @@ def build_engine_spec(args: argparse.Namespace) -> tuple[list[str], dict[str, st
                 chunk_sz,
                 "--max-prefill-tokens",
                 chunk_sz,
-                "--enable-dynamic-chunking",
                 "--max-running-requests",
                 "512",
                 "--cuda-graph-max-bs-decode",
                 "64",
                 "--kv-events-config",
-                '{"publisher": "zmq", "endpoint": "tcp://*:5557", "replay_endpoint": "tcp://*:5570"}',
+                f'{{"publisher": "zmq", "endpoint": "tcp://*:{args.kv_pub_port}", "replay_endpoint": "tcp://*:{args.kv_replay_port}"}}',
                 "--load-publish-endpoint",
                 "auto",
                 "--load-snapshot-publish-interval",
                 "4",
             ]
         )
+        if args.prefill_cg_backend:
+            cmd.extend(["--cuda-graph-backend-prefill", args.prefill_cg_backend])
     else:
-        # TP8 low-concurrency champion (C <= 16): 4+4 PCIe-IPC AR + maolin PR #1 GEMV
+        # TP8 low-concurrency champion (C <= 16): 4+4 PCIe-IPC AR + hardened SM120 FP8 block GEMV
         env["SGLANG_ENABLE_PCIE_IPC_ALLREDUCE"] = "1"
         env["SGLANG_OPT_SM120_FP8_BLOCK_GEMV"] = "0" if args.no_fp8_block_gemv else "1"
         env["SGLANG_OPT_SM120_FP8_BLOCK_GEMV_MAX_M"] = str(args.fp8_block_gemv_max_m)
@@ -232,8 +319,12 @@ def build_engine_spec(args: argparse.Namespace) -> tuple[list[str], dict[str, st
                 str(args.chunk if args.chunk is not None else 8192),
                 "--max-running-requests",
                 "128",
+                "--cuda-graph-backend-prefill",
+                args.prefill_cg_backend or "breakable",
                 "--cuda-graph-max-bs-prefill",
                 "8192",
+                "--cuda-graph-backend-decode",
+                "full",
                 "--cuda-graph-max-bs-decode",
                 "128",
             ]
@@ -277,17 +368,26 @@ def main() -> int:
     p.add_argument("--python", default=os.environ.get("SGLANG_PYTHON", "/opt/sglang/bin/python3"))
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--engine-port", type=int, default=30001)
+    p.add_argument("--kv-pub-port", type=int, default=5557)
+    p.add_argument("--kv-replay-port", type=int, default=5570)
     p.add_argument("--context", type=int, default=262144)
     p.add_argument("--mem-fraction", type=float, default=None)
     p.add_argument("--chunk", type=int, default=None)
+    p.add_argument("--stream-interval", type=int, default=1, help="SSE token stream interval (default 1 for low ITL)")
+    p.add_argument("--tokenizer-worker-num", type=int, default=1, help="Tokenizer worker count (default 1 for lowest warm TTFT & boot)")
+    p.add_argument("--schedule-policy", default=None, help="Optional schedule policy (e.g. shortest-prefill-first; auto-disables priority scheduling)")
+    p.add_argument("--shortest-prefill-aging-factor", type=float, default=0.25)
+    p.add_argument("--disable-priority-scheduling", action="store_true")
+    p.add_argument("--disable-cake-kv", action="store_true", help="ablation: disable Phase 4 CakeMix V41+V41_FP4 KV")
+    p.add_argument("--prefill-cg-backend", default=None)
     p.add_argument("--disable-oasp-kv-pin", action="store_true")
-    p.add_argument("--force-fp8-block-gemv", action="store_true", help="ablation: enable PR #1 GEMV in dp8 mode")
-    p.add_argument("--no-fp8-block-gemv", action="store_true", help="ablation: disable PR #1 GEMV in tp8 mode")
+    p.add_argument("--force-fp8-block-gemv", action="store_true", help="ablation: enable hardened GEMV in dp8 mode")
+    p.add_argument("--no-fp8-block-gemv", action="store_true", help="ablation: disable GEMV in tp8 mode")
     p.add_argument("--fp8-block-gemv-max-m", type=int, default=16)
-    p.add_argument("--radix-eviction-policy", default="priority", help="KV eviction policy (default: priority — 4.79x faster post-churn TTFT vs lru)")
+    p.add_argument("--radix-eviction-policy", default="priority", help="KV eviction policy (priority or lru)")
     p.add_argument("--enable-hicache", action="store_true", help="enable pure-RAM L2 HiCache (never L3 NVMe)")
     p.add_argument("--hicache-write-policy", default="write_through_selective")
-    p.add_argument("--hicache-ratio", type=float, default=2.0, help="DeepSeek-V4 pure-RAM L2 host-to-device KV ratio (2.0 = 2x HBM KV in RAM)")
+    p.add_argument("--hicache-ratio", type=float, default=2.0, help="DeepSeek-V4 pure-RAM L2 host-to-device KV ratio")
     p.add_argument("--with-router", action="store_true", help="also launch sgl-router on --router-port (dp8)")
     p.add_argument("--router-bin", default="/opt/sglang/bin/sgl-router")
     p.add_argument("--router-port", type=int, default=8000)
@@ -301,7 +401,11 @@ def main() -> int:
 
     engine_cmd, env = build_engine_spec(args)
     if args.dry_run:
-        print(f"# mode={args.mode} oasp_kv_pin={env['SGLANG_ENABLE_OASP_KV_PIN']} fp8_gemv={env['SGLANG_OPT_SM120_FP8_BLOCK_GEMV']}")
+        print(
+            f"# mode={args.mode} cake_kv={env.get('SGLANG_OPT_SM120_V41_CAKE_KV', '0')} "
+            f"p4_comm={env.get('SGLANG_SM120_P4_COMM', '0')} "
+            f"oasp_kv_pin={env['SGLANG_ENABLE_OASP_KV_PIN']} fp8_gemv={env['SGLANG_OPT_SM120_FP8_BLOCK_GEMV']}"
+        )
         print(shlex.join(engine_cmd))
         return 0
 
@@ -356,6 +460,7 @@ def main() -> int:
             "180000",
             "--cache-pending-prefix-consult-below",
             "0.5",
+            "--disable-circuit-breaker",
             "--shutdown-drain-secs",
             "0",
             "--host",

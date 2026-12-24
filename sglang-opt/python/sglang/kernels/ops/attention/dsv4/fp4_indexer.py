@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+import os
+import threading
+from typing import Iterator, Optional
+
 import torch
 import triton
 import triton.language as tl
 from triton.language.extra import libdevice
 
 from sglang.kernels.arch import current_arch
-from sglang.kernels.jit.utils import aligned_new_empty
+from sglang.kernels.jit.utils import aligned_new_empty, is_hip_runtime
 from sglang.kernels.ops.attention.deep_select import get_input_stride_alignment_bytes
 from sglang.kernels.ops.quantization.fp4_fake_quant import FP4_AMAX_FLOOR
 from sglang.kernels.ops.quantization.fp4_indexer_quant import (
@@ -22,6 +27,59 @@ INDEX_K_SLOT_BYTES = INDEX_K_PAYLOAD_BYTES.value + INDEX_K_SCALE_BYTES.value
 # Paged decode batches up to this many rows split all rows' tiles evenly over the GPU;
 # scores are bitwise identical to the per-row grid.
 _PAGED_BALANCED_MAX_BATCH = 4096
+
+_SCORE_SCRATCH_STATE = threading.local()
+
+
+@contextmanager
+def use_preallocated_score_buffer(
+    buf: Optional[torch.Tensor],
+) -> Iterator[None]:
+    """Supply a 1D float32 scratch buffer (allocated on the caller's main stream
+    before forking a side stream) to ``fp4_index_logits_paged`` /
+    ``fp4_index_logits_candidates``.
+
+    Eliminates stream-local CachingAllocator pool duplication on side streams
+    during CUDA Graph capture. Consumed at most once so two live score tensors
+    can never alias; caller must hold ``buf`` alive until main stream joins the
+    side stream.
+    """
+    prev = getattr(_SCORE_SCRATCH_STATE, "buf", None)
+    _SCORE_SCRATCH_STATE.buf = buf
+    try:
+        yield
+    finally:
+        _SCORE_SCRATCH_STATE.buf = prev
+
+
+def _alloc_score_buffer(
+    rows: int,
+    cols: int,
+    device: torch.device,
+) -> torch.Tensor:
+    align_bytes = get_input_stride_alignment_bytes()
+    buf = getattr(_SCORE_SCRATCH_STATE, "buf", None)
+    if (
+        buf is not None
+        and rows > 0
+        and cols > 0
+        and buf.device == device
+        and buf.dtype == torch.float32
+        and buf.is_contiguous()
+        and (align_bytes <= 4 or buf.data_ptr() % align_bytes == 0)
+    ):
+        align_elems = max(1, align_bytes // 4)
+        stride = ((cols + align_elems - 1) // align_elems) * align_elems
+        needed = rows * stride
+        if buf.numel() >= needed:
+            _SCORE_SCRATCH_STATE.buf = None
+            return buf[:needed].as_strided((rows, cols), (stride, 1))
+    return aligned_new_empty(
+        shape=(rows, cols),
+        dtype=torch.float32,
+        device=device,
+        alignment_bytes=align_bytes,
+    )
 
 
 @triton.jit(do_not_specialize=["length"])
@@ -356,14 +414,28 @@ def index_k_rope_pack(
 
 
 @triton.jit
+def _ue8m0_to_f32(exps):
+    # Exact IEEE-754 2^(exps - 127) for all uint8 exps in [0, 254] (0 -> subnormal 2^-127).
+    bits = tl.where(exps == 0, 0x00400000, exps.to(tl.int32) << 23)
+    return bits.to(tl.float32, bitcast=True)
+
+
+@triton.jit
 def _e2m1_decode(code):
-    # code: uint 0..15 -> e2m1 value. exp = bits 2..1, mantissa = bit 0, sign = bit 3.
-    e = (code >> 1) & 3
-    m = (code & 1).to(tl.float32)
-    sub = m * 0.5
-    nor = (1.0 + m * 0.5) * tl.exp2((e - 1).to(tl.float32))
-    v = tl.where(e == 0, sub, nor)
-    return tl.where((code >> 3) == 1, -v, v)
+    # Bit-exact E2M1 decode without SFU exp2.
+    return _e2m1_decode_bits(code)
+
+
+def _can_use_ptx_fp4_decode(table: torch.Tensor) -> bool:
+    """Whether inline-PTX packed FP4->BF16 decode (upstream #53503) can run on
+    ``table``. Requires CUDA SM80+ and 4B-aligned table base & row stride so
+    each slot's four UE8M0 scale bytes load as one int32."""
+    raw = os.environ.get("SGLANG_OPT_SM120_FP4_INDEXER_PTX")
+    if raw is not None and raw.strip().lower() in ("0", "false", "no", "off"):
+        return False
+    if is_hip_runtime() or not table.is_cuda or not current_arch().is_sm_at_least(8):
+        return False
+    return (table.data_ptr() % 4 == 0) and (table.stride(0) % 4 == 0)
 
 
 @triton.jit
@@ -381,56 +453,16 @@ def _fp4_index_logits_tile(
     stride_wb,
     H: tl.constexpr,
     HALF_D: tl.constexpr,
+    BLOCK_L: tl.constexpr,
+    USE_PTX_DECODE: tl.constexpr,
 ):
-    offs_h = tl.arange(0, H)
-    offs_i = tl.arange(0, HALF_D)
-    page = slot // page_size
-    off = slot % page_size
-    row_base = page * row_stride
-    # K payload: [BLOCK_L, HALF_D] uint8
-    pay = tl.load(
-        table_ptr
-        + row_base[:, None]
-        + off[:, None] * INDEX_K_PAYLOAD_BYTES
-        + offs_i[None, :],
-        mask=valid[:, None],
-        other=0,
+    k_low, k_high = _fp4_index_k_tile(
+        table_ptr, slot, valid, page_size, row_stride, BLOCK_L, HALF_D, USE_PTX_DECODE
     )
-    low = _e2m1_decode(pay & 0x0F)
-    high = _e2m1_decode((pay >> 4) & 0x0F)
-    # e8m0 block scales: element j uses block j // 32 -> byte i uses block i // 16.
-    sc_idx = offs_i // 16
-    exps = tl.load(
-        table_ptr
-        + row_base[:, None]
-        + page_size * INDEX_K_PAYLOAD_BYTES
-        + off[:, None] * INDEX_K_SCALE_BYTES
-        + sc_idx[None, :],
-        mask=valid[:, None],
-        other=127,
+    q_even, q_odd, w = _fp4_index_row_query(
+        q_ptr, w_ptr, b, stride_qb, stride_qh, stride_wb, H, HALF_D
     )
-    scale = tl.exp2(exps.to(tl.float32) - 127.0)
-    k_low = (low * scale).to(tl.bfloat16)  # [BLOCK_L, HALF_D] elements 2i
-    k_high = (high * scale).to(tl.bfloat16)  # elements 2i+1
-
-    # queries: even / odd elements, [H, HALF_D] bf16
-    q_even = tl.load(
-        q_ptr + b * stride_qb + offs_h[:, None] * stride_qh + 2 * offs_i[None, :]
-    )
-    q_odd = tl.load(
-        q_ptr + b * stride_qb + offs_h[:, None] * stride_qh + 2 * offs_i[None, :] + 1
-    )
-
-    acc = tl.dot(q_even, tl.trans(k_low))  # [H, BLOCK_L] fp32
-    acc += tl.dot(q_odd, tl.trans(k_high))
-    # reference rounding points: bf16 dot -> relu -> * bf16 weight -> bf16 -> sum -> bf16
-    s = acc.to(tl.bfloat16).to(tl.float32)
-    s = tl.maximum(s, 0.0)
-    w = tl.load(w_ptr + b * stride_wb + offs_h).to(tl.float32)
-    s = (s * w[:, None]).to(tl.bfloat16).to(tl.float32)
-    logit = tl.sum(s, axis=0).to(tl.bfloat16).to(tl.float32)
-    logit = tl.where(valid, logit, float("-inf"))
-    return logit
+    return _fp4_index_logits_from_k(q_even, q_odd, w, k_low, k_high, valid)
 
 
 @triton.jit
@@ -450,6 +482,7 @@ def _fp4_index_logits_kernel(
     H: tl.constexpr,
     HALF_D: tl.constexpr,  # D // 2 == 64 nibble-pairs per row
     BLOCK_L: tl.constexpr,
+    USE_PTX_DECODE: tl.constexpr,
 ):
     # The caller returns for L == 0 and makes q contiguous. Exclude singleton
     # heads, whose stride is not constrained by PyTorch contiguity.
@@ -484,8 +517,136 @@ def _fp4_index_logits_kernel(
             stride_wb,
             H,
             HALF_D,
+            BLOCK_L,
+            USE_PTX_DECODE,
         )
         tl.store(out_ptr + b * L + offs_l, logit, mask=offs_l < L)
+
+
+@triton.jit
+def _fp4_index_logits_decode_grouped_kernel(
+    q_ptr,
+    w_ptr,
+    slots_ptr,
+    lens_ptr,
+    table_ptr,
+    out_ptr,
+    B,
+    L,
+    page_size,
+    row_stride,
+    slot_stride,
+    out_stride,
+    stride_qb,
+    stride_qh,
+    stride_wb,
+    GROUP: tl.constexpr,
+    LANES: tl.constexpr,
+    BLOCK_L: tl.constexpr,
+    HALF_D: tl.constexpr,
+    H: tl.constexpr,
+    USE_PTX_DECODE: tl.constexpr,
+):
+    first = tl.program_id(0) * GROUP
+    lanes = tl.arange(0, LANES)
+    row_mask = (lanes < GROUP) & (first + lanes < B)
+    lens_vec = tl.load(lens_ptr + first + lanes, mask=row_mask, other=-1)
+    vis_vec = tl.minimum(lens_vec, L)
+    # Pick the longest in-bounds row in the group so slots[ref_row, :max_vis]
+    # are all strictly within [0, lens[ref_row]), preventing OOB table reads
+    # when len0 < max_vis (e.g. DSpark verify rows or padded len0 == 0).
+    max_vis = tl.maximum(tl.max(vis_vec, axis=0), 0)
+    ref_offset = tl.argmax(vis_vec, axis=0)
+    ref_row = first + ref_offset
+    for tile in range(tl.program_id(1), tl.cdiv(L, BLOCK_L), tl.num_programs(1)):
+        offs_l = tile * BLOCK_L + tl.arange(0, BLOCK_L)
+        col_mask = offs_l < L
+        if tile * BLOCK_L >= max_vis:
+            for offset in tl.range(GROUP, loop_unroll_factor=1):
+                r = first + offset
+                if r < B:
+                    tl.store(
+                        out_ptr + r * out_stride + offs_l,
+                        float("-inf"),
+                        mask=col_mask,
+                    )
+        else:
+            load_valid_ref = offs_l < max_vis
+            slot_ref = tl.load(
+                slots_ptr + ref_row * slot_stride + offs_l,
+                mask=load_valid_ref,
+                other=0,
+            ).to(tl.int64)
+            k_low_ref, k_high_ref = _fp4_index_k_tile(
+                table_ptr,
+                slot_ref,
+                load_valid_ref,
+                page_size,
+                row_stride,
+                BLOCK_L,
+                HALF_D,
+                USE_PTX_DECODE,
+            )
+            # Hoist transpose once per tile so Triton does not re-stage K into
+            # shared memory for every row in the verify group (#53503).
+            kt_low_ref, kt_high_ref = tl.trans(k_low_ref), tl.trans(k_high_ref)
+
+            for offset in tl.range(0, GROUP, loop_unroll_factor=1):
+                r = first + offset
+                if r < B:
+                    len_r = tl.minimum(tl.load(lens_ptr + r), L)
+                    valid_r = offs_l < len_r
+                    if tile * BLOCK_L >= len_r:
+                        tl.store(
+                            out_ptr + r * out_stride + offs_l,
+                            float("-inf"),
+                            mask=col_mask,
+                        )
+                    else:
+                        q_even, q_odd, w = _fp4_index_row_query(
+                            q_ptr, w_ptr, r, stride_qb, stride_qh, stride_wb, H, HALF_D
+                        )
+                        if r == ref_row:
+                            logit = _fp4_index_logits_from_kt(
+                                q_even, q_odd, w, kt_low_ref, kt_high_ref, valid_r
+                            )
+                        else:
+                            slot_r = tl.load(
+                                slots_ptr + r * slot_stride + offs_l,
+                                mask=valid_r,
+                                other=0,
+                            ).to(tl.int64)
+                            same = (
+                                tl.sum(
+                                    (
+                                        ((slot_r != slot_ref) | (~load_valid_ref))
+                                        & valid_r
+                                    ).to(tl.int32),
+                                    axis=0,
+                                )
+                                == 0
+                            )
+                            if same:
+                                logit = _fp4_index_logits_from_kt(
+                                    q_even, q_odd, w, kt_low_ref, kt_high_ref, valid_r
+                                )
+                            else:
+                                k_low, k_high = _fp4_index_k_tile(
+                                    table_ptr,
+                                    slot_r,
+                                    valid_r,
+                                    page_size,
+                                    row_stride,
+                                    BLOCK_L,
+                                    HALF_D,
+                                    USE_PTX_DECODE,
+                                )
+                                logit = _fp4_index_logits_from_k(
+                                    q_even, q_odd, w, k_low, k_high, valid_r
+                                )
+                        tl.store(
+                            out_ptr + r * out_stride + offs_l, logit, mask=col_mask
+                        )
 
 
 def fp4_index_logits_decode(
@@ -495,6 +656,8 @@ def fp4_index_logits_decode(
     lens: torch.Tensor,
     table: torch.Tensor,
     page_size: int,
+    *,
+    rows_per_request: int = 1,
 ) -> torch.Tensor:
     """Decode index logits from the fp4 index-K pool. q [B, H, 128] bf16, weights
     [B, H], slots [B, L] int64, lens [B] int64, table = the layer's index-K page
@@ -507,16 +670,55 @@ def fp4_index_logits_decode(
     q = q.contiguous()
     weights = weights.to(torch.bfloat16).contiguous()
     slots = slots.contiguous()
+    lens_i64 = lens.to(torch.int64).contiguous()
     out = torch.empty((B, L), dtype=torch.float32, device=q.device)
-    if L == 0:
+    if B == 0 or L == 0:
         return out
-    BLOCK_L = 64
+    use_ptx = _can_use_ptx_fp4_decode(table)
+    if (
+        1 < rows_per_request <= 16
+        and B % rows_per_request == 0
+        and H == 32
+        and (current_arch().is_sm(9) or current_arch().is_sm(12))
+    ):
+        block_l = 128 if L >= 128 else 64
+        groups = B // rows_per_request
+        workers = min(
+            triton.cdiv(L, block_l),
+            max(1, triton.cdiv(current_arch().num_sms * 4, groups)),
+        )
+        _fp4_index_logits_decode_grouped_kernel[(groups, workers)](
+            q,
+            weights,
+            slots,
+            lens_i64,
+            table,
+            out,
+            B,
+            L,
+            page_size,
+            table.stride(0),
+            slots.stride(0),
+            out.stride(0),
+            q.stride(0),
+            q.stride(1),
+            weights.stride(0),
+            GROUP=rows_per_request,
+            LANES=triton.next_power_of_2(rows_per_request),
+            BLOCK_L=block_l,
+            HALF_D=INDEX_HEAD_DIM // 2,
+            H=H,
+            USE_PTX_DECODE=use_ptx,
+            num_warps=4,
+        )
+        return out
+    BLOCK_L = 128 if (L >= 128 and H == 32) else 64
     grid = (B, triton.cdiv(L, BLOCK_L))
     _fp4_index_logits_kernel[grid](
         q,
         weights,
         slots,
-        lens.to(torch.int64).contiguous(),
+        lens_i64,
         table,
         out,
         L,
@@ -528,9 +730,350 @@ def fp4_index_logits_decode(
         H=H,
         HALF_D=INDEX_HEAD_DIM // 2,
         BLOCK_L=BLOCK_L,
+        USE_PTX_DECODE=use_ptx,
         num_warps=4,
     )
     return out
+
+
+@triton.jit
+def _fp4_index_logits_candidates_grouped_kernel(
+    q_ptr,
+    w_ptr,
+    req_ptr,
+    req_table_ptr,
+    lens_ptr,
+    blocks_ptr,
+    table_ptr,
+    out_ptr,
+    B,
+    WIDTH,
+    req_table_cols,
+    page_size,
+    cache_stride,
+    req_stride,
+    blk_stride,
+    out_stride,
+    stride_qb,
+    stride_qh,
+    stride_wb,
+    BLOCK_SIZE: tl.constexpr,
+    RATIO: tl.constexpr,
+    GROUP: tl.constexpr,
+    LANES: tl.constexpr,
+    BLOCK_L: tl.constexpr,
+    HALF_D: tl.constexpr,
+    H: tl.constexpr,
+    USE_PTX_DECODE: tl.constexpr,
+):
+    if H > 1:
+        tl.assume(stride_qh == HALF_D * 2)
+    first = tl.program_id(0) * GROUP
+    lanes = tl.arange(0, LANES)
+    in_group = (lanes < GROUP) & (first + lanes < B)
+    req0 = tl.load(req_ptr + first).to(tl.int64)
+    req_lanes = tl.load(req_ptr + first + lanes, mask=in_group, other=-1).to(tl.int64)
+    len_lanes = tl.load(lens_ptr + first + lanes, mask=in_group, other=0).to(tl.int64)
+    same_req0 = in_group & (req_lanes == req0)
+    max_req0_len = tl.max(tl.where(same_req0, len_lanes, 0), axis=0)
+    max_tok_col = req_table_cols.to(tl.int64) - 1
+
+    for tile in range(tl.program_id(1), tl.cdiv(WIDTH, BLOCK_L), tl.num_programs(1)):
+        cols = tile * BLOCK_L + tl.arange(0, BLOCK_L)
+        col_valid = cols < WIDTH
+        blk_idx = cols // BLOCK_SIZE
+        blk_off = cols % BLOCK_SIZE
+
+        len0 = tl.load(lens_ptr + first).to(tl.int64)
+        blk0 = tl.load(
+            blocks_ptr + first * blk_stride + blk_idx, mask=col_valid, other=-1
+        ).to(tl.int64)
+        pos0 = blk0 * BLOCK_SIZE + blk_off
+        valid0 = col_valid & (blk0 >= 0) & (pos0 < len0)
+        load_valid0 = col_valid & (blk0 >= 0) & (pos0 < max_req0_len)
+        has_k0 = tl.sum(load_valid0.to(tl.int32), axis=0) > 0
+        # Keep k_low0/k_high0 out of scf.if phi nodes (zero global loads when
+        # load_valid0 is all-False) so Triton preserves exact dot/sum layout parity.
+        tok_col0 = tl.minimum(tl.maximum(pos0 * RATIO, 0), max_tok_col)
+        slot0 = (
+            tl.load(
+                req_table_ptr + req0 * req_stride + tok_col0,
+                mask=load_valid0,
+                other=0,
+            ).to(tl.int64)
+            // RATIO
+        )
+        k_low0, k_high0 = _fp4_index_k_tile(
+            table_ptr,
+            slot0,
+            load_valid0,
+            page_size,
+            cache_stride,
+            BLOCK_L,
+            HALF_D,
+            USE_PTX_DECODE,
+        )
+        # Hoist transpose once per tile across row 0 and all reusing rows (#53503).
+        kt_low0, kt_high0 = tl.trans(k_low0), tl.trans(k_high0)
+        if tl.sum(valid0.to(tl.int32), axis=0) > 0:
+            q_even0, q_odd0, w0 = _fp4_index_row_query(
+                q_ptr, w_ptr, first, stride_qb, stride_qh, stride_wb, H, HALF_D
+            )
+            logit0 = _fp4_index_logits_from_kt(
+                q_even0, q_odd0, w0, kt_low0, kt_high0, valid0
+            )
+            tl.store(out_ptr + first * out_stride + cols, logit0, mask=col_valid)
+        else:
+            tl.store(
+                out_ptr + first * out_stride + cols, float("-inf"), mask=col_valid
+            )
+
+        for offset in tl.range(1, GROUP, loop_unroll_factor=1):
+            r = first + offset
+            if r < B:
+                len_r = tl.load(lens_ptr + r).to(tl.int64)
+                blk_r = tl.load(
+                    blocks_ptr + r * blk_stride + blk_idx, mask=col_valid, other=-1
+                ).to(tl.int64)
+                pos_r = blk_r * BLOCK_SIZE + blk_off
+                valid_r = col_valid & (blk_r >= 0) & (pos_r < len_r)
+                if tl.sum(valid_r.to(tl.int32), axis=0) == 0:
+                    tl.store(
+                        out_ptr + r * out_stride + cols, float("-inf"), mask=col_valid
+                    )
+                else:
+                    req_r = tl.load(req_ptr + r).to(tl.int64)
+                    can_reuse = (
+                        has_k0
+                        & (req_r == req0)
+                        & (
+                            tl.sum(
+                                (((blk_r != blk0) | (~load_valid0)) & valid_r).to(
+                                    tl.int32
+                                ),
+                                axis=0,
+                            )
+                            == 0
+                        )
+                    )
+                    q_even, q_odd, w = _fp4_index_row_query(
+                        q_ptr, w_ptr, r, stride_qb, stride_qh, stride_wb, H, HALF_D
+                    )
+                    if can_reuse:
+                        logit = _fp4_index_logits_from_kt(
+                            q_even, q_odd, w, kt_low0, kt_high0, valid_r
+                        )
+                    else:
+                        tok_col_r = tl.minimum(tl.maximum(pos_r * RATIO, 0), max_tok_col)
+                        slot_r = (
+                            tl.load(
+                                req_table_ptr + req_r * req_stride + tok_col_r,
+                                mask=valid_r,
+                                other=0,
+                            ).to(tl.int64)
+                            // RATIO
+                        )
+                        k_low, k_high = _fp4_index_k_tile(
+                            table_ptr,
+                            slot_r,
+                            valid_r,
+                            page_size,
+                            cache_stride,
+                            BLOCK_L,
+                            HALF_D,
+                            USE_PTX_DECODE,
+                        )
+                        logit = _fp4_index_logits_from_k(
+                            q_even, q_odd, w, k_low, k_high, valid_r
+                        )
+                    tl.store(out_ptr + r * out_stride + cols, logit, mask=col_valid)
+
+
+def fp4_index_logits_candidates(
+    q: torch.Tensor,
+    weights: torch.Tensor,
+    req: torch.Tensor,
+    req_table: torch.Tensor,
+    lens: torch.Tensor,
+    blocks: torch.Tensor,
+    table: torch.Tensor,
+    page_size: int,
+    block_size: int,
+    ratio: int,
+    *,
+    rows_per_request: int = 1,
+    is_verify: bool = False,
+) -> torch.Tensor:
+    """Fused candidate-block decode scoring directly from ``blocks`` and ``req_table``.
+
+    Avoids materializing `[B, width]` positions, valid masks, and slot tables,
+    emits 128B-aligned FP32 scores ready for `topk_transform_ragged_v2`, and
+    dynamically reuses dequantized K tiles across consecutive verify rows of the
+    same request whenever their candidate block tiles match (bitwise identical).
+    """
+    assert q.dtype == torch.bfloat16 and q.shape[-1] == INDEX_HEAD_DIM
+    assert table.dtype == torch.uint8 and table.dim() == 2
+    assert block_size > 0 and (block_size & (block_size - 1)) == 0
+    assert ratio in (1, 2)
+    B, H, _ = q.shape
+    num_blocks = blocks.shape[1]
+    width = num_blocks * block_size
+    q = q.contiguous()
+    weights = weights.to(torch.bfloat16).contiguous()
+    req = req.contiguous()
+    lens = lens.contiguous()
+    blocks = blocks.contiguous()
+    out = _alloc_score_buffer(B, width, q.device)
+    if B == 0 or width == 0:
+        return out
+    use_ptx = _can_use_ptx_fp4_decode(table)
+    block_l = 128 if (width >= 128 and H == 32) else 64
+    if 1 < rows_per_request <= 16 and H == 32:
+        group = rows_per_request
+    elif is_verify and B >= 2 and H == 32:
+        # Compact/ragged verify still groups consecutive tokens of the same request;
+        # the kernel checks `req_r == req0` and `blk_r == blk0` dynamically per tile.
+        group = min(4, B)
+    else:
+        group = 1
+    groups = triton.cdiv(B, group)
+    workers = min(
+        triton.cdiv(width, block_l),
+        max(1, triton.cdiv(current_arch().num_sms * 4, groups)),
+    )
+    _fp4_index_logits_candidates_grouped_kernel[(groups, workers)](
+        q,
+        weights,
+        req,
+        req_table,
+        lens,
+        blocks,
+        table,
+        out,
+        B,
+        width,
+        req_table.shape[1],
+        page_size,
+        table.stride(0),
+        req_table.stride(0),
+        blocks.stride(0),
+        out.stride(0),
+        q.stride(0),
+        q.stride(1),
+        weights.stride(0),
+        BLOCK_SIZE=block_size,
+        RATIO=ratio,
+        GROUP=group,
+        LANES=triton.next_power_of_2(group),
+        BLOCK_L=block_l,
+        HALF_D=INDEX_HEAD_DIM // 2,
+        H=H,
+        USE_PTX_DECODE=use_ptx,
+        num_warps=4,
+    )
+    return out
+
+
+@triton.jit
+def _finish_candidate_indexer_topk_kernel(
+    TopIdx,
+    Scores,
+    Blocks,
+    Lengths,
+    Requests,
+    ReqTable,
+    Pages,
+    BATCH,
+    K: tl.constexpr,
+    WIDTH,
+    OUT_WIDTH: tl.constexpr,
+    IDX_STRIDE,
+    SCORE_STRIDE,
+    BLK_STRIDE,
+    TABLE_STRIDE,
+    PAGE_STRIDE,
+    BLOCK_SIZE: tl.constexpr,
+    RATIO: tl.constexpr,
+    BLOCK: tl.constexpr,
+):
+    row = tl.program_id(0).to(tl.int64)
+    col = tl.arange(0, BLOCK)
+    in_batch = row < BATCH
+    c = tl.load(TopIdx + row * IDX_STRIDE + col, mask=in_batch & (col < K), other=-1).to(
+        tl.int64
+    )
+    c_ok = in_batch & (col < K) & (c >= 0) & (c < WIDTH)
+    sc = tl.load(Scores + row * SCORE_STRIDE + c, mask=c_ok, other=-float("inf"))
+    blk = tl.load(
+        Blocks + row * BLK_STRIDE + (c // BLOCK_SIZE), mask=c_ok, other=-1
+    ).to(tl.int64)
+    pos = blk * BLOCK_SIZE + (c % BLOCK_SIZE)
+    length = tl.load(Lengths + row, mask=in_batch, other=0).to(tl.int64)
+    valid = c_ok & (sc > -float("inf")) & (blk >= 0) & (pos >= 0) & (pos < length)
+    sentinel = 0x7FFFFFFF
+    sorted_pos = tl.sort(
+        tl.where(valid, pos, sentinel).to(tl.int32), descending=False
+    )
+    keep = in_batch & (col < K) & (sorted_pos < sentinel)
+    req_id = tl.load(Requests + row, mask=in_batch, other=0).to(tl.int64)
+    tok_col = tl.where(keep, sorted_pos.to(tl.int64) * RATIO, 0)
+    slot = (
+        tl.load(ReqTable + req_id * TABLE_STRIDE + tok_col, mask=keep, other=0).to(
+            tl.int64
+        )
+        // RATIO
+    )
+    tl.store(
+        Pages + row * PAGE_STRIDE + col,
+        tl.where(keep, slot.to(tl.int32), -1),
+        mask=col < OUT_WIDTH,
+    )
+
+
+def finish_candidate_indexer_topk(
+    top_idx: torch.Tensor,
+    scores: torch.Tensor,
+    blocks: torch.Tensor,
+    lengths: torch.Tensor,
+    req: torch.Tensor,
+    req_table: torch.Tensor,
+    page_indices: torch.Tensor,
+    block_size: int,
+    ratio: int,
+) -> None:
+    """Sort selected candidate positions ascending and write physical slots in one launch.
+
+    Replaces `positions.gather` + `masked_fill` + `argsort` + 3 `gather`/`where` ops.
+    Writes all rows and columns of `page_indices` (padding with -1 past `bs` / `k`).
+    """
+    if not page_indices.shape[0]:
+        return
+    bs = lengths.numel()
+    k = top_idx.shape[1]
+    width = scores.shape[1]
+    out_width = page_indices.shape[1]
+    _finish_candidate_indexer_topk_kernel[(page_indices.shape[0],)](
+        top_idx,
+        scores,
+        blocks,
+        lengths,
+        req,
+        req_table,
+        page_indices,
+        bs,
+        k,
+        width,
+        out_width,
+        top_idx.stride(0),
+        scores.stride(0),
+        blocks.stride(0),
+        req_table.stride(0),
+        page_indices.stride(0),
+        BLOCK_SIZE=block_size,
+        RATIO=ratio,
+        BLOCK=triton.next_power_of_2(max(out_width, k, 2)),
+        num_warps=4,
+    )
 
 
 @triton.jit
@@ -557,6 +1100,7 @@ def _fp4_index_logits_paged_kernel(
     RATIO: tl.constexpr,
     HAS_MASK: tl.constexpr,
     BLOCK_L: tl.constexpr,
+    USE_PTX_DECODE: tl.constexpr,
 ):
     b = tl.program_id(0)
     n_vis = tl.minimum(tl.load(lens_ptr + b), L)
@@ -588,6 +1132,8 @@ def _fp4_index_logits_paged_kernel(
             stride_wb,
             H,
             HALF_D,
+            BLOCK_L,
+            USE_PTX_DECODE,
         )
         tl.store(out_ptr + b * out_stride + offs_l, logit, mask=offs_l < L)
 
@@ -616,8 +1162,6 @@ def fp4_index_logits_paged(
     assert q.dtype == torch.bfloat16 and q.shape[-1] == INDEX_HEAD_DIM
     assert table.dtype == torch.uint8 and table.ndim == 2
     assert ratio in (1, 2) and max_len <= req_table.shape[1] // ratio
-    # Each slot's four e8m0 exponents are read as one int32.
-    assert table.data_ptr() % 4 == 0 and table.stride(0) % 4 == 0
     assert req_table.stride(1) == 1
     if candidate_mask is not None:
         assert candidate_mask.shape[1] >= max_len and candidate_mask.stride(1) == 1
@@ -627,14 +1171,10 @@ def fp4_index_logits_paged(
     req = req.contiguous()
     lens = lens.contiguous()
     # Rows aligned for DeepSelect top-k (128B) also suit candidate-amax (8 floats).
-    out = aligned_new_empty(
-        shape=(batch, max_len),
-        dtype=torch.float32,
-        device=q.device,
-        alignment_bytes=get_input_stride_alignment_bytes(),
-    )
+    out = _alloc_score_buffer(batch, max_len, q.device)
     if not batch or not max_len:
         return out
+    use_ptx = _can_use_ptx_fp4_decode(table)
     if (
         1 < rows_per_request <= 16
         and batch % rows_per_request == 0
@@ -670,6 +1210,7 @@ def fp4_index_logits_paged(
             BLOCK_L=128,
             HALF_D=INDEX_HEAD_DIM // 2,
             H=heads,
+            USE_PTX_DECODE=use_ptx,
             num_warps=4,
         )
         return out
@@ -686,6 +1227,7 @@ def fp4_index_logits_paged(
             page_size,
             max_len,
             ratio,
+            use_ptx=use_ptx,
         )
         return out
     num_sms = current_arch().num_sms
@@ -713,18 +1255,20 @@ def fp4_index_logits_paged(
         RATIO=ratio,
         HAS_MASK=candidate_mask is not None,
         BLOCK_L=64,
+        USE_PTX_DECODE=use_ptx,
         num_warps=4,
     )
     return out
 
 
-# Exact fp4 -> bf16 decode, two elements per fma. The e2m1 code s|eem placed into a bf16
-# as s << 15 | eem << 6 reads as e2m1 * 2^-126 (e == 0 lands on bf16 subnormals); a
-# multiply by 2^126 and then by the block scale 2^(e8m0 - 127) is exact for the
-# exponents the quantizer writes (1..254), so values match _e2m1_decode * exp2 -> bf16
-# bit for bit, -0.0 included. One asm instance (pack=4) decodes one nibble of 4 payload
-# bytes ($2) into $0 = bf16x2(byte 0, byte 1) and $1 = bf16x2(byte 2, byte 3); $3 holds
-# the row's four packed e8m0 bytes and $7 the bit offset of this column's block.
+# Exact fp4 -> bf16 decode, two elements per fma (upstream #53503). The e2m1 code
+# s|eem placed into a bf16 as s << 15 | eem << 6 reads as e2m1 * 2^-126 (e == 0
+# lands on bf16 subnormals); a multiply by 2^126 and then by the block scale
+# 2^(e8m0 - 127) is exact for the exponents the quantizer writes (1..254), so
+# values match _e2m1_decode * exp2 -> bf16 bit for bit, -0.0 included. One asm
+# instance (pack=4) decodes one nibble of 4 payload bytes ($2) into $0 =
+# bf16x2(byte 0, byte 1) and $1 = bf16x2(byte 2, byte 3); $3 holds the row's four
+# packed e8m0 bytes and $7 the bit offset of this column's block.
 _FP4_BF16X2_PROLOGUE = """
 .reg .b32 s, a, c, z, x, m, n;
 bfe.u32 s, $3, $7, 8;
@@ -771,6 +1315,16 @@ def _fp4_nibble_to_bf16(pay, packed_exps, shift, ASM: tl.constexpr):
 
 
 @triton.jit
+def _e2m1_decode_bits(code):
+    # Same values as _e2m1_decode (including -0.0), built from the fp32 bit pattern.
+    c = code.to(tl.int32)
+    e = (c >> 1) & 3
+    m = c & 1
+    bits = tl.where(e == 0, m * 0x3F000000, ((e + 126) << 23) | (m << 22))
+    return (bits | ((c >> 3) << 31)).to(tl.float32, bitcast=True)
+
+
+@triton.jit
 def _fp4_index_k_tile(
     table_ptr,
     slot,
@@ -779,6 +1333,7 @@ def _fp4_index_k_tile(
     row_stride,
     BLOCK_L: tl.constexpr,
     HALF_D: tl.constexpr,
+    USE_PTX_DECODE: tl.constexpr,
 ):
     """One tile of index-K rows as the BF16 even/odd halves _fp4_index_logits_tile builds."""
     offs_i = tl.arange(0, HALF_D)
@@ -790,18 +1345,37 @@ def _fp4_index_k_tile(
         table_ptr + pay_off[:, None] + offs_i[None, :], mask=valid[:, None], other=0
     )
     sc_off = row_base + page_size * INDEX_K_PAYLOAD_BYTES + off * INDEX_K_SCALE_BYTES
-    # The four e8m0 exponents of a row as one word; masked rows get scale 1.
-    packed = tl.load(
-        (table_ptr + sc_off).to(tl.pointer_type(tl.int32)),
-        mask=valid,
-        other=0x7F7F7F7F,
-    )
-    packed = tl.broadcast_to(packed[:, None], (BLOCK_L, HALF_D))
-    # Byte i holds elements 2i and 2i+1, which use e8m0 block i // 16.
-    shift = 8 * (offs_i // (HALF_D // INDEX_K_SCALE_BYTES))
-    shift = tl.broadcast_to(shift[None, :], (BLOCK_L, HALF_D))
-    k_low = _fp4_nibble_to_bf16(pay, packed, shift, _FP4_LOW_BF16_ASM)
-    k_high = _fp4_nibble_to_bf16(pay, packed, shift, _FP4_HIGH_BF16_ASM)
+    if USE_PTX_DECODE:
+        # The four e8m0 exponents of a row as one word; masked rows get scale 1.
+        packed = tl.load(
+            (table_ptr + sc_off).to(tl.pointer_type(tl.int32)),
+            mask=valid,
+            other=0x7F7F7F7F,
+        )
+        packed = tl.broadcast_to(packed[:, None], (BLOCK_L, HALF_D))
+        # Byte i holds elements 2i and 2i+1, which use e8m0 block i // 16.
+        shift = 8 * (offs_i // (HALF_D // INDEX_K_SCALE_BYTES))
+        shift = tl.broadcast_to(shift[None, :], (BLOCK_L, HALF_D))
+        k_low = _fp4_nibble_to_bf16(pay, packed, shift, _FP4_LOW_BF16_ASM)
+        k_high = _fp4_nibble_to_bf16(pay, packed, shift, _FP4_HIGH_BF16_ASM)
+    else:
+        offs_s = tl.arange(0, INDEX_K_SCALE_BYTES)
+        exps = tl.load(
+            table_ptr + sc_off[:, None] + offs_s[None, :],
+            mask=valid[:, None],
+            other=127,
+        )
+        scale = _ue8m0_to_f32(exps)
+        # Byte i holds elements 2i and 2i+1, which use e8m0 block i // 16.
+        scale = tl.reshape(
+            tl.broadcast_to(
+                scale[:, :, None],
+                (BLOCK_L, INDEX_K_SCALE_BYTES, HALF_D // INDEX_K_SCALE_BYTES),
+            ),
+            (BLOCK_L, HALF_D),
+        )
+        k_low = (_e2m1_decode_bits(pay & 0x0F) * scale).to(tl.bfloat16)
+        k_high = (_e2m1_decode_bits(pay >> 4) * scale).to(tl.bfloat16)
     return k_low, k_high
 
 
@@ -815,8 +1389,10 @@ def _fp4_index_logits_from_k(q_even, q_odd, w, k_low, k_high, valid):
 @triton.jit
 def _fp4_index_logits_from_kt(q_even, q_odd, w, kt_low, kt_high, valid):
     """_fp4_index_logits_from_k on keys already transposed to [HALF_D, BLOCK_L]."""
+    # Chain acc explicitly into the second tl.dot so straight-line and looped
+    # kernels emit identical MMA accumulation sequences (bit-exact across paths).
     acc = tl.dot(q_even, kt_low)  # [H, BLOCK_L] fp32
-    acc += tl.dot(q_odd, kt_high)
+    acc = tl.dot(q_odd, kt_high, acc=acc)
     # Same rounding points as _fp4_index_logits_tile.
     s = acc.to(tl.bfloat16).to(tl.float32)
     s = tl.maximum(s, 0.0)
@@ -871,6 +1447,7 @@ def _fp4_index_logits_paged_grouped_kernel(
     BLOCK_L: tl.constexpr,
     HALF_D: tl.constexpr,
     H: tl.constexpr,
+    USE_PTX_DECODE: tl.constexpr,
 ):
     first = tl.program_id(0) * GROUP
     lanes = tl.arange(0, LANES)
@@ -888,10 +1465,10 @@ def _fp4_index_logits_paged_grouped_kernel(
             // RATIO
         )
         k_low, k_high = _fp4_index_k_tile(
-            table, slots, valid, page_size, cache_stride, BLOCK_L, HALF_D
+            table, slots, valid, page_size, cache_stride, BLOCK_L, HALF_D, USE_PTX_DECODE
         )
         # Transposed here, once per tile: Triton 3.9 otherwise stages the operand
-        # into shared memory again for every row of the group.
+        # into shared memory again for every row of the group (#53503).
         kt_low, kt_high = tl.trans(k_low), tl.trans(k_high)
         for offset in tl.range(GROUP, loop_unroll_factor=1):
             row = first + offset
@@ -935,6 +1512,7 @@ def _fp4_index_logits_paged_balanced_kernel(
     HAS_MASK: tl.constexpr,
     BLOCK_L: tl.constexpr,
     BLOCK_B: tl.constexpr,
+    USE_PTX_DECODE: tl.constexpr,
 ):
     # Every program takes an equal, contiguous share of all rows' tiles, so one long
     # row is spread over the whole GPU instead of a fixed number of CTAs per row.
@@ -976,7 +1554,14 @@ def _fp4_index_logits_paged_balanced_kernel(
                 // RATIO
             )
             k_low, k_high = _fp4_index_k_tile(
-                table_ptr, slot, valid, page_size, row_stride, BLOCK_L, HALF_D
+                table_ptr,
+                slot,
+                valid,
+                page_size,
+                row_stride,
+                BLOCK_L,
+                HALF_D,
+                USE_PTX_DECODE,
             )
             logit = _fp4_index_logits_from_k(q_even, q_odd, w, k_low, k_high, valid)
             tl.store(out_ptr + b * out_stride + offs_l, logit, mask=offs_l < L)
@@ -1000,6 +1585,7 @@ def _launch_fp4_index_logits_paged_balanced(
     programs_per_sm=8,
     num_warps=4,
     block_l=128,
+    use_ptx: bool = True,
 ):
     batch, heads, _ = q.shape
     num_sms = current_arch().num_sms
@@ -1028,5 +1614,6 @@ def _launch_fp4_index_logits_paged_balanced(
         HAS_MASK=candidate_mask is not None,
         BLOCK_L=block_l,
         BLOCK_B=triton.next_power_of_2(batch),
+        USE_PTX_DECODE=use_ptx,
         num_warps=num_warps,
     )

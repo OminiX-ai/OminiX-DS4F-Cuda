@@ -14,6 +14,7 @@ from sglang.srt.arg_groups.model_override_base import (
 )
 from sglang.srt.arg_groups.overrides import declare_resolution
 from sglang.srt.connector import ConnectorType
+from sglang.srt.environ import envs
 from sglang.srt.model_executor.cuda_graph_config import (
     ALLOWED_BACKENDS_PER_PHASE,
     Backend,
@@ -614,9 +615,14 @@ def generate_decode_cuda_graph_batch_sizes(server_args: Any, max_bs: int):
         )
     else:
         # Spec decoding case: less padding for smaller batch sizes
+        mid_end = (
+            39
+            if envs.SGLANG_OPT_SM120_DENSE_SPEC_DECODE_GRAPH_BS.get()
+            else 33
+        )
         capture_bs = (
             list(range(1, 9, 1))
-            + list(range(10, 33, 2))
+            + list(range(10, mid_end, 2))
             + list(range(40, 65, 4))
             + list(range(72, 257, 8))
             + list(range(272, max_bs + 1, 16))

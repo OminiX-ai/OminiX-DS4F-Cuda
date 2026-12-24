@@ -94,6 +94,52 @@ class TopKSelector:
             indices = indices.gather(-1, order)
         return values, indices
 
+    def candidate_topk(self, scores: torch.Tensor, k: int) -> torch.Tensor:
+        """Unordered top-``k`` column indices ``[rows, k]`` int32 over ``scores``.
+
+        Uses ``topk_transform_ragged_v2`` (register-resident radix select on CUDA)
+        under ``sgl_kernel`` and fused ``_positions`` under ``flashinfer``, avoiding
+        PyTorch ``scores.topk`` (``at::native::sbtopk::gatherTopK``).
+        """
+        rows, width = scores.shape
+        if rows == 0 or k == 0:
+            return scores.new_empty((rows, k), dtype=torch.int32)
+        if self.backend.is_sgl_kernel():
+            if (
+                scores.is_cuda
+                and scores.dtype == torch.float32
+                and scores.stride(1) == 1
+                and scores.stride(0) % 4 == 0
+                and 0 < k <= 2048
+            ):
+                from sglang.srt.runtime_context import get_exec
+
+                out = torch.empty((rows, k), dtype=torch.int32, device=scores.device)
+                lens = torch.full(
+                    (rows,), width, dtype=torch.int32, device=scores.device
+                )
+                offsets = torch.zeros((rows,), dtype=torch.int32, device=scores.device)
+                deterministic = False
+                try:
+                    deterministic = bool(
+                        get_exec().deterministic.enable_deterministic_inference
+                    )
+                except Exception:
+                    deterministic = False
+                topk_transform_ragged_v2(
+                    scores,
+                    lens,
+                    out_offsets=offsets,
+                    out_indices=out,
+                    deterministic=deterministic,
+                )
+                return out
+            return scores.topk(k, dim=-1, sorted=False).indices.to(torch.int32)
+        out = torch.empty((rows, k), dtype=torch.int32, device=scores.device)
+        lens = torch.full((rows,), width, dtype=torch.int32, device=scores.device)
+        self._positions(scores, lens, out)
+        return out
+
     def ragged(
         self,
         scores: torch.Tensor,

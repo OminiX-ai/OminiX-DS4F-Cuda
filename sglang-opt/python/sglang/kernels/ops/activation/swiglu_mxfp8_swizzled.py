@@ -8,6 +8,8 @@ followed by ``mxfp8_quantize_swizzled``.
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 import torch
 import triton
 import triton.language as tl
@@ -49,8 +51,17 @@ def _silu_mul_mxfp8_kernel(
     gate = tl.load(base + c[None, :], mask=mask, other=0.0).to(tl.float32)
     up = tl.load(base + hidden + c[None, :], mask=mask, other=0.0).to(tl.float32)
     if ALPHA is None:
-        act = (gate * tl.sigmoid(gate)).to(tl.bfloat16).to(tl.float32)
-        prod = (act * up).to(tl.bfloat16).to(tl.float32)
+        if LIMIT is not None:
+            # Matches SiluAndMulClampKernel (silu_and_mul_masked_post_quant.cuh):
+            # clamp gate/up against BF16-rounded LIMIT, compute silu(gate) * up
+            # in FP32, then round product to BF16 before MXFP8 quantization.
+            gate = tl.minimum(gate, LIMIT)
+            up = tl.maximum(up, -LIMIT)
+            up = tl.minimum(up, LIMIT)
+            prod = (gate * tl.sigmoid(gate) * up).to(tl.bfloat16).to(tl.float32)
+        else:
+            act = (gate * tl.sigmoid(gate)).to(tl.bfloat16).to(tl.float32)
+            prod = (act * up).to(tl.bfloat16).to(tl.float32)
     else:
         # the op order Inductor emits for swiglu_no_interleaved_with_alpha_and_limit
         gate = tl.minimum(gate, LIMIT, propagate_nan=tl.PropagateNan.ALL)
@@ -151,6 +162,28 @@ def silu_mul_mxfp8(hidden: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     return _swiglu_mxfp8(hidden, None, None)
 
 
+@lru_cache(maxsize=64)
+def _bf16_round_scalar(val: float) -> float:
+    return float(torch.tensor(float(val), dtype=torch.bfloat16).item())
+
+
+def silu_mul_clamp_mxfp8(
+    hidden: torch.Tensor, limit: float
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """``hidden [rows, 2n]`` bf16 (gate | up) -> quantized
+    ``silu(min(gate, limit)) * clamp(up, -limit, limit)`` in FlashInfer's 128x4
+    swizzled MXFP8 layout (byte-exact against ``silu_and_mul_clamp`` followed by
+    ``mxfp8_quantize_swizzled``)."""
+    return _swiglu_mxfp8(hidden, None, _bf16_round_scalar(limit))
+
+
+def silu_mul_clamp_mxfp8_deepgemm(
+    hidden: torch.Tensor, limit: float
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Same values as ``silu_mul_clamp_mxfp8`` with DeepGEMM packed UE8M0 scales."""
+    return _swiglu_mxfp8(hidden, None, _bf16_round_scalar(limit), deepgemm=True)
+
+
 def swiglu_oai_mxfp8(
     hidden: torch.Tensor, alpha: float, limit: float
 ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -172,6 +205,8 @@ def swiglu_oai_mxfp8_deepgemm(
 __all__ = [
     "can_use_silu_mul_mxfp8",
     "silu_mul_mxfp8",
+    "silu_mul_clamp_mxfp8",
+    "silu_mul_clamp_mxfp8_deepgemm",
     "swiglu_oai_mxfp8",
     "swiglu_oai_mxfp8_deepgemm",
 ]

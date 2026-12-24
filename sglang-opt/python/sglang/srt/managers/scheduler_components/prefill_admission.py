@@ -704,7 +704,9 @@ class PrefillAdder:
             self.log_storage_hit_tokens += storage_hit
         # Tokens whose Full KV is cached but which are prefilled again because
         # another component (the SWA window) no longer covers the match point.
-        self.log_gate_lost_tokens += max(0, getattr(req, "full_kv_hit_length", 0) - prefix_len)
+        self.log_gate_lost_tokens += max(
+            0, getattr(req, "full_kv_hit_length", 0) - prefix_len
+        )
 
         fulfilled_storage_hit = req.fulfilled_storage_hit_len(prefix_len)
         reason = None

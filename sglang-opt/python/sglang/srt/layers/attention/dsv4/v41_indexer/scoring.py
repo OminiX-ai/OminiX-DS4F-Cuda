@@ -16,15 +16,20 @@ from sglang.kernels.ops.attention.dsv4.candidate_scores import (
 )
 from sglang.kernels.ops.attention.dsv4.candidate_table import CANDIDATE_BLOCK_SIZE
 from sglang.kernels.ops.attention.dsv4.fp4_indexer import (
+    finish_candidate_indexer_topk,
     finish_paged_indexer_topk,
     finish_prefill_indexer_topk,
     flat_selection_slots,
+    fp4_index_logits_candidates,
     fp4_index_logits_decode,
     fp4_index_logits_paged,
 )
 from sglang.kernels.ops.attention.dsv4.fp4_indexer_rope import index_q_rope_pack_weights
 from sglang.kernels.ops.attention.dsv4.index_logits import flat_index_logits_tiles
-from sglang.kernels.ops.attention.dsv4.topk import plan_topk_v2
+from sglang.kernels.ops.attention.dsv4.topk import (
+    plan_topk_v2,
+    topk_transform_ragged_v2,
+)
 from sglang.srt.environ import envs
 from sglang.srt.runtime_context import get_platform
 from sglang.srt.utils.device import async_h2d
@@ -673,12 +678,88 @@ def select_decode_candidates(
     ratio = inputs.compress_ratio
     indexer = inputs.indexer
     req, pos = inputs.req_rows, inputs.positions
-    inputs.reset_outputs()
     bs = req.shape[0]
+    width = blocks.shape[1] * block_size
+    if bs == 0 or width == 0:
+        inputs.reset_outputs()
+        return
     lens = (pos + 1) // ratio
     q = indexer.queries(inputs.q_lora, inputs.freqs_cis[pos])
     weights = indexer.head_weights(inputs.x)
     table = token_to_kv_pool.get_index_k_with_scale_buffer(inputs.layer_id)
+    k = min(indexer.index_topk, width)
+    if (
+        q.is_cuda
+        and blocks.is_cuda
+        and block_size > 0
+        and (block_size & (block_size - 1)) == 0
+        and k <= 2048
+        and ratio in (1, 2)
+    ):
+        metadata = inputs.paged_metadata
+        rows_per_request = (
+            metadata.rows_per_request
+            if inputs.is_verify
+            and envs.SGLANG_OPT_DSV41_VERIFY_INDEXER_BF16_K_REUSE.get()
+            else 1
+        )
+        scores = fp4_index_logits_candidates(
+            q,
+            weights,
+            req,
+            req_to_token,
+            lens,
+            blocks,
+            table,
+            table.shape[1] // 68,
+            block_size,
+            ratio,
+            rows_per_request=rows_per_request,
+            is_verify=inputs.is_verify,
+        )
+        if selector is not None:
+            top_idx = selector.candidate_topk(scores, k)
+        elif (
+            scores.dtype == torch.float32
+            and scores.stride(1) == 1
+            and scores.stride(0) % 4 == 0
+        ):
+            from sglang.srt.runtime_context import get_exec
+
+            top_idx = torch.empty((bs, k), dtype=torch.int32, device=scores.device)
+            width_lens = torch.full(
+                (bs,), width, dtype=torch.int32, device=scores.device
+            )
+            zero_offsets = torch.zeros((bs,), dtype=torch.int32, device=scores.device)
+            deterministic = False
+            try:
+                deterministic = bool(
+                    get_exec().deterministic.enable_deterministic_inference
+                )
+            except Exception:
+                deterministic = False
+            topk_transform_ragged_v2(
+                scores,
+                width_lens,
+                out_offsets=zero_offsets,
+                out_indices=top_idx,
+                deterministic=deterministic,
+            )
+        else:
+            top_idx = scores.topk(k, dim=-1, sorted=False).indices.to(torch.int32)
+        finish_candidate_indexer_topk(
+            top_idx,
+            scores,
+            blocks,
+            lens,
+            req,
+            req_to_token,
+            inputs.out_page_indices,
+            block_size,
+            ratio,
+        )
+        return
+    inputs.reset_outputs()
     blocks64 = blocks.to(torch.int64)
     offsets = torch.arange(block_size, device=pos.device, dtype=torch.int64)
     positions = (blocks64[:, :, None] * block_size + offsets).flatten(1)
@@ -686,7 +767,6 @@ def select_decode_candidates(
     token_columns = (positions * ratio).clamp(0, req_to_token.shape[1] - 1)
     slots = req_to_token[req[:, None], token_columns].to(torch.int64) // ratio
     slots = slots.masked_fill(~valid, 0)
-    width = positions.shape[1]
     scores = fp4_index_logits_decode(
         q,
         weights,
@@ -695,7 +775,6 @@ def select_decode_candidates(
         table,
         table.shape[1] // 68,
     ).masked_fill_(~valid, -torch.inf)
-    k = min(indexer.index_topk, width)
     if selector is not None:
         top_vals, top_idx = selector.dense(scores, k)
     else:

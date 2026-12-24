@@ -23,12 +23,14 @@ TODO: move dsv4 MHC into the same abstraction
 from __future__ import annotations
 
 from functools import partial
+import os
 from typing import Any, Callable, NamedTuple, Optional, Tuple, TypeAlias, Union
 
 import msgspec
 import torch
 import torch.nn.functional as F
 
+from sglang.kernels.jit.utils import cache_once, load_jit
 from sglang.kernels.ops.layernorm.mhc_mega import mhc_mega_boundary
 from sglang.kernels.ops.layernorm.mhc_post_combine_norm_decode import (
     MAX_ROWS as DECODE_POST_COMBINE_MAX_ROWS,
@@ -58,11 +60,66 @@ from sglang.srt.model_executor.runner_utils.prefill_graph import (
 from sglang.srt.models.deepseek_v2 import MoEOutput
 from sglang.srt.runtime_context import get_forward, get_parallel, get_platform
 from sglang.srt.utils import is_gfx95_supported, is_hip, is_npu, is_xpu
+from sglang.srt.utils.custom_op import register_custom_op
 
 _is_gfx95_supported = is_gfx95_supported()
 _is_hip = is_hip()
 _is_npu = is_npu()
 _is_xpu = is_xpu()
+
+
+def _sm120_mhc_prefill_quant_enabled() -> bool:
+    val = os.environ.get("SGLANG_OPT_SM120_MHC_PREFILL_QUANT", "1").strip().lower()
+    return val not in ("0", "false", "no", "off")
+
+
+@cache_once
+def _mhc_post_combine_norm_prefill_quant_module():
+    return load_jit(
+        "mhc_post_combine_norm_prefill_quant",
+        cuda_files=["deepseek_v4/mhc_post_combine_norm_prefill.cuh"],
+        cuda_wrappers=[("run_quant", "MhcPostCombineNormPrefill<128>::run_quant")],
+    )
+
+
+@register_custom_op(mutates_args=["updated", "normalized", "q", "sf"])
+def _mhc_post_combine_norm_prefill_quant_op(
+    x: torch.Tensor,
+    residual: torch.Tensor,
+    post: torch.Tensor,
+    comb: torch.Tensor,
+    pre: torch.Tensor,
+    weight: torch.Tensor,
+    updated: torch.Tensor,
+    normalized: torch.Tensor,
+    q: torch.Tensor,
+    sf: torch.Tensor,
+    eps: float,
+) -> None:
+    _mhc_post_combine_norm_prefill_quant_module().run_quant(
+        x, residual, post, comb, pre, weight, updated, normalized, q, sf, eps
+    )
+
+
+def _mhc_post_combine_norm_prefill_quant(
+    x: torch.Tensor,
+    residual: torch.Tensor,
+    post: torch.Tensor,
+    comb: torch.Tensor,
+    pre: torch.Tensor,
+    weight: torch.Tensor,
+    eps: float,
+) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    m = x.shape[0]
+    updated, normalized = torch.empty_like(residual), torch.empty_like(x)
+    q = torch.empty((m, 5120), dtype=torch.float8_e4m3fn, device=x.device)
+    sf = torch.empty(
+        (m + 127) // 128 * 128 * 160, dtype=torch.uint8, device=x.device
+    )
+    _mhc_post_combine_norm_prefill_quant_op(
+        x, residual, post, comb, pre, weight, updated, normalized, q, sf, eps
+    )
+    return updated, normalized, q, sf
 
 
 # The fused all-reduce epilogues have world-size-templated kernels for TP2 and TP4.
@@ -1008,6 +1065,20 @@ def _post_fusion(
         )
         and not cfg.cp_prefill
     ):
+        if next.accepts_mxfp8 and _sm120_mhc_prefill_quant_enabled():
+            updated, normalized, q, sf = _mhc_post_combine_norm_prefill_quant(
+                y,
+                residual,
+                post_mix,
+                comb,
+                pre,
+                next.norm.weight,
+                next.norm.variance_epsilon,
+            )
+            return HcState(
+                updated, pre, HcQuantized(normalized, Mxfp8SwizzledInput(q, sf))
+            )
+
         from sglang.kernels.ops.layernorm.mhc_post_combine_norm_prefill import (
             mhc_post_combine_norm_prefill,
         )

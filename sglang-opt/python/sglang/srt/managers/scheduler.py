@@ -2065,6 +2065,7 @@ class Scheduler(
         )
 
         self._confidence_budget_prepare = None
+        self._confidence_budget_tier_provider = None
         if (
             needs_confidence_relay
             and get_schedule().launches_before_result
@@ -2073,6 +2074,11 @@ class Scheduler(
             self._confidence_budget_prepare = (
                 self.draft_worker.get_confidence_budget_prepare()
             )
+            get_tier_provider = getattr(
+                self.draft_worker, "get_confidence_budget_tier_provider", None
+            )
+            if callable(get_tier_provider):
+                self._confidence_budget_tier_provider = get_tier_provider()
 
         # If enable async D2H copy when overlap is enabled
         # Currently used by NVIDIA Confidential Computing (CC) only
@@ -3189,6 +3195,14 @@ class Scheduler(
             mm_input_validator=resolve_mm_input_validator(self.model_config),
         )
 
+    def _get_local_spec_verify_tier(
+        self, local_batch: Optional[ScheduleBatch]
+    ) -> Optional[int]:
+        provider = getattr(self, "_confidence_budget_tier_provider", None)
+        if provider is None:
+            return None
+        return provider(local_batch, self.future_map)
+
     def init_dp_attn_adapter(self) -> None:
         self.dp_attn_adapter = SchedulerDPAttnAdapter(
             model_runner=self.tp_worker.model_runner,
@@ -3201,6 +3215,7 @@ class Scheduler(
             get_require_mlp_sync=lambda: self.require_mlp_sync,
             get_shutting_down=lambda: self.gracefully_exit,
             on_peer_shutdown=self.handle_peer_shutdown,
+            get_spec_verify_tier=self._get_local_spec_verify_tier,
             **self.gc_controller.full_gc_vote_callbacks(),
             **self._dp_drain_column_callbacks(),
         )
@@ -5153,7 +5168,7 @@ class Scheduler(
 
         # Handle DP attention and log stats
         ret = self.dp_attn_adapter.maybe_prepare_mlp_sync_batch(
-            ret, need_sync=need_mlp_sync
+            ret, need_sync=need_mlp_sync, fold_verify_tier=True
         )
         # Decode->extend conversion keeps a heterogeneous dp step replayable.
         # A converted running batch stays the running batch; next step it comes

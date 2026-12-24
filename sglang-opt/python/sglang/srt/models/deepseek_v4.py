@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import concurrent.futures
 import functools
+import inspect
 import logging
+import os
 import time
 from array import array
 from contextlib import contextmanager, nullcontext
@@ -334,7 +336,9 @@ def sm120_mxfp8_wo_a_enabled(
     128x4 swizzled quantization into the epilogue. Strictly opt-in via
     ``SGLANG_OPT_SM120_WOA_TRITON_MXFP8``.
     """
-    if wo_a_fp8 is False or wo_a_keeps_quant_config is False:
+    if (wo_a_fp8 is False and wo_a_keeps_quant_config is not True) or (
+        wo_a_keeps_quant_config is False
+    ):
         return False
     if not (
         _is_cuda
@@ -366,6 +370,81 @@ def sm120_mxfp8_wo_a_enabled(
     return True
 
 
+def _env_flag_default(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() not in ("0", "false", "no", "off")
+
+
+def _sm120_q_norm_mxfp8_enabled() -> bool:
+    return _env_flag_default("SGLANG_OPT_SM120_QNORM_MXFP8", True)
+
+
+def _sm120_low_ratio_multi_stream_verify_enabled() -> bool:
+    return _env_flag_default("SGLANG_OPT_SM120_LOW_RATIO_MULTI_STREAM_VERIFY", True)
+
+
+def _sm120_low_ratio_multi_stream_verify_max_tokens() -> int:
+    # Above 128 tokens (e.g. bs=32..64 -> T=160..320), wq_b and fp4_index_logits_paged
+    # already saturate SM120's 188 SMs; capping multi-stream at 128 (matching
+    # MQALayer._multi_stream_bs_limit and DSparkAttention._multi_stream_bs_limit)
+    # prevents side-stream CachingAllocator pool bloat (+522 MB at bs=64 CG capture).
+    raw = os.environ.get("SGLANG_OPT_SM120_LOW_RATIO_MULTI_STREAM_VERIFY_MAX_TOKENS")
+    if raw is None:
+        return 128
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return 128
+
+
+def _sm120_dp_engram_hoist_enabled() -> bool:
+    return _env_flag_default("SGLANG_OPT_SM120_DP_ENGRAM_HOIST", True)
+
+
+def _engram_embed_is_local(engram) -> bool:
+    """Whether `engram.embed_rows` executes purely local lookup with zero collectives."""
+    embed = getattr(engram, "embed", None)
+    if embed is None or getattr(embed, "staged_by_scheduler", False):
+        return False
+    return bool(
+        getattr(embed, "_shared", False)
+        or getattr(embed, "_offload_backend", None) is not None
+        or getattr(embed, "peer", None) is not None
+    )
+
+
+def _indexer_accepts_mxfp8_swizzled(indexer) -> bool:
+    wq_b = getattr(indexer, "wq_b", None)
+    method = getattr(wq_b, "quant_method", None)
+    if not isinstance(method, Fp8LinearMethod):
+        return False
+    backend = getattr(method, "mxfp8_dense_backend", None)
+    if backend not in (
+        Mxfp8DenseGemmBackend.FLASHINFER_CUTEDSL,
+        Mxfp8DenseGemmBackend.FLASHINFER_CUTLASS,
+    ):
+        return False
+    if not (
+        getattr(method, "use_mxfp8", False)
+        or getattr(wq_b, "block_fp8_mxfp8_ready", False)
+    ):
+        return False
+    return not use_flashinfer_bi_quantizers(wq_b.weight.device)
+
+
+@functools.lru_cache(maxsize=1)
+def _sm120_wo_a_supports_fused_inv_rope() -> bool:
+    try:
+        from sglang.kernels.ops.gemm.sm120_wo_a_mxfp8 import sm120_wo_a_mxfp8_triton
+
+        params = inspect.signature(sm120_wo_a_mxfp8_triton).parameters
+        return "freqs_cis" in params and "positions" in params
+    except Exception:
+        return False
+
+
 def _apply_sm120_mxfp8_wo_a(
     o: torch.Tensor,
     w_fp8: torch.Tensor,
@@ -374,10 +453,14 @@ def _apply_sm120_mxfp8_wo_a(
     o_lora_rank: int,
     *,
     fuse_mxfp8_quant: bool = False,
+    freqs_cis: Optional[torch.Tensor] = None,
+    positions: Optional[torch.Tensor] = None,
+    head_dim: int = 512,
+    rope_dim: int = 64,
 ) -> torch.Tensor | Mxfp8SwizzledInput:
     """Compute ``o_out[t, g, r] = sum_d o[t, g, d] * w[g, r, d]`` on SM120 via
-    Triton swap-AB ``tl.dot_scaled`` MXFP8, optionally fusing ``wo_b``'s 128x4
-    swizzled MXFP8 quantization directly into the epilogue."""
+    Triton swap-AB ``tl.dot_scaled`` MXFP8, optionally fusing inverse RoPE and
+    ``wo_b``'s 128x4 swizzled MXFP8 quantization directly into the kernel."""
     from sglang.kernels.ops.gemm.sm120_wo_a_mxfp8 import sm120_wo_a_mxfp8_triton
 
     T, G, _ = o.shape
@@ -387,6 +470,14 @@ def _apply_sm120_mxfp8_wo_a(
     assert w_sf_u8 is not None, (
         "SM120 MXFP8 wo_a scales were not initialized in post_load_weights"
     )
+    extra_kwargs = {}
+    if freqs_cis is not None and positions is not None:
+        extra_kwargs = dict(
+            freqs_cis=freqs_cis,
+            positions=positions,
+            head_dim=head_dim,
+            rope_dim=rope_dim,
+        )
     out = sm120_wo_a_mxfp8_triton(
         o,
         w_fp8,
@@ -394,6 +485,7 @@ def _apply_sm120_mxfp8_wo_a(
         num_groups,
         o_lora_rank,
         fuse_mxfp8_quant=fuse_mxfp8_quant,
+        **extra_kwargs,
     )
     if fuse_mxfp8_quant:
         return Mxfp8SwizzledInput(*out)
@@ -1520,8 +1612,15 @@ class MqaAttentionBase(nn.Module):
             and q.shape[0] > 0
             and q.shape[1] == 1280
             and q.stride(1) == 1
-            and getattr(method, "mxfp8_dense_backend", None)
-            == Mxfp8DenseGemmBackend.FLASHINFER_CUTEDSL
+            and (
+                getattr(method, "mxfp8_dense_backend", None)
+                == Mxfp8DenseGemmBackend.FLASHINFER_CUTEDSL
+                or (
+                    getattr(method, "mxfp8_dense_backend", None)
+                    == Mxfp8DenseGemmBackend.FLASHINFER_CUTLASS
+                    and _sm120_q_norm_mxfp8_enabled()
+                )
+            )
             and (
                 getattr(method, "use_mxfp8", False)
                 or getattr(self.wq_b, "block_fp8_mxfp8_ready", False)
@@ -2198,17 +2297,49 @@ class MQALayer(MqaAttentionBase):
 
         stream_kv.wait_stream(current_stream)
         q_lora, q_for_wqb = self._compute_q_a(x_linear, qkv_a=qkv_a)
-        # NOTE: wait for the q_lora ready
+        q_lora_quant = (
+            q_for_wqb if isinstance(q_for_wqb, Mxfp8SwizzledInput) else None
+        )
+        # Pre-allocate the indexer score buffer on current_stream BEFORE
+        # stream_sources.wait_stream(current_stream) so stream_sources reuses
+        # current_stream's free pool (0 B side-stream pool duplication) with a
+        # strict wait-before-write / join-before-free lifetime.
+        score_scratch: Optional[torch.Tensor] = None
+        if self.indexer is not None and x.is_cuda:
+            scratch_fn = getattr(
+                attn_backend, "low_ratio_decode_score_scratch_numel", None
+            )
+            if scratch_fn is not None:
+                n_idx = (
+                    int(index_positions.shape[0])
+                    if index_positions is not None
+                    else int(x.shape[0])
+                )
+                scratch_numel = scratch_fn(self, n_idx, forward_batch)
+                if scratch_numel > 0:
+                    score_scratch = torch.empty(
+                        (scratch_numel,), dtype=torch.float32, device=x.device
+                    )
+        # NOTE: wait for the q_lora ready (and any prior user of score_scratch)
         if self.indexer is not None:
             stream_sources.wait_stream(current_stream)
         index_q = None
         if index_positions is not None:
             stream_index_q.wait_stream(current_stream)
+            indexer_q_lora = (
+                q_lora_quant
+                if (
+                    q_lora_quant is not None
+                    and q_lora_quant.data.shape[0] == index_positions.shape[0]
+                    and _indexer_accepts_mxfp8_swizzled(self.indexer)
+                )
+                else q_lora
+            )
             with torch.cuda.stream(stream_index_q):
                 index_q = index_q_and_weights(
                     indexer=self.indexer,
                     x=x,
-                    q_lora=q_lora,
+                    q_lora=indexer_q_lora,
                     freqs_cis=self.freqs_cis,
                     positions=index_positions,
                     head_weights_raw=index_weights_raw,
@@ -2222,7 +2353,14 @@ class MQALayer(MqaAttentionBase):
             # its join below, neither the main nor KV stream may issue an
             # attention-TP collective: all ranks must keep the same communicator
             # ordering, even though the indexer overlaps local Q/KV work.
-            with torch.cuda.stream(stream_sources):
+            from sglang.kernels.ops.attention.dsv4.fp4_indexer import (
+                use_preallocated_score_buffer,
+            )
+
+            with (
+                use_preallocated_score_buffer(score_scratch),
+                torch.cuda.stream(stream_sources),
+            ):
                 attn_backend.forward_low_ratio_sources(
                     layer=self,
                     x=x,
@@ -2231,6 +2369,7 @@ class MQALayer(MqaAttentionBase):
                     forward_batch=forward_batch,
                     run_compressor=False,
                     index_q=index_q,
+                    q_lora_quant=q_lora_quant,
                 )
 
         with torch.cuda.stream(stream_kv):
@@ -2241,6 +2380,7 @@ class MQALayer(MqaAttentionBase):
         current_stream.wait_stream(stream_kv)
         if self.compressor is not None or self.indexer is not None:
             current_stream.wait_stream(stream_sources)
+        del score_scratch
         return q
 
     def _forward_prepare_multi_stream_npu(
@@ -2387,6 +2527,7 @@ class MQALayer(MqaAttentionBase):
             q_lora, _ = self.wq_a(x_linear)
             qkv_a = None
 
+        q_lora_quant = None
         if self.use_fused_qk_norm_rope:
             q_lora_e8m0 = (
                 _is_gfx95_supported or _is_gfx1250_supported
@@ -2439,6 +2580,8 @@ class MQALayer(MqaAttentionBase):
             )
         else:
             q_lora, q_for_wqb = self._normalize_q_lora(q_lora)
+            if isinstance(q_for_wqb, Mxfp8SwizzledInput):
+                q_lora_quant = q_for_wqb
             q = self._compute_q_b(q_for_wqb, positions, q_out)
             self._compute_kv_to_cache(
                 x_linear, positions, forward_batch, attn_backend, qkv_a=qkv_a
@@ -2456,6 +2599,17 @@ class MQALayer(MqaAttentionBase):
                 forward_batch=forward_batch,
                 attn_backend=attn_backend,
                 skip_compressor=True,
+                q_lora_quant=(
+                    q_lora_quant
+                    if (
+                        q_lora_quant is not None
+                        and (
+                            not isinstance(q_lora_quant, Mxfp8SwizzledInput)
+                            or _indexer_accepts_mxfp8_swizzled(self.indexer)
+                        )
+                    )
+                    else None
+                ),
             )
         elif self.compressor is not None:
             current_stream.wait_stream(stream_compressor)
@@ -2552,6 +2706,8 @@ class MQALayer(MqaAttentionBase):
             else:
                 q_lora, q_for_wqb = self._normalize_q_lora(q_lora)
                 q, _ = self.wq_b(q_for_wqb)
+                if isinstance(q_for_wqb, Mxfp8SwizzledInput):
+                    q_lora_quant = q_for_wqb
 
             kv = (
                 qkv_a[..., self.q_lora_rank :]
@@ -2712,6 +2868,8 @@ class MQALayer(MqaAttentionBase):
                 q_out.copy_(q)
         else:
             q_lora, q_for_wqb = self._normalize_q_lora(q_lora)
+            if isinstance(q_for_wqb, Mxfp8SwizzledInput):
+                q_lora_quant = q_for_wqb
             if _is_hip:
                 q, q_lora, fuse_q_rope, self._hip_q_rope_freqs = _hip.compute_q_b(
                     self,
@@ -2807,6 +2965,7 @@ class MQALayer(MqaAttentionBase):
                     q_lora=q_lora,
                     positions=positions,
                     forward_batch=forward_batch,
+                    q_lora_quant=q_lora_quant,
                 )
         else:
             use_npu_cp_full_metadata = use_cp and _is_npu
@@ -2832,7 +2991,17 @@ class MQALayer(MqaAttentionBase):
                         q_lora=q_lora,
                         forward_batch=forward_batch,
                         attn_backend=attn_backend,
-                        q_lora_quant=q_lora_quant,
+                        q_lora_quant=(
+                            q_lora_quant
+                            if (
+                                q_lora_quant is not None
+                                and (
+                                    not isinstance(q_lora_quant, Mxfp8SwizzledInput)
+                                    or _indexer_accepts_mxfp8_swizzled(self.indexer)
+                                )
+                            )
+                            else None
+                        ),
                     )
             if self.compressor is not None:
                 if use_npu_cp_full_metadata:
@@ -2941,6 +3110,15 @@ class MQALayer(MqaAttentionBase):
                         _is_gfx95_supported
                         or getattr(self.wq_b.quant_method, "mxfp8_dense_backend", None)
                         == Mxfp8DenseGemmBackend.FLASHINFER_CUTEDSL
+                        or (
+                            getattr(
+                                self.wq_b.quant_method, "mxfp8_dense_backend", None
+                            )
+                            == Mxfp8DenseGemmBackend.FLASHINFER_CUTLASS
+                            and _sm120_low_ratio_multi_stream_verify_enabled()
+                            and x.shape[0]
+                            <= _sm120_low_ratio_multi_stream_verify_max_tokens()
+                        )
                     )
                 )
             )
@@ -3258,6 +3436,14 @@ class MQALayer(MqaAttentionBase):
                 and o.dtype == torch.bfloat16
             )
 
+            fuse_sm120_inv_rope = (
+                self.use_sm120_mxfp8_wo_a
+                and _sm120_wo_a_supports_fused_inv_rope()
+                and not _is_npu
+                and inv_rope is None
+                and not fuse_rope_wo_a
+                and not fuse_rope_quant
+            )
             if _is_npu:
                 cos4, sin4 = self._get_npu_rope_position_cache(
                     forward_batch, positions, o.dtype, inverse=True
@@ -3269,7 +3455,12 @@ class MQALayer(MqaAttentionBase):
                     sin4,
                     qk_nope_dim=self.qk_nope_head_dim,
                 )
-            elif inv_rope is None and not fuse_rope_wo_a and not fuse_rope_quant:
+            elif (
+                inv_rope is None
+                and not fuse_rope_wo_a
+                and not fuse_rope_quant
+                and not fuse_sm120_inv_rope
+            ):
                 # The fused path folds this in; it must not run twice.
                 fused_rope_inplace(
                     o[..., -self.qk_rope_head_dim :],
@@ -3303,6 +3494,10 @@ class MQALayer(MqaAttentionBase):
                     self.n_local_groups,
                     self.o_lora_rank,
                     fuse_mxfp8_quant=sm120_fuse_mxfp8_quant,
+                    freqs_cis=self.freqs_cis if fuse_sm120_inv_rope else None,
+                    positions=positions if fuse_sm120_inv_rope else None,
+                    head_dim=self.head_dim,
+                    rope_dim=self.qk_rope_head_dim,
                 )
             elif self.use_npu_arch35_mxfp8_wo_a:
                 o, o_scale = npu_quant_ops.dynamic_mx_quant(
@@ -4435,7 +4630,6 @@ class DeepseekV4Model(nn.Module):
             or hash_ids is None
             or num_tokens == 0
             or not (mode.is_decode() or mode.is_target_verify())
-            or get_parallel().attn_dp_size > 1
             or is_cp_active(forward_batch)
         ):
             return None
@@ -4446,7 +4640,29 @@ class DeepseekV4Model(nn.Module):
         ]
         if not layer_ids:
             return None
+        all_local = all(
+            _engram_embed_is_local(self.layers[i].engram) for i in layer_ids
+        )
+        if get_parallel().attn_dp_size > 1 and not (
+            all_local and _sm120_dp_engram_hoist_enabled()
+        ):
+            return None
         current_stream = torch.cuda.current_stream()
+        side_stream = self.engram_kv_stream
+        hoisted = {}
+        if all_local:
+            # Purely local lookup (e.g. per_numa_vmm / per_numa / peer): zero
+            # collectives run, so overlap both embed_rows and project on side_stream.
+            side_stream.wait_stream(current_stream)
+            with torch.cuda.stream(side_stream):
+                for i in layer_ids:
+                    engram = self.layers[i].engram
+                    h_slice = hash_ids[:, engram.layer_hash_index]
+                    emb = engram.embed_rows(h_slice, forward_batch, False)
+                    kv = engram.project(emb)
+                    # Hold h_slice & emb alive until the layer joins this stream.
+                    hoisted[i] = ((h_slice, emb), kv, side_stream.record_event())
+            return hoisted
         # Every rank looks up in layer order: the lookups' TP all-reduces stay here.
         embs = [
             self.layers[i].engram.embed_rows(
@@ -4456,9 +4672,7 @@ class DeepseekV4Model(nn.Module):
             )
             for i in layer_ids
         ]
-        side_stream = self.engram_kv_stream
         side_stream.wait_stream(current_stream)
-        hoisted = {}
         with torch.cuda.stream(side_stream):
             for i, emb in zip(layer_ids, embs):
                 kv = self.layers[i].engram.project(emb)
@@ -5644,7 +5858,9 @@ class DeepseekV4ForCausalLM(
                 # No swizzled MXFP8 scale buffer: these kept the block-FP8 fallback.
                 continue
             backend = method.mxfp8_dense_backend
-            if backend is None or not backend.is_flashinfer_cutedsl():
+            if backend is None or not (
+                backend.is_flashinfer_cutedsl() or backend.is_flashinfer_cutlass()
+            ):
                 continue
             if method.block_fp8_as_mxfp8:
                 # Deterministic execution keeps its pinned tactic.

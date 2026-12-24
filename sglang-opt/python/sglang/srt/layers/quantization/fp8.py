@@ -59,6 +59,7 @@ from sglang.srt.layers.quantization.base_config import (
     QuantizationConfig,
     QuantizeMethodBase,
 )
+from sglang.srt.layers.quantization import sm120_fp8_block_gemv
 from sglang.srt.layers.quantization.fp8_utils import (
     _deepgemm_block_fp8_supported,
     aiter_mxfp8_gfx1250_block_fp8_linear,
@@ -91,7 +92,6 @@ from sglang.srt.layers.quantization.fp8_utils import (
     use_aiter_bpreshuffle_gemm,
 )
 from sglang.srt.layers.quantization.kv_cache import BaseKVCacheMethod
-from sglang.srt.layers.quantization import sm120_fp8_block_gemv
 from sglang.srt.layers.quantization.kvfp4_tensor import E2M1_VALUES
 from sglang.srt.layers.quantization.marlin_utils_fp8 import (
     check_lora_marlin_fp8_moe_layer,
@@ -1543,6 +1543,7 @@ class Fp8LinearMethod(LinearMethodBase):
             self.block_quant
             and not self.use_mxfp8
             and type(x) is torch.Tensor
+            and not batch_invariant_or_deterministic()
             and sm120_fp8_block_gemv.enabled()
         ):
             out = sm120_fp8_block_gemv.maybe_apply(

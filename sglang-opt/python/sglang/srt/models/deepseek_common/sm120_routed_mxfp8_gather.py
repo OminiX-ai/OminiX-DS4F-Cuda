@@ -384,28 +384,30 @@ def _unpack_and_swizzle_routed_rows_kernel(
         src_row = row
 
     v = tl.load(src_ptr + src_row * ROW + offs, mask=offs < ROW, other=0)
-    tl.store(q_ptr + row * H + offs, v, mask=offs < H)
+    if pid1 * BLOCK < H:
+        tl.store(q_ptr + row * H + offs, v, mask=offs < H)
 
-    in_s = (offs >= H) & (offs < H + G)
-    g = tl.maximum(offs - H, 0).to(tl.int64)
-    swz_off = (
-        (row // 128) * TILE_ROW_STRIDE
-        + (g // 4) * 512
-        + ((row % 32) * 4 + ((row // 32) % 4)) * 4
-        + (g % 4)
-    )
-    tl.store(s_swz_ptr + swz_off, v, mask=in_s)
+    if (pid1 + 1) * BLOCK > H:
+        in_s = (offs >= H) & (offs < H + G)
+        g = tl.maximum(offs - H, 0).to(tl.int64)
+        swz_off = (
+            (row // 128) * TILE_ROW_STRIDE
+            + (g // 4) * 512
+            + ((row % 32) * 4 + ((row // 32) % 4)) * 4
+            + (g % 4)
+        )
+        tl.store(s_swz_ptr + swz_off, v, mask=in_s)
 
-    tl.store(
-        ids_ptr + row * K4 + (offs - H - G),
-        v,
-        mask=(offs >= H + G) & (offs < H + G + K4),
-    )
-    tl.store(
-        w_ptr + row * K4 + (offs - H - G - K4),
-        v,
-        mask=(offs >= H + G + K4) & (offs < H + G + 2 * K4),
-    )
+        tl.store(
+            ids_ptr + row * K4 + (offs - H - G),
+            v,
+            mask=(offs >= H + G) & (offs < H + G + K4),
+        )
+        tl.store(
+            w_ptr + row * K4 + (offs - H - G - K4),
+            v,
+            mask=(offs >= H + G + K4) & (offs < H + G + 2 * K4),
+        )
 
 
 def _use_fused_routed_mxfp8_pack(device: torch.device) -> bool:
@@ -649,6 +651,7 @@ def gather_sm120_routed_mxfp8(
 
     hier_comm = getattr(tp_group, "hierarchical_numa_comm", None)
     ag_transposed_2x4 = False
+    used_sparse_ag = False
     if (
         envs.SGLANG_SM120_SPARSE_IPC_AG.get()
         and rows >= max(1, int(envs.SGLANG_SM120_SPARSE_IPC_AG_MIN_ROWS.get()))
@@ -670,6 +673,7 @@ def gather_sm120_routed_mxfp8(
             num_experts=num_experts,
         )
         ag_transposed_2x4 = False
+        used_sparse_ag = True
     elif (
         use_fused_pack
         and hier_comm is not None
@@ -679,9 +683,22 @@ def gather_sm120_routed_mxfp8(
         and world == 8
         and hier_comm.should_hierarchical_ag(packed_global, packed_local)
     ):
-        hier_comm.hierarchical_all_gather(
-            packed_global, packed_local, skip_transpose=True
-        )
+        if hasattr(hier_comm, "ag_nreal_hint"):
+            with hier_comm.ag_nreal_hint(
+                n_real,
+                rows=rows,
+                row_bytes=row_bytes,
+                id_byte_off=hidden + groups,
+                top_k=topk,
+                pad_expert_id=num_experts,
+            ):
+                hier_comm.hierarchical_all_gather(
+                    packed_global, packed_local, skip_transpose=True
+                )
+        else:
+            hier_comm.hierarchical_all_gather(
+                packed_global, packed_local, skip_transpose=True
+            )
         ag_transposed_2x4 = True
     else:
         tp_group.all_gather_into_tensor(packed_global, packed_local)
@@ -726,6 +743,17 @@ def gather_sm120_routed_mxfp8(
             K4=4 * topk,
             ROW=row_bytes,
             BLOCK=block,
+        )
+    if (
+        hier_comm is not None
+        and not getattr(hier_comm, "disabled", True)
+        and hasattr(hier_comm, "note_routed_ag_meta")
+    ):
+        hier_comm.note_routed_ag_meta(
+            topk_ids=g_ids,
+            topk_ids_complete=not used_sparse_ag,
+            n_real_ptr=n_real,
+            rows=rows,
         )
     return Sm120RoutedMxfp8(
         hidden_q, scale, StandardTopKOutput(g_weights, g_ids, router_logits=None)
@@ -890,7 +918,13 @@ def gather_sm120_routed_mxfp8_varlen(
     hier_comm = getattr(tp_group, "hierarchical_numa_comm", None)
     is_uniform_sizes = len(sizes) == 8 and len(set(sizes)) == 1 and sizes[0] > 0
     want_p3_varlen_ag = (
-        (envs.SGLANG_SM120_VARLEN_HIER_PREFILL.get() and not is_uniform_sizes)
+        (
+            (
+                envs.SGLANG_SM120_VARLEN_HIER_PREFILL.get()
+                or bool(getattr(hier_comm, "p4_striped_ag_enabled", False))
+            )
+            and not is_uniform_sizes
+        )
         or (
             is_uniform_sizes
             and (
@@ -901,6 +935,7 @@ def gather_sm120_routed_mxfp8_varlen(
     )
     ag_transposed_2x4 = False
     ag_local_rows = 0
+    used_sparse_ag = False
     if (
         is_uniform_sizes
         and _is_cuda_stream_capturing()
@@ -959,6 +994,7 @@ def gather_sm120_routed_mxfp8_varlen(
             top_k=topk,
             num_experts=num_experts,
         )
+        used_sparse_ag = True
     elif not _try_chunked_hier_prefill_ag(
         tp_group, packed_local, packed_global, sizes, row_bytes
     ):
@@ -1010,6 +1046,17 @@ def gather_sm120_routed_mxfp8_varlen(
                 ROW=row_bytes,
                 BLOCK=block,
             )
+    if (
+        hier_comm is not None
+        and not getattr(hier_comm, "disabled", True)
+        and hasattr(hier_comm, "note_routed_ag_meta")
+    ):
+        hier_comm.note_routed_ag_meta(
+            topk_ids=g_ids,
+            topk_ids_complete=not used_sparse_ag,
+            n_real_ptr=None,
+            rows=slot,
+        )
     return Sm120RoutedMxfp8(
         hidden_q, scale, StandardTopKOutput(g_weights, g_ids, router_logits=None)
     )

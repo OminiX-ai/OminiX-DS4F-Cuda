@@ -43,6 +43,10 @@ _TAG_BITS = 23
 _VAL_BITS = 40
 _TAG_MASK = (1 << _TAG_BITS) - 1
 _VAL_MASK = (1 << _VAL_BITS) - 1
+# Reserved in-band sentinel for deadlock-free fallback when any rank holds a
+# negative value or an int64 >= _OVERFLOW_SENTINEL (2**40 - 1).
+_OVERFLOW_SENTINEL = _VAL_MASK
+_MAX_SAFE_VAL = _VAL_MASK - 1
 
 
 class ShmTagExchange:
@@ -96,6 +100,28 @@ class ShmTagExchange:
         base = (self.seq & 1) * self.rows * self.width
         self._store(base + self.rank * self.width, values, tag)
         return self._wait_rows(base, n, tag)
+
+    def allgather_with_overflow(
+        self, values: Sequence[int]
+    ) -> Optional[List[List[int]]]:
+        """Collective all-gather supporting arbitrary int64 values via an
+        in-band overflow sentinel (_OVERFLOW_SENTINEL = 2**40 - 1).
+
+        Every rank executes the shared-memory round so a single rank holding a
+        negative value or a value >= 2**40 - 1 cannot deadlock peers. If any
+        element on any rank carried the sentinel, every rank returns None
+        identically so all ranks fall back to Gloo together.
+        """
+        encoded = [
+            v if 0 <= v <= _MAX_SAFE_VAL else _OVERFLOW_SENTINEL
+            for v in values
+        ]
+        rows = self.allgather(encoded)
+        for row in rows:
+            for v in row:
+                if v == _OVERFLOW_SENTINEL:
+                    return None
+        return rows
 
     def publish_rows(self, table: Sequence[Sequence[int]]) -> None:
         """Single writer: stores every row of this call; the other ranks call read_rows."""
@@ -256,6 +282,21 @@ class HierTagExchange:
                 table[g] = vals[j * n : (j + 1) * n]
         self.full.publish_rows(table)
         return table
+
+    def allgather_with_overflow(
+        self, values: Sequence[int]
+    ) -> Optional[List[List[int]]]:
+        """Deadlock-free overflow-detecting all-gather across multi-host groups."""
+        encoded = [
+            v if 0 <= v <= _MAX_SAFE_VAL else _OVERFLOW_SENTINEL
+            for v in values
+        ]
+        rows = self.allgather(encoded)
+        for row in rows:
+            for v in row:
+                if v == _OVERFLOW_SENTINEL:
+                    return None
+        return rows
 
 
 _EXCHANGES: Dict[tuple, object] = {}

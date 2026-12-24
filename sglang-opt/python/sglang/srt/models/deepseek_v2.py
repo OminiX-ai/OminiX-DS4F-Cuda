@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from contextlib import contextmanager, nullcontext
 from functools import cached_property, partial
 from typing import (
@@ -43,6 +44,10 @@ from transformers import PretrainedConfig
 from sglang.kernels.ops.activation.silu_and_mul_clamp import (
     silu_and_mul_clamp,
     silu_and_mul_contig_post_quant,
+)
+from sglang.kernels.ops.activation.swiglu_mxfp8_swizzled import (
+    can_use_silu_mul_mxfp8,
+    silu_mul_clamp_mxfp8,
 )
 from sglang.kernels.ops.gemm.tiny_gemm import tiny_router_gemm_max_tokens
 from sglang.kernels.ops.quantization.fp8_kernel import (
@@ -298,6 +303,12 @@ _is_sail = is_sail()
 _enable_pcg_dsv2_dual_stream = (
     _is_cuda and envs.SGLANG_ENABLE_PCG_DSV2_DUAL_STREAM.get()
 )
+# Disabled by default on SM120: live GPU sweep (#50) confirmed byte-exactness
+# (0.0000% diff) but 0.81-0.86x slower than unfused silu_and_mul_clamp +
+# flashinfer.mxfp8_quantize. Keep opt-in env toggle for future tuning.
+_SM120_FUSE_SWIGLU_CLAMP_MXFP8 = os.environ.get(
+    "SGLANG_SM120_FUSE_SWIGLU_CLAMP_MXFP8", "0"
+).strip().lower() in ("1", "true", "yes", "on")
 
 
 def _silu_and_mul_fp8_quant(
@@ -436,6 +447,75 @@ class DeepseekV2MLP(nn.Module):
             return False
         return True
 
+    def _swiglu_clamp_mxfp8(self, gate_up: torch.Tensor):
+        """Fuse clamped SwiGLU + 128x4 swizzled MXFP8 quantization directly for
+        FlashInfer MXFP8 ``down_proj`` (eliminates BF16 roundtrip + mxfp8_quantize)."""
+        if not (
+            _SM120_FUSE_SWIGLU_CLAMP_MXFP8
+            and _is_cuda
+            and self.swiglu_limit is not None
+            and gate_up.shape[0] > 0
+            and not get_forward().sp_active
+            and not get_lora().enable_lora
+            and not get_lora().lora_paths
+            and getattr(self.down_proj, "input_is_parallel", True)
+            and can_use_silu_mul_mxfp8(gate_up)
+        ):
+            return None
+        from sglang.srt.layers.quantization.batch_invariant_quant import (
+            use_flashinfer_bi_quantizers,
+        )
+        from sglang.srt.layers.quantization.mxfp8_input import (
+            Mxfp8SwizzledInput,
+            accepts_mxfp8_swizzled_input,
+        )
+
+        if accepts_mxfp8_swizzled_input(
+            self.down_proj
+        ) and not use_flashinfer_bi_quantizers(gate_up.device):
+            return Mxfp8SwizzledInput(
+                *silu_mul_clamp_mxfp8(gate_up, float(self.swiglu_limit))
+            )
+        return None
+
+    def _sm120_gemv_gate_up_swiglu(self, x: torch.Tensor) -> Optional[torch.Tensor]:
+        """Opt-in SM120 fused ``gate_up_proj + (clamped) SwiGLU`` via
+        ``sm120_fp8_block_gemv`` (``act=1``, ``swiglu_limit`` exact clamp)."""
+        from sglang.srt.layers.quantization import sm120_fp8_block_gemv
+
+        if not (
+            _is_cuda
+            and type(x) is torch.Tensor
+            and sm120_fp8_block_gemv.swiglu_enabled()
+            and not get_forward().sp_active
+            and not get_lora().enable_lora
+            and not get_lora().lora_paths
+            and not get_exec().deterministic.enable_deterministic_inference
+            and not getattr(self.gate_up_proj, "gather_output", False)
+            and getattr(self.gate_up_proj, "bias", None) is None
+        ):
+            return None
+        qm = getattr(self.gate_up_proj, "quant_method", None)
+        if not (
+            isinstance(qm, Fp8LinearMethod)
+            and qm.block_quant
+            and not qm.use_mxfp8
+            and not qm.use_marlin
+        ):
+            return None
+        from sglang.srt.layers.quantization.mxfp8_input import (
+            batch_invariant_or_deterministic,
+        )
+
+        if batch_invariant_or_deterministic():
+            return None
+        return sm120_fp8_block_gemv.maybe_apply_swiglu(
+            self.gate_up_proj,
+            x,
+            qm.weight_block_size,
+            swiglu_limit=self.swiglu_limit,
+        )
+
     def forward(
         self,
         x,
@@ -478,6 +558,10 @@ class DeepseekV2MLP(nn.Module):
             # of 4; the caller slices the MLP output back.
             gate_up, _ = self.gate_up_proj(gateup_pre_quant)
         else:
+            fused_act = self._sm120_gemv_gate_up_swiglu(x)
+            if fused_act is not None:
+                x, _ = self.down_proj(fused_act)
+                return x
             if (
                 gemm_output_zero_allocator is not None
                 and x.shape[0] <= 256
@@ -590,9 +674,11 @@ class DeepseekV2MLP(nn.Module):
                     interleaved=False,
                 )
             else:
-                M, N = gate_up.shape
-                x = gate_up.new_empty((M, N // 2))
-                silu_and_mul_clamp(gate_up, x, float(self.swiglu_limit))
+                x = self._swiglu_clamp_mxfp8(gate_up)
+                if x is None:
+                    M, N = gate_up.shape
+                    x = gate_up.new_empty((M, N // 2))
+                    silu_and_mul_clamp(gate_up, x, float(self.swiglu_limit))
         else:
             x = self.act_fn(gate_up)
         x, _ = self.down_proj(x)

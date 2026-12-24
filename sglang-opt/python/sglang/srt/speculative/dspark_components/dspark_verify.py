@@ -5,6 +5,8 @@ from typing import Optional
 
 import msgspec
 import torch
+import triton
+import triton.language as tl
 
 from sglang.kernels.ops.embeddings.engram_hash import engram_commit_history
 from sglang.kernels.ops.sampling import argmax as sampling_argmax
@@ -12,6 +14,7 @@ from sglang.kernels.ops.speculative.dspark.blockwise_rejection import (
     BlockwiseRejection,
     RejectionNoise,
 )
+from sglang.kernels.ops.speculative.dspark.dispatch import inputs_on_cuda
 from sglang.kernels.ops.speculative.dspark.dspark_accept import (
     AcceptGreedy,
     AcceptSampling,
@@ -34,6 +37,7 @@ from sglang.kernels.ops.speculative.dspark.sharded_accept_hip import (
 from sglang.kernels.ops.speculative.dspark.simulated_bonus import (
     simulated_bonus_partials_graph,
     simulated_bonus_sample_graph,
+    simulated_bonus_select_partials,
 )
 from sglang.kernels.ops.speculative.dspark.static_accept_tail import static_accept_tail
 from sglang.srt.configs.model_execution import draft_model_scope
@@ -78,6 +82,236 @@ _is_npu = is_npu()
 _VERIFY_DRAFT_PROBS = Invariant("dspark.verify.draft_probs", Bucket.GUARD, NotNaN())
 
 _PADDING_LOGIT = -1.0e4
+
+
+@triton.jit
+def _compact_accept_tail_kernel(
+    candidates_ptr,
+    target_ptr,
+    draft_tokens_ptr,
+    seq_lens_ptr,
+    verify_lens_ptr,
+    gate_ptr,
+    sim_ptr,
+    part_val_ptr,
+    part_idx_ptr,
+    correct_out_ptr,
+    bonus_out_ptr,
+    cap_trim_out_ptr,
+    commit_out_ptr,
+    new_seq_out_ptr,
+    out_tokens_ptr,
+    block_accept_out_ptr,
+    gated_out_ptr,
+    cand_stride,
+    draft_stride,
+    out_tokens_stride,
+    vocab,
+    T: tl.constexpr,
+    BLOCK_T: tl.constexpr,
+    NSPLIT: tl.constexpr,
+    HAS_SIM: tl.constexpr,
+    HAS_PARTS: tl.constexpr,
+    HAS_BLOCK_ACCEPT: tl.constexpr,
+    HAS_GATED: tl.constexpr,
+):
+    """Fused compact greedy accept tail: matches AcceptGreedy(cutoff_verify_lens) +
+    build_block_accept + block_accept_lens + gated_commit_lens bit-for-bit in
+    one launch (one program per request row)."""
+    row = tl.program_id(0).to(tl.int64)
+    offs = tl.arange(0, BLOCK_T)
+    in_t = offs < T
+    gamma = T - 1
+    in_draft = offs < gamma
+
+    cand_drafts = tl.load(
+        candidates_ptr + row * cand_stride + 1 + offs, mask=in_draft, other=-1
+    )
+    out_drafts = tl.load(
+        draft_tokens_ptr + row * draft_stride + offs, mask=in_draft, other=0
+    )
+    targets = tl.load(target_ptr + row * T + offs, mask=in_draft, other=-2)
+    eq = (cand_drafts == targets) & in_draft
+    raw_correct = tl.min(tl.where(eq, BLOCK_T, offs), 0).to(tl.int64)
+
+    vl = tl.load(verify_lens_ptr + row).to(tl.int64)
+    ell = vl - 1
+    # Padded rows carry verify_lens==0; clamp to 0 to match CapCorrectLen.
+    capped = tl.maximum(tl.minimum(raw_correct, ell), 0)
+    trim = (raw_correct - capped).to(tl.int32)
+
+    if HAS_SIM:
+        correct = tl.load(sim_ptr).to(tl.int64)
+    else:
+        correct = capped
+
+    if HAS_PARTS:
+        s = tl.arange(0, NSPLIT)
+        val = tl.load(part_val_ptr + row * NSPLIT + s)
+        idx = tl.load(part_idx_ptr + row * NSPLIT + s)
+        top = tl.max(val, axis=0)
+        bonus = tl.min(tl.where(val == top, idx, vocab), axis=0).to(tl.int64)
+    else:
+        bonus = tl.load(target_ptr + row * T + correct).to(tl.int64)
+
+    commit = (correct + 1).to(tl.int32)
+    new_seq = tl.load(seq_lens_ptr + row) + commit.to(tl.int64)
+
+    tl.store(correct_out_ptr + row, correct)
+    tl.store(bonus_out_ptr + row, bonus)
+    tl.store(cap_trim_out_ptr + row, trim)
+    tl.store(commit_out_ptr + row, commit)
+    tl.store(new_seq_out_ptr + row, new_seq)
+
+    token = tl.where(
+        offs == correct, bonus, tl.where(offs < correct, out_drafts.to(tl.int64), 0)
+    )
+    tl.store(out_tokens_ptr + row * out_tokens_stride + offs, token, mask=in_t)
+
+    if HAS_BLOCK_ACCEPT:
+        tl.store(block_accept_out_ptr + row, commit + trim)
+    if HAS_GATED:
+        gate = tl.load(gate_ptr)
+        gated = tl.minimum(commit, vl.to(tl.int32)) * gate
+        tl.store(gated_out_ptr + row, gated)
+
+
+def compact_accept_tail_torch(
+    *,
+    candidates: torch.Tensor,
+    target_predict: torch.Tensor,
+    draft_tokens: torch.Tensor,
+    seq_lens: torch.Tensor,
+    verify_lens: torch.Tensor,
+    gate: torch.Tensor,
+    num_correct_drafts_out: torch.Tensor,
+    bonus_out: torch.Tensor,
+    cap_trim_lens_out: torch.Tensor,
+    accept_lens_out: torch.Tensor,
+    new_seq_lens_out: torch.Tensor,
+    out_tokens_out: torch.Tensor,
+    block_accept_lens_out: Optional[torch.Tensor] = None,
+    simulated_num_correct_drafts: Optional[torch.Tensor] = None,
+    bonus_parts: Optional[tuple[torch.Tensor, torch.Tensor, int]] = None,
+    gated_commit_lens_out: Optional[torch.Tensor] = None,
+) -> None:
+    """CPU/reference implementation matching _compact_accept_tail_kernel bit-for-bit."""
+    bs, T = candidates.shape
+    gamma = T - 1
+    target = target_predict.view(bs, T)
+    matches = (candidates[:, 1:] == target[:, :gamma]).to(torch.int64)
+    raw_correct = matches.cumprod(dim=1).sum(dim=1)
+    vl = verify_lens[:bs].to(torch.int64)
+    capped = torch.clamp(torch.minimum(raw_correct, vl - 1), min=0)
+    trim = (raw_correct - capped).to(torch.int32)
+    if simulated_num_correct_drafts is not None:
+        correct = simulated_num_correct_drafts.repeat(bs).to(torch.int64)
+    else:
+        correct = capped
+    rows = torch.arange(bs, device=candidates.device)
+    if bonus_parts is not None:
+        part_val, part_idx, vocab = bonus_parts
+        bonus = simulated_bonus_select_partials(
+            part_val=part_val[:bs], part_idx=part_idx[:bs], vocab=vocab
+        )
+    else:
+        bonus = target[rows, correct].to(torch.int64)
+    commit = (correct + 1).to(torch.int32)
+    new_seq = seq_lens[:bs] + commit.to(seq_lens.dtype)
+    num_correct_drafts_out[:bs].copy_(correct)
+    bonus_out[:bs].copy_(bonus)
+    cap_trim_lens_out[:bs].copy_(trim)
+    accept_lens_out[:bs].copy_(commit)
+    new_seq_lens_out[:bs].copy_(new_seq)
+    tokens = torch.zeros((bs, T), dtype=torch.int64, device=candidates.device)
+    keep = torch.arange(gamma, device=candidates.device)[None, :] < correct[:, None]
+    tokens[:, :gamma] = torch.where(keep, draft_tokens[:bs].to(torch.int64), 0)
+    tokens.scatter_(1, correct[:, None], bonus[:, None])
+    out_tokens_out[:bs].copy_(tokens)
+    if block_accept_lens_out is not None:
+        block_accept_lens_out[:bs].copy_(commit + trim)
+    if gated_commit_lens_out is not None:
+        gated = torch.minimum(commit, vl.to(torch.int32)) * gate
+        gated_commit_lens_out[:bs].copy_(gated)
+
+
+def compact_accept_tail(
+    *,
+    candidates: torch.Tensor,
+    target_predict: torch.Tensor,
+    draft_tokens: torch.Tensor,
+    seq_lens: torch.Tensor,
+    verify_lens: torch.Tensor,
+    gate: torch.Tensor,
+    num_correct_drafts_out: torch.Tensor,
+    bonus_out: torch.Tensor,
+    cap_trim_lens_out: torch.Tensor,
+    accept_lens_out: torch.Tensor,
+    new_seq_lens_out: torch.Tensor,
+    out_tokens_out: torch.Tensor,
+    block_accept_lens_out: Optional[torch.Tensor] = None,
+    simulated_num_correct_drafts: Optional[torch.Tensor] = None,
+    bonus_parts: Optional[tuple[torch.Tensor, torch.Tensor, int]] = None,
+    gated_commit_lens_out: Optional[torch.Tensor] = None,
+) -> None:
+    if not inputs_on_cuda(candidates):
+        compact_accept_tail_torch(
+            candidates=candidates,
+            target_predict=target_predict,
+            draft_tokens=draft_tokens,
+            seq_lens=seq_lens,
+            verify_lens=verify_lens,
+            gate=gate,
+            num_correct_drafts_out=num_correct_drafts_out,
+            bonus_out=bonus_out,
+            cap_trim_lens_out=cap_trim_lens_out,
+            accept_lens_out=accept_lens_out,
+            new_seq_lens_out=new_seq_lens_out,
+            out_tokens_out=out_tokens_out,
+            block_accept_lens_out=block_accept_lens_out,
+            simulated_num_correct_drafts=simulated_num_correct_drafts,
+            bonus_parts=bonus_parts,
+            gated_commit_lens_out=gated_commit_lens_out,
+        )
+        return
+    bs, T = candidates.shape
+    assert (
+        candidates.stride(1) == 1
+        and draft_tokens.stride(1) == 1
+        and out_tokens_out.stride(1) == 1
+    )
+    dummy = seq_lens
+    _compact_accept_tail_kernel[(bs,)](
+        candidates,
+        target_predict,
+        draft_tokens,
+        seq_lens,
+        verify_lens,
+        gate,
+        simulated_num_correct_drafts if simulated_num_correct_drafts is not None else dummy,
+        bonus_parts[0] if bonus_parts is not None else dummy,
+        bonus_parts[1] if bonus_parts is not None else dummy,
+        num_correct_drafts_out,
+        bonus_out,
+        cap_trim_lens_out,
+        accept_lens_out,
+        new_seq_lens_out,
+        out_tokens_out,
+        block_accept_lens_out if block_accept_lens_out is not None else dummy,
+        gated_commit_lens_out if gated_commit_lens_out is not None else dummy,
+        candidates.stride(0),
+        draft_tokens.stride(0),
+        out_tokens_out.stride(0),
+        bonus_parts[2] if bonus_parts is not None else 0,
+        T=T,
+        BLOCK_T=triton.next_power_of_2(T),
+        NSPLIT=bonus_parts[0].shape[1] if bonus_parts is not None else 1,
+        HAS_SIM=simulated_num_correct_drafts is not None,
+        HAS_PARTS=bonus_parts is not None,
+        HAS_BLOCK_ACCEPT=block_accept_lens_out is not None,
+        HAS_GATED=gated_commit_lens_out is not None,
+        num_warps=4,
+    )
 
 
 def target_model_type(target_worker) -> Optional[str]:
@@ -1094,17 +1328,96 @@ class DsparkVerifyEpilogue:
             stride=self.stride,
             fill_value=0,
         )
-        accept_lens = self._accept(
-            candidates=candidates.view(bs, self.stride),
-            logits=self.strided_logits[: bs * self.stride],
-            draft_tokens=self.draft_tokens_buf[: bs * self.gamma].view(bs, self.gamma),
-            seq_lens=seq_lens,
-            cutoff_verify_lens=verify_lens,
-        )
-        if self.folds_commit:
-            self._commit_inject(
-                accept_lens, verify_lens, seq_lens, req_pool_indices, bs
+        candidates_2d = candidates.view(bs, self.stride)
+        strided_logits = self.strided_logits[: bs * self.stride]
+        draft_tokens = self.draft_tokens_buf[: bs * self.gamma].view(bs, self.gamma)
+        folds = self.folds_commit
+        if self._serves_accept_tail(bs):
+            gated_commit_lens = self._compact_accept_tail(
+                candidates=candidates_2d,
+                logits=strided_logits,
+                draft_tokens=draft_tokens,
+                seq_lens=seq_lens,
+                verify_lens=verify_lens,
+                gated=folds,
             )
+            accept_lens = self.accept_lens_buf[:bs]
+        else:
+            accept_lens = self._accept(
+                candidates=candidates_2d,
+                logits=strided_logits,
+                draft_tokens=draft_tokens,
+                seq_lens=seq_lens,
+                cutoff_verify_lens=verify_lens,
+            )
+            gated_commit_lens = None
+        capturing = (
+            torch.cuda.is_available() and torch.cuda.is_current_stream_capturing()
+        )
+        engram_tokens = (
+            candidates_2d
+            if self.simulated_num_correct_drafts is None
+            else torch.cat((candidates_2d[:, :1], draft_tokens), dim=1)
+        )
+        committed_engram = self._commit_engram_history(
+            engram_tokens,
+            req_pool_indices,
+            self.accept_lens_buf[:bs],
+            verify_lens,
+            self.inject_gate_buf,
+        )
+        if committed_engram and capturing:
+            self.folds_engram_commit = True
+        if self._post_fold:
+            self._scatter_future_relay(req_pool_indices, bs)
+        if folds:
+            self._commit_inject(
+                accept_lens,
+                verify_lens,
+                seq_lens,
+                req_pool_indices,
+                bs,
+                gated_commit_lens=gated_commit_lens,
+            )
+
+    def _compact_accept_tail(
+        self,
+        *,
+        candidates: torch.Tensor,
+        logits: torch.Tensor,
+        draft_tokens: torch.Tensor,
+        seq_lens: torch.Tensor,
+        verify_lens: torch.Tensor,
+        gated: bool,
+    ) -> Optional[torch.Tensor]:
+        bs = candidates.shape[0]
+        target_predict = sampling_argmax(logits).view(-1)
+        bonus_parts = None
+        if self.simulate_fold:
+            bonus_parts = (
+                *simulated_bonus_partials_graph(**self._sim_bonus_args(logits, bs)),
+                logits.shape[1],
+            )
+        self._log_accept_tail(bs)
+        compact_accept_tail(
+            candidates=candidates,
+            target_predict=target_predict,
+            draft_tokens=draft_tokens,
+            seq_lens=seq_lens,
+            verify_lens=verify_lens,
+            gate=self.inject_gate_buf,
+            num_correct_drafts_out=self.num_correct_drafts_buf,
+            bonus_out=self.bonus_buf,
+            cap_trim_lens_out=self.cap_trim_lens_buf,
+            accept_lens_out=self.accept_lens_buf,
+            new_seq_lens_out=self.new_seq_lens_buf,
+            out_tokens_out=self.out_tokens_buf,
+            block_accept_lens_out=self.read_block_accept_lens(bs),
+            simulated_num_correct_drafts=self.simulated_num_correct_drafts,
+            bonus_parts=bonus_parts,
+            gated_commit_lens_out=self.gated_commit_lens_buf if gated else None,
+        )
+        return self.gated_commit_lens_buf[:bs] if gated else None
 
     def _scatter(self, compact_logits, compact_hidden, verify_lens, bs: int) -> None:
         scatter_compact_to_strided_into(
@@ -1154,14 +1467,22 @@ class DsparkVerifyEpilogue:
         return accept.accept_lens
 
     def _commit_inject(
-        self, accept_lens, verify_lens, seq_lens, req_pool_indices, bs: int
+        self,
+        accept_lens,
+        verify_lens,
+        seq_lens,
+        req_pool_indices,
+        bs: int,
+        *,
+        gated_commit_lens: Optional[torch.Tensor] = None,
     ) -> None:
         ctx = self.commit_ctx
         pool = ctx.resolve_pool()
-        gated_commit_lens = (
-            torch.minimum(accept_lens, verify_lens.to(torch.int32))
-            * self.inject_gate_buf
-        )
+        if gated_commit_lens is None:
+            gated_commit_lens = (
+                torch.minimum(accept_lens, verify_lens.to(torch.int32))
+                * self.inject_gate_buf
+            )
         if pool.swa_req_ring_size is not None:
             inject_layout = build_ring_commit_inject_layout(
                 req_pool_indices=req_pool_indices,

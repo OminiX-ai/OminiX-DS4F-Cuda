@@ -15,6 +15,7 @@ separate region at the end of each page.
 
 import logging
 import math
+import os
 from functools import lru_cache
 from typing import FrozenSet, Optional, Tuple
 
@@ -47,6 +48,19 @@ _TILE_SIZE = 64
 _NUM_TILES = _NOPE_DIM // _TILE_SIZE  # 7
 _SCALE_STRIDE = _NUM_TILES + 1  # 8 (7 scales + 1 pad)
 _D = _NOPE_DIM + _ROPE_DIM  # 512
+
+# Footer KV layout bytes/token identifiers (mirrors dsv4/kv_layout.py):
+#   V4       = 584 B/tok (448 FP8 + 64 BF16 RoPE + 8 scale/pad)
+#   V41      = 528 B/tok (512 FP8 + 16 UE8M0 g32 scales)
+#   V41_FP4  = 288 B/tok (256 packed E2M1 + 32 E4M3 g16 scales)
+_V4_BPT = 584
+_V41_FP8_BPT = 528
+_V41_FP4_BPT = 288
+_CAKE_SUPPORTED_HEADS: FrozenSet[int] = frozenset(
+    {8, 16, 32, 48, 64, 80, 96, 112, 128}
+)
+_CAKE_MAX_CHUNKS_PER_BLOCK = 16
+SM120_CAKE_SPLIT_MAX_TOKENS = 64
 
 
 def _gather_and_dequant(k_cache, indices, page_size):
@@ -82,6 +96,22 @@ def _gather_and_dequant(k_cache, indices, page_size):
         (page_bytes, 1),
     ).view(torch.uint8)  # (num_pages, page_bytes) uint8
     # Note: float8_e4m3fn and uint8 are both 1 byte, view is safe
+
+    bpt = k_cache.shape[-1]
+    if bpt in (_V41_FP8_BPT, _V41_FP4_BPT):
+        from sglang.kernels.ops.attention.dsv4.dequant_k_cache import (
+            dequantize_k_cache_paged_v41,
+        )
+        from sglang.kernels.ops.attention.dsv4.kv_layout import KVLayout
+
+        layout = KVLayout.V41 if bpt == _V41_FP8_BPT else KVLayout.V41_FP4
+        deq = dequantize_k_cache_paged_v41(
+            raw_pages,
+            flat_idx.clamp(min=0).to(torch.int32),
+            page_size,
+            layout=layout,
+        )
+        return deq.squeeze(1).reshape(*idx_shape, _D)
 
     # Compute byte offsets within each page
     # NOPE: page[safe_page, safe_offset * 576 + 0:448]
@@ -212,6 +242,873 @@ _sm120_default_backend = envs.SGLANG_SM120_FLASHMLA_BACKEND.get()
 
 
 SM120_DECODE_MAX_TOKENS = 64
+# Empirical SM120 (188-SM) FlashInfer sparse MLA crossover thresholds:
+# - B in [48, 64]: 1-wave prefill_mg[_dual] (~67us dual / ~21us single) beats
+#   decode_dsv4 auto (~94us dual / ~32us single) by ~25% even after a single
+#   ~2-3us fused pad-to-65 launch (and saves ~42-59 MB mid_out scratch).
+# - B in [95, 104] (dual, H=64): 2*B > 188 SMs triggers a 2-wave prefill cliff
+#   (68.5 -> 134.5us); direct decode_dsv4(chunks_per_block=8) runs in 124.8-132.2us.
+SM120_PREFILL_PAD_MIN_TOKENS = 48
+SM120_2WAVE_CLIFF_MIN_TOKENS = 95
+SM120_2WAVE_CLIFF_MAX_TOKENS = 104
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() not in ("0", "false", "no", "off")
+
+
+def _sm120_mla_prefill_pad_mode() -> str:
+    raw = os.environ.get("SGLANG_OPT_SM120_MLA_PREFILL_PAD_MODE", "pad65")
+    mode = raw.strip().lower()
+    return mode if mode in ("pad65", "decode_cpb", "off") else "pad65"
+
+
+def _sm120_mla_prefill_pad_min_tokens() -> int:
+    raw = os.environ.get("SGLANG_OPT_SM120_MLA_PREFILL_MIN_TOKENS")
+    if raw is None:
+        return SM120_PREFILL_PAD_MIN_TOKENS
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return SM120_PREFILL_PAD_MIN_TOKENS
+
+
+def _sm120_mla_2wave_decode_enabled() -> bool:
+    return _env_bool("SGLANG_OPT_SM120_MLA_2WAVE_DECODE", True)
+
+
+def _sm120_mla_direct_decode_enabled() -> bool:
+    return _env_bool("SGLANG_OPT_SM120_MLA_DIRECT_DECODE", True)
+
+
+def _sm120_cake_split_max_tokens() -> int:
+    raw = os.environ.get("SGLANG_OPT_SM120_CAKE_SPLIT_MAX_TOKENS")
+    if raw is None:
+        return SM120_CAKE_SPLIT_MAX_TOKENS
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return SM120_CAKE_SPLIT_MAX_TOKENS
+
+
+def _detect_sm120_kv_format(
+    k_bpt: int,
+    has_extra: bool,
+    extra_bpt: int,
+) -> Tuple[str, bool]:
+    """Classify SM120 cache format from main/extra bytes-per-token.
+
+    Returns ``(kv_format, extra_fp4)``:
+    - ``("v4", False)``: V4 584B main (+ optional 584B extra)
+    - ``("v41", True)``: footer V41 528B main + footer V41_FP4 288B extra
+    - ``("v41", False)``: footer V41 528B main (+ None or 528B V41 extra)
+    """
+    if k_bpt == _V41_FP8_BPT:
+        if has_extra:
+            if extra_bpt == _V41_FP4_BPT:
+                return ("v41", True)
+            if extra_bpt == _V41_FP8_BPT:
+                return ("v41", False)
+            raise ValueError(
+                f"Unsupported SM120 V41 extra cache bytes_per_token={extra_bpt} "
+                "(expected 288 for V41_FP4 or 528 for V41)"
+            )
+        return ("v41", False)
+    return ("v4", False)
+
+
+def _select_sm120_v41_route(
+    num_tokens: int,
+    num_heads: int,
+    head_dim: int,
+    head_dim_v: int,
+    has_extra: bool,
+    extra_fp4: bool,
+    *,
+    has_cake: bool,
+) -> str:
+    """Route SM120 footer V41 (528B) attention calls.
+
+    - Single cache (``V41 + None``) and mixed dual cache (``V41 + V41_FP4``):
+      always route to ``cake_dsv41_mixed`` (2.02-5.17x faster, 10x better
+      accuracy, zero page-split copy; never the slower sparse extra_fp4 path).
+    - Dual FP8 cache (``V41 + V41``): route to ``v41_paged_fp8``
+      (``_sparse_mla_sm120_paged_attention`` with ``kv_scale_format="ue8m0_g32"``).
+    """
+    del num_tokens  # CakeMix supports B=1..8192+ directly
+    if (
+        has_cake
+        and (not has_extra or extra_fp4)
+        and head_dim == 512
+        and head_dim_v == 512
+        and num_heads in _CAKE_SUPPORTED_HEADS
+    ):
+        return "cake_dsv41_mixed"
+    return "v41_paged_fp8"
+
+
+def _cake_split_plan(
+    num_tokens: int,
+    topk: int,
+    extra_topk: int,
+    *,
+    split_max_tokens: int,
+) -> Tuple[Optional[int], int]:
+    """Return ``(num_splits_arg, scratch_splits)`` for ``cake_sparse_mla_sm120_dsv41_mixed_decode``.
+
+    - For ``B > split_max_tokens`` with ``num_chunks <= 16`` (e.g. ``128+512 -> 10``):
+      ``(1, 0)`` uses single-split with zero ``mid_out``/``mid_lse`` scratch.
+    - For ``B <= split_max_tokens``: ``(None, num_chunks)`` lets FlashInfer's
+      auto-planner pick the optimal split count while sizing scratch to
+      ``num_chunks`` (>= any resolved split count).
+    """
+    num_chunks = (topk + 63) // 64 + (
+        (extra_topk + 63) // 64 if extra_topk > 0 else 0
+    )
+    if num_chunks <= 1:
+        return (1, 0)
+    if num_tokens > split_max_tokens:
+        if num_chunks <= _CAKE_MAX_CHUNKS_PER_BLOCK:
+            return (1, 0)
+        min_splits = (
+            num_chunks + _CAKE_MAX_CHUNKS_PER_BLOCK - 1
+        ) // _CAKE_MAX_CHUNKS_PER_BLOCK
+        return (min_splits, min_splits)
+    return (None, num_chunks)
+
+
+@lru_cache(maxsize=1)
+def _get_flashinfer_cake_dsv41_mixed():
+    """Return ``flashinfer.mla.cake_sparse_mla_sm120_dsv41_mixed_decode`` if present."""
+    try:
+        from flashinfer.mla import cake_sparse_mla_sm120_dsv41_mixed_decode
+
+        return cake_sparse_mla_sm120_dsv41_mixed_decode
+    except (AttributeError, ImportError):
+        return None
+
+
+def sm120_supports_native_heads(
+    kv_bytes_per_token: int,
+    num_heads: int,
+    extra_bytes_per_token: int = 0,
+) -> bool:
+    """Whether SM120 CakeMix can run ``num_heads`` directly without 64-head padding.
+
+    Matches ``_select_sm120_v41_route``: only single-cache V41 (``extra=0``) and
+    mixed V41 + V41_FP4 (``extra=288``) take CakeMix; dual-FP8 V41+V41 (``extra=528``)
+    stays on ``_sparse_mla_sm120_paged_attention`` and keeps the caller's head pad.
+    """
+    return (
+        kv_bytes_per_token == _V41_FP8_BPT
+        and extra_bytes_per_token in (0, _V41_FP4_BPT)
+        and num_heads in _CAKE_SUPPORTED_HEADS
+        and _get_flashinfer_cake_dsv41_mixed() is not None
+    )
+
+
+def _sm120_decode_cpb(
+    num_tokens: int,
+    num_splits: int,
+    *,
+    is_dual: bool,
+) -> Optional[int]:
+    """Select optimal ``chunks_per_block`` for ``sparse_mla_sm120_decode_dsv4``.
+
+    Must return the exact same value during eager warmup and CUDA Graph capture
+    because FlashInfer's ``_functional_plan`` cache keys on ``chunks_per_block``.
+    - Dual 2-wave cliff (B in [95, 104]): cpb=8 beats 2-wave prefill_mg_dual.
+    - Mid-batch fallback (B in [48, 64] when decode_cpb mode is selected):
+      c4 (B<=56) / c8 (B<=64) dual, c2 single.
+    - Small decode (B <= 47): ``min(num_splits, ceil(B / 4))`` matches FlashInfer's
+      optimal schedule (c1/c2/c3/c4/c5/c8/c10 for B=1/5/10/16/20/32/40) while
+      bypassing ~25-65us of Python ``_resolve_cpb`` eager host overhead.
+    """
+    if num_splits <= 0:
+        return None
+    if SM120_2WAVE_CLIFF_MIN_TOKENS <= num_tokens <= SM120_2WAVE_CLIFF_MAX_TOKENS and is_dual:
+        return min(num_splits, 8)
+    if num_tokens >= SM120_PREFILL_PAD_MIN_TOKENS:
+        if is_dual:
+            return min(num_splits, 4 if num_tokens <= 56 else 8)
+        return min(num_splits, 2)
+    return min(num_splits, max(1, (num_tokens + 3) // 4))
+
+
+def _select_sm120_flashinfer_route(
+    num_tokens: int,
+    num_heads: int,
+    head_dim: int,
+    head_dim_v: int,
+    has_extra: bool,
+    *,
+    decode_max_tokens: int,
+    supported_heads: FrozenSet[int],
+    has_decode_dsv4: bool,
+    prefill_pad_mode: str,
+    prefill_pad_min_tokens: int,
+    enable_2wave_decode: bool,
+    enable_direct_decode: bool,
+) -> str:
+    """Pure routing selector for SM120 FlashInfer sparse MLA."""
+    if num_tokens > decode_max_tokens:
+        if (
+            enable_2wave_decode
+            and has_decode_dsv4
+            and has_extra
+            and SM120_2WAVE_CLIFF_MIN_TOKENS <= num_tokens <= SM120_2WAVE_CLIFF_MAX_TOKENS
+            and num_heads == 64
+            and head_dim == 512
+            and head_dim_v == 512
+        ):
+            return "decode_dsv4_2wave"
+        return "prefill"
+
+    if (
+        prefill_pad_mode == "pad65"
+        and prefill_pad_min_tokens <= num_tokens <= decode_max_tokens
+        and decode_max_tokens > 0
+        and head_dim % 4 == 0
+    ):
+        return "prefill_pad65"
+
+    if (
+        has_decode_dsv4
+        and head_dim == 512
+        and head_dim_v == 512
+        and num_heads in supported_heads
+        and (
+            enable_direct_decode
+            or (
+                prefill_pad_mode == "decode_cpb"
+                and prefill_pad_min_tokens <= num_tokens <= decode_max_tokens
+            )
+        )
+    ):
+        return "decode_dsv4"
+
+    return "paged_attention_decode"
+
+
+@lru_cache(maxsize=1)
+def _get_flashinfer_decode_dsv4():
+    """Return ``flashinfer.mla._sparse_mla_sm120.sparse_mla_sm120_decode_dsv4`` if present."""
+    try:
+        from flashinfer.mla._sparse_mla_sm120 import sparse_mla_sm120_decode_dsv4
+
+        return sparse_mla_sm120_decode_dsv4
+    except (AttributeError, ImportError):
+        return None
+
+
+@triton.jit
+def _pad_mla_inputs_kernel(
+    q_src_ptr,
+    q_dst_ptr,
+    idx_src_ptr,
+    idx_dst_ptr,
+    topk_len_src_ptr,
+    topk_len_dst_ptr,
+    extra_idx_src_ptr,
+    extra_idx_dst_ptr,
+    extra_len_src_ptr,
+    extra_len_dst_ptr,
+    B,
+    q_row_u64,
+    q_chunk_u64,
+    topk,
+    extra_topk,
+    HAS_TOPK_LEN: tl.constexpr,
+    HAS_EXTRA: tl.constexpr,
+    HAS_EXTRA_TOPK_LEN: tl.constexpr,
+    BLOCK_Q: tl.constexpr,
+    BLOCK_IDX: tl.constexpr,
+):
+    """Fused 1-launch pad of MLA inputs from ``B`` rows to ``target`` rows (e.g. 65).
+
+    Padded rows ``[B, target)`` receive zeroed ``q``, ``-1`` indices, and ``0``
+    ``topk_length`` so 1-wave ``prefill_mg[_dual]`` exits dummy CTAs immediately
+    without touching KV memory or altering rows ``[0, B)``.
+    """
+    row = tl.program_id(0)
+    chunk = tl.program_id(1)
+    in_bounds = row < B
+
+    q_src_u64 = q_src_ptr.to(tl.pointer_type(tl.uint64))
+    q_dst_u64 = q_dst_ptr.to(tl.pointer_type(tl.uint64))
+    c_start = chunk * q_chunk_u64
+    c_end = tl.minimum(c_start + q_chunk_u64, q_row_u64)
+    row_base = row.to(tl.int64) * q_row_u64
+    for off in tl.range(c_start, c_end, BLOCK_Q):
+        offs = off + tl.arange(0, BLOCK_Q)
+        mask = offs < c_end
+        if in_bounds:
+            vals = tl.load(q_src_u64 + row_base + offs, mask=mask, other=0)
+        else:
+            vals = tl.zeros((BLOCK_Q,), dtype=tl.uint64)
+        tl.store(q_dst_u64 + row_base + offs, vals, mask=mask)
+
+    if chunk != 0:
+        return
+
+    idx_base = row.to(tl.int64) * topk
+    for off in tl.range(0, topk, BLOCK_IDX):
+        offs = off + tl.arange(0, BLOCK_IDX)
+        mask = offs < topk
+        if in_bounds:
+            vals = tl.load(idx_src_ptr + idx_base + offs, mask=mask, other=-1)
+        else:
+            vals = tl.full((BLOCK_IDX,), -1, dtype=tl.int32)
+        tl.store(idx_dst_ptr + idx_base + offs, vals, mask=mask)
+
+    if HAS_TOPK_LEN:
+        tlen = tl.load(topk_len_src_ptr + row, mask=in_bounds, other=0).to(tl.int32)
+    else:
+        tlen = tl.where(in_bounds, topk, 0).to(tl.int32)
+    tl.store(topk_len_dst_ptr + row, tlen)
+
+    if HAS_EXTRA:
+        e_base = row.to(tl.int64) * extra_topk
+        for off in tl.range(0, extra_topk, BLOCK_IDX):
+            offs = off + tl.arange(0, BLOCK_IDX)
+            mask = offs < extra_topk
+            if in_bounds:
+                vals = tl.load(extra_idx_src_ptr + e_base + offs, mask=mask, other=-1)
+            else:
+                vals = tl.full((BLOCK_IDX,), -1, dtype=tl.int32)
+            tl.store(extra_idx_dst_ptr + e_base + offs, vals, mask=mask)
+        if HAS_EXTRA_TOPK_LEN:
+            elen = tl.load(extra_len_src_ptr + row, mask=in_bounds, other=0).to(tl.int32)
+        else:
+            elen = tl.where(in_bounds, extra_topk, 0).to(tl.int32)
+        tl.store(extra_len_dst_ptr + row, elen)
+
+
+def _get_persistent_buffer(
+    key: str,
+    shape: Tuple[int, ...],
+    dtype: torch.dtype,
+    device: torch.device,
+) -> torch.Tensor:
+    from sglang.srt.runtime_context import get_resources
+
+    buffers = get_resources().buffers
+    buf = buffers.get(key)
+    if buf is not None and tuple(buf.shape) == shape and buf.dtype == dtype:
+        return buf
+    # Never cache a CUDA-Graph private-pool allocation into global resources:
+    # subsequent eager calls or graphs with a different pool would alias/UAF it.
+    if device.type == "cuda" and torch.cuda.is_current_stream_capturing():
+        return torch.empty(shape, dtype=dtype, device=device)
+    with torch.inference_mode(False):
+        buf = torch.empty(shape, dtype=dtype, device=device)
+    buffers[key] = buf
+    return buf
+
+
+def _get_persistent_flat_buffer(
+    key: str,
+    min_numel: int,
+    reserve_numel: int,
+    dtype: torch.dtype,
+    device: torch.device,
+) -> torch.Tensor:
+    """Return a 1D global buffer with at least ``min_numel`` elements.
+
+    Reuses pre-warmed global scratch during CUDA Graph capture (0 B graph-pool
+    allocation) and never caches capture-pool tensors into global resources.
+    """
+    from sglang.srt.runtime_context import get_resources
+
+    buffers = get_resources().buffers
+    buf = buffers.get(key)
+    if buf is not None and buf.dtype == dtype and buf.numel() >= min_numel:
+        return buf[:min_numel]
+    if device.type == "cuda" and torch.cuda.is_current_stream_capturing():
+        return torch.empty((min_numel,), dtype=dtype, device=device)
+    alloc_numel = max(min_numel, reserve_numel)
+    with torch.inference_mode(False):
+        new_buf = torch.empty((alloc_numel,), dtype=dtype, device=device)
+    # Pin any replaced buffer so an earlier CUDA Graph that captured its address
+    # can never hit a use-after-free on replay.
+    if buf is not None:
+        buffers.setdefault(f"{key}:retired", []).append(buf)
+    buffers[key] = new_buf
+    return new_buf[:min_numel]
+
+
+def _ensure_v41_split_scratch(
+    device: torch.device,
+    scratch_heads: int,
+    head_dim_v: int,
+    max_chunks: int,
+    max_tokens: int,
+) -> None:
+    """Pre-allocate one shared flat V41 split-K scratch pair outside CUDA Graph
+    capture so every B <= max_tokens graph bucket reuses it with 0 B overhead."""
+    if max_tokens <= 0 or max_chunks <= 0:
+        return
+    if device.type == "cuda" and torch.cuda.is_current_stream_capturing():
+        return
+    mid_out_numel = max_tokens * scratch_heads * max_chunks * head_dim_v
+    mid_lse_numel = max_tokens * scratch_heads * max_chunks
+    _get_persistent_flat_buffer(
+        f"flash_mla_sm120_v41_mid_out:{device}:{torch.bfloat16}",
+        mid_out_numel,
+        mid_out_numel,
+        torch.bfloat16,
+        device,
+    )
+    _get_persistent_flat_buffer(
+        f"flash_mla_sm120_v41_mid_lse:{device}",
+        mid_lse_numel,
+        mid_lse_numel,
+        torch.float32,
+        device,
+    )
+
+
+def _flash_mla_sm120_cake_dsv41_mixed(
+    q2: torch.Tensor,
+    kv_u8: torch.Tensor,
+    idx: torch.Tensor,
+    topk_length: Optional[torch.Tensor],
+    attn_sink: Optional[torch.Tensor],
+    head_dim_v: int,
+    softmax_scale: float,
+    extra_kv_u8: Optional[torch.Tensor],
+    extra_idx: Optional[torch.Tensor],
+    extra_topk_length: Optional[torch.Tensor],
+):
+    """Run FlashInfer SM120 CakeMix sparse MLA over footer V41 (528B) + optional
+    footer V41_FP4 (288B) caches directly (no 256->64 page-split copy)."""
+    cake_fn = _get_flashinfer_cake_dsv41_mixed()
+    assert cake_fn is not None
+
+    q2 = q2.contiguous()
+    if q2.dtype != torch.bfloat16:
+        q2 = q2.to(torch.bfloat16)
+    idx = idx.contiguous()
+    if idx.dtype != torch.int32:
+        idx = idx.to(torch.int32)
+    if topk_length is not None:
+        topk_length = topk_length.contiguous()
+        if topk_length.dtype != torch.int32:
+            topk_length = topk_length.to(torch.int32)
+
+    has_extra = extra_kv_u8 is not None and extra_idx is not None
+    if has_extra:
+        extra_idx = extra_idx.contiguous()
+        if extra_idx.dtype != torch.int32:
+            extra_idx = extra_idx.to(torch.int32)
+        if extra_topk_length is not None:
+            extra_topk_length = extra_topk_length.contiguous()
+            if extra_topk_length.dtype != torch.int32:
+                extra_topk_length = extra_topk_length.to(torch.int32)
+    else:
+        extra_kv_u8 = None
+        extra_idx = None
+        extra_topk_length = None
+
+    B, H, _ = q2.shape
+    dev = q2.device
+    topk = idx.shape[-1]
+    extra_topk = extra_idx.shape[-1] if has_extra else 0
+    split_max = _sm120_cake_split_max_tokens()
+    num_splits_arg, scratch_splits = _cake_split_plan(
+        B, topk, extra_topk, split_max_tokens=split_max
+    )
+
+    # Pre-warm the single shared flat decode/CG scratch (<= split_max tokens) on
+    # any eager call so every B <= split_max CG bucket costs 0 B graph-pool VRAM.
+    reserve_chunks = max(scratch_splits if B <= split_max else 0, 10)
+    if (
+        split_max > 0
+        and (dev.type != "cuda" or not torch.cuda.is_current_stream_capturing())
+    ):
+        _ensure_v41_split_scratch(dev, H, head_dim_v, reserve_chunks, split_max)
+
+    if scratch_splits > 0:
+        if B <= split_max:
+            mid_out = _get_persistent_flat_buffer(
+                f"flash_mla_sm120_v41_mid_out:{dev}:{torch.bfloat16}",
+                B * H * scratch_splits * head_dim_v,
+                split_max * H * reserve_chunks * head_dim_v,
+                torch.bfloat16,
+                dev,
+            ).view(B, H, scratch_splits, head_dim_v)
+            mid_lse = _get_persistent_flat_buffer(
+                f"flash_mla_sm120_v41_mid_lse:{dev}",
+                B * H * scratch_splits,
+                split_max * H * reserve_chunks,
+                torch.float32,
+                dev,
+            ).view(B, H, scratch_splits)
+        else:
+            # Rare num_chunks > 16 large prefill: use transient scratch so we
+            # never pin multi-GB prefill buffers into global resources.
+            mid_out = torch.empty(
+                (B, H, scratch_splits, head_dim_v), dtype=torch.bfloat16, device=dev
+            )
+            mid_lse = torch.empty(
+                (B, H, scratch_splits), dtype=torch.float32, device=dev
+            )
+    else:
+        mid_out = None
+        mid_lse = None
+
+    output = torch.empty((B, H, head_dim_v), dtype=torch.bfloat16, device=dev)
+    out_lse = torch.empty((B, H), dtype=torch.float32, device=dev)
+    cake_fn(
+        q2,
+        kv_u8,
+        idx,
+        output,
+        out_lse,
+        float(softmax_scale),
+        topk_length=topk_length,
+        attn_sink=attn_sink,
+        extra_kv_cache=extra_kv_u8,
+        extra_indices=extra_idx,
+        extra_topk_length=extra_topk_length,
+        mid_out=mid_out,
+        mid_lse=mid_lse,
+        lse_scale=1.0,
+        num_splits=num_splits_arg,
+    )
+    return (output.unsqueeze(1), None)
+
+
+def _flash_mla_sm120_v41_paged_fp8(
+    q2: torch.Tensor,
+    kv_u8: torch.Tensor,
+    idx: torch.Tensor,
+    topk_length: Optional[torch.Tensor],
+    attn_sink: Optional[torch.Tensor],
+    head_dim_v: int,
+    softmax_scale: float,
+    extra_kv_u8: Optional[torch.Tensor],
+    extra_idx: Optional[torch.Tensor],
+    extra_topk_length: Optional[torch.Tensor],
+    *,
+    extra_fp4: bool = False,
+):
+    """Run FlashInfer SM120 paged attention over footer V41 (528B) + V41 (528B)
+    dual-FP8 caches (or fallback when CakeMix is unavailable)."""
+    from flashinfer.mla._sparse_mla_sm120 import _sparse_mla_sm120_paged_attention
+
+    q2 = q2.contiguous()
+    idx = idx.contiguous()
+    if idx.dtype != torch.int32:
+        idx = idx.to(torch.int32)
+    if topk_length is not None:
+        topk_length = topk_length.contiguous()
+        if topk_length.dtype != torch.int32:
+            topk_length = topk_length.to(torch.int32)
+
+    has_extra = extra_kv_u8 is not None and extra_idx is not None
+    if has_extra:
+        extra_idx = extra_idx.contiguous()
+        if extra_idx.dtype != torch.int32:
+            extra_idx = extra_idx.to(torch.int32)
+        if extra_topk_length is not None:
+            extra_topk_length = extra_topk_length.contiguous()
+            if extra_topk_length.dtype != torch.int32:
+                extra_topk_length = extra_topk_length.to(torch.int32)
+    else:
+        extra_kv_u8 = None
+        extra_idx = None
+        extra_topk_length = None
+
+    B, H, _ = q2.shape
+    dev = q2.device
+    output = torch.empty((B, H, head_dim_v), dtype=torch.bfloat16, device=dev)
+    out_lse = torch.empty((B, H), dtype=torch.float32, device=dev)
+
+    fi_decode_max, _ = _flashinfer_dsv4_decode_capabilities()
+    decode_max = fi_decode_max if fi_decode_max > 0 else SM120_DECODE_MAX_TOKENS
+    if B <= decode_max:
+        topk = idx.shape[-1]
+        extra_topk = extra_idx.shape[-1] if has_extra else 0
+        num_splits = (topk + 63) // 64 + (
+            (extra_topk + 63) // 64 if extra_topk > 0 else 0
+        )
+        scratch_h = 8 if H == 8 else ((H + 15) // 16) * 16
+        reserve_chunks = max(num_splits, 10)
+        if dev.type != "cuda" or not torch.cuda.is_current_stream_capturing():
+            _ensure_v41_split_scratch(
+                dev, scratch_h, head_dim_v, reserve_chunks, decode_max
+            )
+        mid_out = _get_persistent_flat_buffer(
+            f"flash_mla_sm120_v41_mid_out:{dev}:{torch.bfloat16}",
+            B * scratch_h * num_splits * head_dim_v,
+            decode_max * scratch_h * reserve_chunks * head_dim_v,
+            torch.bfloat16,
+            dev,
+        ).view(B, scratch_h, num_splits, head_dim_v)
+        mid_lse = _get_persistent_flat_buffer(
+            f"flash_mla_sm120_v41_mid_lse:{dev}",
+            B * scratch_h * num_splits,
+            decode_max * scratch_h * reserve_chunks,
+            torch.float32,
+            dev,
+        ).view(B, scratch_h, num_splits)
+    else:
+        mid_out = None
+        mid_lse = None
+
+    _sparse_mla_sm120_paged_attention(
+        q2,
+        kv_u8,
+        idx,
+        output,
+        out_lse,
+        float(softmax_scale),
+        d_v=head_dim_v,
+        kv_scale_format="ue8m0_g32",
+        topk_length=topk_length,
+        attn_sink=attn_sink,
+        extra_kv_cache=extra_kv_u8,
+        extra_indices=extra_idx,
+        extra_topk_length=extra_topk_length,
+        mid_out=mid_out,
+        mid_lse=mid_lse,
+        extra_fp4=extra_fp4,
+    )
+    return (output.unsqueeze(1), None)
+
+
+def _ensure_pad_buffers(
+    device: torch.device,
+    target_tokens: int,
+    num_heads: int,
+    head_dim: int,
+    q_dtype: torch.dtype,
+    topk: int,
+    extra_topk: int,
+) -> None:
+    """Pre-allocate shared static pad65 buffers outside CUDA Graph capture so
+    every captured graph bucket reuses them with 0 B graph-pool overhead."""
+    if device.type == "cuda" and torch.cuda.is_current_stream_capturing():
+        return
+    _get_persistent_buffer(
+        f"flash_mla_sm120_pad_q:{device}:{target_tokens}:{num_heads}:{head_dim}:{q_dtype}",
+        (target_tokens, num_heads, head_dim),
+        q_dtype,
+        device,
+    )
+    _get_persistent_buffer(
+        f"flash_mla_sm120_pad_idx:{device}:{target_tokens}:{topk}",
+        (target_tokens, topk),
+        torch.int32,
+        device,
+    )
+    _get_persistent_buffer(
+        f"flash_mla_sm120_pad_tlen:{device}:{target_tokens}",
+        (target_tokens,),
+        torch.int32,
+        device,
+    )
+    if extra_topk > 0:
+        _get_persistent_buffer(
+            f"flash_mla_sm120_pad_eidx:{device}:{target_tokens}:{extra_topk}",
+            (target_tokens, extra_topk),
+            torch.int32,
+            device,
+        )
+        _get_persistent_buffer(
+            f"flash_mla_sm120_pad_elen:{device}:{target_tokens}",
+            (target_tokens,),
+            torch.int32,
+            device,
+        )
+
+
+def _flash_mla_sm120_prefill_padded(
+    q2: torch.Tensor,
+    kv_64: torch.Tensor,
+    idx: torch.Tensor,
+    topk_length: Optional[torch.Tensor],
+    attn_sink: Optional[torch.Tensor],
+    head_dim_v: int,
+    softmax_scale: float,
+    extra_kv_u8: Optional[torch.Tensor],
+    extra_idx: Optional[torch.Tensor],
+    extra_topk_length: Optional[torch.Tensor],
+    target_tokens: int,
+):
+    """Pad ``B <= 64`` batch to ``target_tokens`` (65) in one fused Triton launch
+    and run FlashInfer's 1-wave ``prefill_mg[_dual]`` kernel."""
+    from flashinfer.mla._sparse_mla_sm120 import _sparse_mla_sm120_paged_attention
+
+    q2 = q2.contiguous()
+    idx = idx.contiguous()
+    if idx.dtype != torch.int32:
+        idx = idx.to(torch.int32)
+    B, H, D = q2.shape
+    topk = idx.shape[-1]
+    dev = q2.device
+
+    has_topk_len = topk_length is not None
+    if has_topk_len:
+        topk_length = topk_length.contiguous()
+        if topk_length.dtype != torch.int32:
+            topk_length = topk_length.to(torch.int32)
+
+    has_extra = extra_kv_u8 is not None and extra_idx is not None
+    extra_topk = 0
+    has_extra_topk_len = False
+    if has_extra:
+        extra_idx = extra_idx.contiguous()
+        if extra_idx.dtype != torch.int32:
+            extra_idx = extra_idx.to(torch.int32)
+        extra_topk = extra_idx.shape[-1]
+        has_extra_topk_len = extra_topk_length is not None
+        if has_extra_topk_len:
+            extra_topk_length = extra_topk_length.contiguous()
+            if extra_topk_length.dtype != torch.int32:
+                extra_topk_length = extra_topk_length.to(torch.int32)
+
+    q_pad = _get_persistent_buffer(
+        f"flash_mla_sm120_pad_q:{dev}:{target_tokens}:{H}:{D}:{q2.dtype}",
+        (target_tokens, H, D),
+        q2.dtype,
+        dev,
+    )
+    idx_pad = _get_persistent_buffer(
+        f"flash_mla_sm120_pad_idx:{dev}:{target_tokens}:{topk}",
+        (target_tokens, topk),
+        torch.int32,
+        dev,
+    )
+    topk_len_pad = _get_persistent_buffer(
+        f"flash_mla_sm120_pad_tlen:{dev}:{target_tokens}",
+        (target_tokens,),
+        torch.int32,
+        dev,
+    )
+    if has_extra:
+        extra_idx_pad = _get_persistent_buffer(
+            f"flash_mla_sm120_pad_eidx:{dev}:{target_tokens}:{extra_topk}",
+            (target_tokens, extra_topk),
+            torch.int32,
+            dev,
+        )
+        extra_len_pad = _get_persistent_buffer(
+            f"flash_mla_sm120_pad_elen:{dev}:{target_tokens}",
+            (target_tokens,),
+            torch.int32,
+            dev,
+        )
+    else:
+        extra_idx_pad = None
+        extra_len_pad = None
+
+    q_row_bytes = H * D * q2.element_size()
+    assert q_row_bytes % 8 == 0 and q2.data_ptr() % 8 == 0 and q_pad.data_ptr() % 8 == 0
+    q_row_u64 = q_row_bytes // 8
+    q_chunks = 8
+    q_chunk_u64 = triton.cdiv(q_row_u64, q_chunks)
+
+    _pad_mla_inputs_kernel[(target_tokens, q_chunks)](
+        q2,
+        q_pad,
+        idx,
+        idx_pad,
+        topk_length if has_topk_len else idx,
+        topk_len_pad,
+        extra_idx if has_extra else idx,
+        extra_idx_pad if has_extra else idx_pad,
+        extra_topk_length if has_extra_topk_len else idx,
+        extra_len_pad if has_extra else topk_len_pad,
+        B,
+        q_row_u64,
+        q_chunk_u64,
+        topk,
+        extra_topk,
+        HAS_TOPK_LEN=has_topk_len,
+        HAS_EXTRA=has_extra,
+        HAS_EXTRA_TOPK_LEN=has_extra_topk_len,
+        BLOCK_Q=256,
+        BLOCK_IDX=256,
+        num_warps=4,
+    )
+
+    output_pad = q2.new_empty((target_tokens, H, head_dim_v), dtype=torch.bfloat16)
+    out_lse_pad = torch.empty((target_tokens, H), dtype=torch.float32, device=dev)
+    _sparse_mla_sm120_paged_attention(
+        q_pad,
+        kv_64,
+        idx_pad,
+        output_pad,
+        out_lse_pad,
+        softmax_scale,
+        d_v=head_dim_v,
+        topk_length=topk_len_pad,
+        attn_sink=attn_sink,
+        extra_kv_cache=extra_kv_u8 if has_extra else None,
+        extra_indices=extra_idx_pad,
+        extra_topk_length=extra_len_pad,
+        mid_out=None,
+        mid_lse=None,
+    )
+    return (output_pad[:B].unsqueeze(1), None)
+
+
+def _flash_mla_sm120_decode_dsv4_direct(
+    q2: torch.Tensor,
+    kv_64: torch.Tensor,
+    idx: torch.Tensor,
+    topk_length: Optional[torch.Tensor],
+    attn_sink: Optional[torch.Tensor],
+    head_dim_v: int,
+    softmax_scale: float,
+    extra_kv_u8: Optional[torch.Tensor],
+    extra_idx: Optional[torch.Tensor],
+    extra_topk_length: Optional[torch.Tensor],
+    *,
+    chunks_per_block: Optional[int],
+):
+    """Direct call to ``sparse_mla_sm120_decode_dsv4`` with exact contiguous scratch."""
+    decode_dsv4 = _get_flashinfer_decode_dsv4()
+    assert decode_dsv4 is not None
+
+    B, H, _ = q2.shape
+    dev = q2.device
+    topk = idx.shape[-1]
+    extra_topk = extra_idx.shape[-1] if extra_idx is not None else 0
+    _BI = 64
+    num_splits = (topk + _BI - 1) // _BI + (
+        (extra_topk + _BI - 1) // _BI if extra_topk > 0 else 0
+    )
+    # Exact contiguous [B, H, num_splits, d_v] and [B, H, num_splits] scratch
+    # avoids FlashInfer's internal view-slice copy (~5us).
+    mid_out = torch.empty(
+        B, H, num_splits, head_dim_v, dtype=torch.bfloat16, device=dev
+    )
+    mid_lse = torch.empty(B, H, num_splits, dtype=torch.float32, device=dev)
+    output = torch.empty(B, H, head_dim_v, dtype=torch.bfloat16, device=dev)
+    out_lse = torch.empty(B, H, dtype=torch.float32, device=dev)
+    decode_dsv4(
+        q2,
+        kv_64,
+        idx,
+        mid_out,
+        mid_lse,
+        output,
+        out_lse,
+        softmax_scale,
+        topk_length=topk_length,
+        attn_sink=attn_sink,
+        extra_kv_cache=extra_kv_u8,
+        extra_indices=extra_idx,
+        extra_topk_length=extra_topk_length,
+        chunks_per_block=chunks_per_block,
+    )
+    return (output.unsqueeze(1), None)
 
 
 def _flash_mla_sm120_prefill(
@@ -258,6 +1155,7 @@ def _flash_mla_sm120_prefill(
         output,
         out_lse,
         softmax_scale,
+        d_v=head_dim_v,
         topk_length=topk_length,
         attn_sink=attn_sink,
         extra_kv_cache=extra_kv_u8,
@@ -316,19 +1214,6 @@ def flash_mla_with_kvcache_sm120(**kwargs):
     extra_topk_length = kwargs.get("extra_topk_length")
 
     if _sm120_default_backend == "flashinfer":
-        if q.shape[0] > SM120_DECODE_MAX_TOKENS:
-            return _flash_mla_sm120_prefill(
-                q,
-                k_cache,
-                indices,
-                topk_length,
-                attn_sink,
-                head_dim_v,
-                softmax_scale,
-                extra_k_cache,
-                extra_indices,
-                extra_topk_length,
-            )
         return _flash_mla_flashinfer(
             q,
             k_cache,
@@ -602,49 +1487,165 @@ def _flash_mla_flashinfer(
     Token indices are invariant under page-split (identity mapping).
     """
     from flashinfer.mla._sparse_mla_sm120 import (
-        _DECODE_MAX_TOKENS as _FI_DECODE_MAX_TOKENS,
-    )
-    from flashinfer.mla._sparse_mla_sm120 import (
         _sparse_mla_sm120_paged_attention,
     )
 
-    B, _, H, D = q.shape  # (batch, 1, num_heads, head_dim)
-    dev = q.device
+    q2 = q.squeeze(1) if q.ndim == 4 else q
+    B, H, D = q2.shape  # (batch, num_heads, head_dim)
+    dev = q2.device
+    if B == 0:
+        return (q2.new_empty((0, 1, H, head_dim_v), dtype=torch.bfloat16), None)
 
     # Indices: no remapping needed (page-split preserves token addressing).
     idx = indices.squeeze(1) if indices.dim() == 3 else indices
 
-    # --- Page-split: convert pbs=N kv_cache to pbs=64 view ---
+    kv_u8 = k_cache.view(torch.uint8) if k_cache.dtype != torch.uint8 else k_cache
+    extra_kv_u8 = (
+        extra_k_cache.view(torch.uint8)
+        if extra_k_cache is not None and extra_k_cache.dtype != torch.uint8
+        else extra_k_cache
+    )
+    extra_idx = (
+        extra_indices.squeeze(1)
+        if extra_indices is not None and extra_indices.dim() == 3
+        else extra_indices
+    )
+    has_extra = extra_kv_u8 is not None and extra_idx is not None
+
+    # Footer V4.1 caches (528B main + optional 288B V41_FP4 or 528B V41 extra):
+    # FlashInfer SM120 CakeMix / V41 kernels support runtime main=256 / extra=64..256
+    # page sizes natively — bypass the V4 256->64 page-split copy and pad65 entirely.
+    kv_format, extra_fp4 = _detect_sm120_kv_format(
+        kv_u8.shape[-1],
+        has_extra,
+        extra_kv_u8.shape[-1] if has_extra else 0,
+    )
+    if kv_format == "v41":
+        cake_fn = _get_flashinfer_cake_dsv41_mixed()
+        v41_route = _select_sm120_v41_route(
+            B, H, D, head_dim_v, has_extra, extra_fp4, has_cake=cake_fn is not None
+        )
+        if v41_route == "cake_dsv41_mixed":
+            return _flash_mla_sm120_cake_dsv41_mixed(
+                q2,
+                kv_u8,
+                idx,
+                topk_length,
+                attn_sink,
+                head_dim_v,
+                softmax_scale,
+                extra_kv_u8,
+                extra_idx,
+                extra_topk_length,
+            )
+        return _flash_mla_sm120_v41_paged_fp8(
+            q2,
+            kv_u8,
+            idx,
+            topk_length,
+            attn_sink,
+            head_dim_v,
+            softmax_scale,
+            extra_kv_u8,
+            extra_idx,
+            extra_topk_length,
+            extra_fp4=extra_fp4,
+        )
+
+    # --- V4 (584B) page-split: convert pbs=N kv_cache to pbs=64 view ---
     # Only the SWA pages actually referenced by `idx` are copied (the rest of
     # the persistent dst buffer is left untouched and never read).
-    kv_u8 = k_cache.view(torch.uint8) if k_cache.dtype != torch.uint8 else k_cache
     src_pbs = k_cache.shape[1] if k_cache.ndim >= 3 else _PBS_SRC
     kv_64 = (
         _split_kv_pages_to_64(kv_u8, src_pbs, touched_indices=idx)
         if src_pbs != _PBS_DST
         else kv_u8
     )
-
-    extra_kv_u8 = (
-        extra_k_cache.view(torch.uint8)
-        if extra_k_cache is not None and extra_k_cache.dtype != torch.uint8
-        else extra_k_cache
-    )
     extra_kv_64 = extra_kv_u8
 
-    extra_idx = (
-        extra_indices.squeeze(1)
-        if extra_indices is not None and extra_indices.dim() == 3
-        else extra_indices
+    fi_decode_max, supported_heads = _flashinfer_dsv4_decode_capabilities()
+    decode_max_tokens = fi_decode_max if fi_decode_max > 0 else SM120_DECODE_MAX_TOKENS
+    decode_dsv4 = _get_flashinfer_decode_dsv4()
+    prefill_pad_mode = _sm120_mla_prefill_pad_mode()
+    # During eager warmup (at any B), pre-allocate the shared 4.4 MiB static pad65
+    # buffers in the global pool so subsequent CUDA Graph captures cost 0 B.
+    if (
+        prefill_pad_mode == "pad65"
+        and decode_max_tokens > 0
+        and D % 4 == 0
+        and (dev.type != "cuda" or not torch.cuda.is_current_stream_capturing())
+    ):
+        _ensure_pad_buffers(
+            dev,
+            decode_max_tokens + 1,
+            H,
+            D,
+            q2.dtype,
+            idx.shape[-1],
+            extra_idx.shape[-1] if has_extra else 0,
+        )
+    route = _select_sm120_flashinfer_route(
+        B,
+        H,
+        D,
+        head_dim_v,
+        has_extra,
+        decode_max_tokens=decode_max_tokens,
+        supported_heads=supported_heads,
+        has_decode_dsv4=decode_dsv4 is not None,
+        prefill_pad_mode=prefill_pad_mode,
+        prefill_pad_min_tokens=_sm120_mla_prefill_pad_min_tokens(),
+        enable_2wave_decode=_sm120_mla_2wave_decode_enabled(),
+        enable_direct_decode=_sm120_mla_direct_decode_enabled(),
     )
+
+    if route == "prefill_pad65":
+        return _flash_mla_sm120_prefill_padded(
+            q2,
+            kv_64,
+            idx,
+            topk_length,
+            attn_sink,
+            head_dim_v,
+            softmax_scale,
+            extra_kv_64,
+            extra_idx,
+            extra_topk_length,
+            target_tokens=decode_max_tokens + 1,
+        )
+
+    if route in ("decode_dsv4", "decode_dsv4_2wave"):
+        topk = idx.shape[-1]
+        extra_topk = extra_idx.shape[-1] if has_extra else 0
+        _BI = 64
+        num_splits = (topk + _BI - 1) // _BI + (
+            (extra_topk + _BI - 1) // _BI if extra_topk > 0 else 0
+        )
+        cpb = _sm120_decode_cpb(
+            B,
+            num_splits,
+            is_dual=has_extra,
+        )
+        return _flash_mla_sm120_decode_dsv4_direct(
+            q2,
+            kv_64,
+            idx,
+            topk_length,
+            attn_sink,
+            head_dim_v,
+            softmax_scale,
+            extra_kv_64,
+            extra_idx,
+            extra_topk_length,
+            chunks_per_block=cpb,
+        )
 
     output = torch.empty(B, H, head_dim_v, dtype=torch.bfloat16, device=dev)
     out_lse = torch.empty(B, H, dtype=torch.float32, device=dev)
 
-    # Use split-K for decode-sized batches and paged attention otherwise.
-    if B <= _FI_DECODE_MAX_TOKENS:
+    if route == "paged_attention_decode":
         topk = idx.shape[-1]
-        extra_topk = extra_idx.shape[-1] if extra_idx is not None else 0
+        extra_topk = extra_idx.shape[-1] if has_extra else 0
         _BI = 64
         num_splits = (topk + _BI - 1) // _BI + (
             (extra_topk + _BI - 1) // _BI if extra_topk > 0 else 0
@@ -658,7 +1659,7 @@ def _flash_mla_flashinfer(
         mid_lse = None
 
     _sparse_mla_sm120_paged_attention(
-        q.squeeze(1) if q.ndim == 4 else q,
+        q2,
         kv_64,
         idx,
         output,

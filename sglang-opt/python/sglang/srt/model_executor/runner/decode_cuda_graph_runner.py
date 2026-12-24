@@ -750,7 +750,12 @@ class DecodeCudaGraphRunner(BaseCudaGraphRunner):
             and self.device_module is torch.cuda
             and not get_exec().graph.debug_cuda_graph
             and not self.enable_torch_compile
-            and not get_parallel().attn_dp_enabled
+            # Pure DP (attn_tp == 1) keeps draft attention metadata prep and
+            # KV store-location reads strictly DP-local on each rank.
+            and (
+                not get_parallel().attn_dp_enabled
+                or get_parallel().attn_tp_size == 1
+            )
             and not self.enable_two_batch_overlap
             and self.model_runner.lora_manager is None
         )

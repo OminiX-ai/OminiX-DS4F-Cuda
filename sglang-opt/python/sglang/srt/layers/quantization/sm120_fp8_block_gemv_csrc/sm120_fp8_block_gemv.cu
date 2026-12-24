@@ -37,6 +37,8 @@
 #include <cuda_fp8.h>
 #include <stdint.h>
 
+#include <atomic>
+
 #include "sm120_fp8_block_gemv.h"
 
 namespace sm120gemv {
@@ -663,8 +665,18 @@ static cudaError_t launch_t(const Params& p, const Config& c, int groups, bool p
     auto kern = fp8_block_gemv_kernel<MT, RT, ACT, F8, LB, FOLD>;
     const size_t smem = smem_bytes(c);
     if (smem > 48 * 1024) {
-      cudaError_t e = cudaFuncSetAttribute(kern, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem);
-      if (e != cudaSuccess) return e;
+      int dev = 0;
+      cudaGetDevice(&dev);
+      static std::atomic<int> max_smem_set[16];
+      const bool cacheable = dev >= 0 && dev < 16;
+      if (!cacheable || (int)smem > max_smem_set[dev].load(std::memory_order_relaxed)) {
+        cudaError_t e = cudaFuncSetAttribute(kern, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem);
+        if (e != cudaSuccess) return e;
+        if (cacheable) {
+          int prev = max_smem_set[dev].load(std::memory_order_relaxed);
+          while ((int)smem > prev && !max_smem_set[dev].compare_exchange_weak(prev, (int)smem)) {}
+        }
+      }
     }
     cudaLaunchConfig_t cfg = {};
     cfg.gridDim = dim3(c.gridn, c.gridk, groups);

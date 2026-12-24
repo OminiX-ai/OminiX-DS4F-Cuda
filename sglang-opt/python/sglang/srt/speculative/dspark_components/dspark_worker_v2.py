@@ -525,10 +525,14 @@ class DSparkWorkerV2(BaseSpecWorker):
             get_parallel().attn_dp_enabled
             and envs.SGLANG_OPT_DSV41_DP_STATIC_EPILOGUE.get()
         )
+        epilogue_dp_ok = (
+            not get_parallel().attn_dp_enabled or dp_static_epilogue
+        ) and get_parallel().pp_size == 1
         static_mode = (
-            self._verify_planner.mode_value == "static"
-            and (not get_parallel().attn_dp_enabled or dp_static_epilogue)
-            and get_parallel().pp_size == 1
+            self._verify_planner.mode_value == "static" and epilogue_dp_ok
+        )
+        compact_post_fold_supported = (
+            self._verify_planner.is_compact_mode and epilogue_dp_ok
         )
         dsv41_static = static_mode and target_is_dsv41 and self._draft_is_moe
         # The KV pools do not exist yet; alloc_memory_pool checks that the draft
@@ -570,7 +574,7 @@ class DSparkWorkerV2(BaseSpecWorker):
                 accept_tail_max_bs=envs.SGLANG_DSPARK_ACCEPT_TAIL_MAX_BS.get(),
                 deferred_draft_kv=self._deferred_draft_kv,
                 post_fold=(
-                    static_epilogue_supported
+                    (static_epilogue_supported or compact_post_fold_supported)
                     and envs.SGLANG_OPT_DSV41_DSPARK_POST_FOLD.get()
                 ),
                 commit_ctx=CommitInjectCtx(
@@ -978,8 +982,9 @@ class DSparkWorkerV2(BaseSpecWorker):
             rank,
             local_only=target_local_only or self.draft_parallel_layout.local_dp,
         )
-        with self._draft_context():
-            self._proposer.run_idle_participation(batch)
+        if self._draft_requires_dp_sync:
+            with self._draft_context():
+                self._proposer.run_idle_participation(batch)
         plan.apply(batch, "target", rank, local_only=target_local_only)
         self._verify_planner.note_non_decode_step()
         self._observers.note_prefill_step()
@@ -1074,7 +1079,11 @@ class DSparkWorkerV2(BaseSpecWorker):
         return batch_output
 
     def _idle_verify_ragged_layout(self, batch: ScheduleBatch):
-        if batch.global_num_tokens is None or not self._verify_planner.is_compact_mode:
+        if (
+            batch.global_num_tokens is None
+            or not self._verify_planner.is_compact_mode
+            or getattr(batch, "dp_spec_prefill_coordination_applied", False)
+        ):
             return None
         global_bs = max(batch.global_num_tokens)
         if global_bs <= 0:
@@ -1160,7 +1169,8 @@ class DSparkWorkerV2(BaseSpecWorker):
 
         global_num_reqs = (
             max(batch.global_num_tokens)
-            if (self._draft_is_moe or self._compact_attention_dp)
+            if coordination_plan is None
+            and (self._draft_is_moe or self._compact_attention_dp)
             and get_parallel().attn_dp_enabled
             and batch.global_num_tokens is not None
             else None
@@ -1180,13 +1190,19 @@ class DSparkWorkerV2(BaseSpecWorker):
             self._verify_planner.note_non_decode_step()
             if get_parallel().attn_dp_enabled:
                 if self._draft_requires_dp_sync:
-                    self._proposer.run_idle_participation(batch)
+                    with self._draft_context():
+                        self._proposer.run_idle_participation(batch)
                 if coordination_plan is not None:
                     coordination_plan.apply(
                         batch, "target", rank, local_only=target_local_only
                     )
                 self._verify_executor.run_idle_participation(
-                    batch=batch, idle_layout=self._idle_verify_ragged_layout(batch)
+                    batch=batch,
+                    idle_layout=(
+                        None
+                        if coordination_plan is not None
+                        else self._idle_verify_ragged_layout(batch)
+                    ),
                 )
             return self._decode_idle_result(on_publish=on_publish)
 
@@ -1273,30 +1289,40 @@ class DSparkWorkerV2(BaseSpecWorker):
 
         confidence = proposal.confidence
 
-        verify_token_budget = self._verify_planner.resolve_verify_token_budget(
-            draft_input=draft_input,
-            confidence=confidence,
-            prefix_lens=prefix_lens,
-            req_pool_indices=batch.req_pool_indices,
-        )
-
-        layout = self._verify_planner.schedule_layout(
-            req_pool_indices=batch.req_pool_indices,
-            prefix_lens=prefix_lens,
-            device=device,
-            confidence=confidence,
-            budget=verify_token_budget,
-            global_num_reqs=global_num_reqs,
-            dp_tier_num_tokens=self._dp_verify_tier_num_tokens(batch),
-        )
-        run_compact = self._verify_planner.should_run_compact(layout=layout)
-        self._verify_planner.observe_decode_step(
-            verify_tokens=(
-                layout.graph_num_tokens
-                if run_compact and layout is not None
-                else bs * self.verify_num_draft_tokens
+        if coordination_plan is not None:
+            # Heterogeneous prefill+decode steps run eager SUM_LEN where every
+            # decoding rank must contribute its exact bs * verify_width rows to
+            # match plan.phase_counts("target"). Skip compact trimming/padding
+            # and keep prefill-paced latency out of the decode OnlineSPS EMA.
+            self._verify_planner.note_non_decode_step()
+            verify_token_budget = None
+            layout = None
+            run_compact = False
+        else:
+            verify_token_budget = self._verify_planner.resolve_verify_token_budget(
+                draft_input=draft_input,
+                confidence=confidence,
+                prefix_lens=prefix_lens,
+                req_pool_indices=batch.req_pool_indices,
             )
-        )
+
+            layout = self._verify_planner.schedule_layout(
+                req_pool_indices=batch.req_pool_indices,
+                prefix_lens=prefix_lens,
+                device=device,
+                confidence=confidence,
+                budget=verify_token_budget,
+                global_num_reqs=global_num_reqs,
+                dp_tier_num_tokens=self._dp_verify_tier_num_tokens(batch),
+            )
+            run_compact = self._verify_planner.should_run_compact(layout=layout)
+            self._verify_planner.observe_decode_step(
+                verify_tokens=(
+                    layout.graph_num_tokens
+                    if run_compact and layout is not None
+                    else bs * self.verify_num_draft_tokens
+                )
+            )
 
         verify_ids_2d = proposal.verify_ids
         if verify_ids_2d is None:
@@ -1442,11 +1468,11 @@ class DSparkWorkerV2(BaseSpecWorker):
         if graph_accept and self._deferred_draft_kv is not None:
             self._deferred_draft_kv.note_staged(batch.reqs)
         engram_in_graph = (
-            folded_accept and not run_compact and epilogue.folds_engram_commit
+            folded_accept and epilogue.folds_engram_commit
         ) or (
             region_accept is not None and self._sampling_accept_graph.committed_engram
         )
-        # The static verify graph committed the engram history when it folded the accept.
+        # The verify graph (static or compact) committed the engram history when it folded the accept.
         if not engram_in_graph:
             self.model_runner.ngram_embedding_manager.update_after_verify(
                 verify_ids_2d=verify_ids_2d,
@@ -1573,10 +1599,12 @@ class DSparkWorkerV2(BaseSpecWorker):
         )
 
     def _future_relay_in_graph(self, *, run_compact: bool, folded_accept: bool):
-        """The FutureMap relay this step's static graph already scattered into
-        (SGLANG_OPT_DSV41_DSPARK_POST_FOLD), or None for the host scatter."""
+        """The FutureMap relay this step's verify graph (static or compact)
+        already scattered into (SGLANG_OPT_DSV41_DSPARK_POST_FOLD), or None for
+        the host scatter."""
+        del run_compact
         epilogue = self._verify_executor.verify_epilogue
-        if epilogue is None or run_compact or not folded_accept:
+        if epilogue is None or not folded_accept:
             return None
         relay = epilogue.future_relay
         if relay is None or not relay.adopted:
@@ -1716,3 +1744,8 @@ class DSparkWorkerV2(BaseSpecWorker):
         if not self._hosts_draft:
             return None
         return self._verify_planner.confidence_budget_prepare()
+
+    def get_confidence_budget_tier_provider(self):
+        if not self._hosts_draft:
+            return None
+        return self._verify_planner.confidence_budget_tier_provider()

@@ -1129,3 +1129,928 @@ def test_p3_c8_single_rank_guard_uniform_flat_rs_and_defensive_hardenings():
             comm.hierarchical_varlen_sparse_rs(v_out, v_in, v_sizes)
     assert [c[0] for c in calls if c[0] in ("flat_rs", "rsv3")] == ["rsv3", "rsv3"]
     assert torch.equal(v_out, v_in[:48] + v_in[64:112])
+
+
+def test_p4_env_helpers_and_striped_varlen_policy(monkeypatch):
+    """Verify Phase 4 local env umbrella/override semantics, should_use_striped_varlen
+    dispatch policy across solo/skewed/balanced regimes, and partition_stripes."""
+    env_keys = [
+        "SGLANG_SM120_P4_COMM",
+        "SGLANG_SM120_STRIPED_PREFILL_COMM",
+        "SGLANG_SM120_STRIPED_PREFILL_AG",
+        "SGLANG_SM120_STRIPED_PREFILL_RS",
+        "SGLANG_SM120_STRIPED_MIN_ROWS",
+        "SGLANG_SM120_STRIPED_SKEW_MIN_DIR",
+        "SGLANG_SM120_VARLEN_PREFILL_PREFETCH",
+        "SGLANG_SM120_DUAL_CE_DMA_SHM",
+        "SGLANG_SM120_PREFILL_CHUNK_CAP",
+        "SGLANG_SM120_DECODE_PIPELINED_RS",
+        "SGLANG_SM120_DECODE_PIPELINED_RS_MODE",
+        "SGLANG_SM120_SHM_NREAL_PAD_SKIP",
+        "SGLANG_SM120_SPARSE_RS_LOCAL_MASK",
+    ]
+    for k in env_keys:
+        monkeypatch.delenv(k, raising=False)
+
+    # Default OFF preserves Phase 3 behavior
+    assert hnc.p4_striped_prefill_ag_enabled() is False
+    assert hnc.p4_striped_prefill_rs_enabled() is False
+    assert hnc.p4_varlen_prefetch_enabled() is False
+    assert hnc.p4_dual_ce_dma_enabled() is False
+    assert hnc.p4_prefill_chunk_cap(512) == 512
+    assert hnc.p4_decode_pipelined_rs_enabled() is False
+    assert hnc.p4_decode_pipelined_rs_mode() == "auto"
+    assert hnc.p4_decode_pipelined_rs_min_rows() == 9
+    assert hnc.p4_shm_nreal_pad_skip_enabled() is False
+    assert hnc.p4_sparse_rs_v4_enabled() is False
+
+    # Umbrella ON enables all Phase 4 features and sets prefill chunk_cap=1024
+    monkeypatch.setenv("SGLANG_SM120_P4_COMM", "1")
+    assert hnc.p4_striped_prefill_ag_enabled() is True
+    assert hnc.p4_striped_prefill_rs_enabled() is True
+    assert hnc.p4_varlen_prefetch_enabled() is True
+    assert hnc.p4_dual_ce_dma_enabled() is True
+    assert hnc.p4_prefill_chunk_cap(512) == 1024
+    assert hnc.p4_decode_pipelined_rs_enabled() is True
+    assert hnc.p4_shm_nreal_pad_skip_enabled() is True
+    assert hnc.p4_sparse_rs_v4_enabled() is True
+
+    # Individual explicit overrides win over umbrella
+    monkeypatch.setenv("SGLANG_SM120_STRIPED_PREFILL_AG", "0")
+    monkeypatch.setenv("SGLANG_SM120_DUAL_CE_DMA_SHM", "0")
+    monkeypatch.setenv("SGLANG_SM120_PREFILL_CHUNK_CAP", "768")
+    monkeypatch.setenv("SGLANG_SM120_DECODE_PIPELINED_RS_MODE", "sm")
+    assert hnc.p4_striped_prefill_ag_enabled() is False
+    assert hnc.p4_striped_prefill_rs_enabled() is True
+    assert hnc.p4_dual_ce_dma_enabled() is False
+    assert hnc.p4_prefill_chunk_cap(512) == 768
+    assert hnc.p4_decode_pipelined_rs_mode() == "sm"
+
+    # should_use_striped_varlen policy matrix
+    assert hnc.should_use_striped_varlen([8192, 0, 0, 0, 0, 0, 0, 0]) is True
+    assert hnc.should_use_striped_varlen([0, 0, 0, 0, 0, 8192, 0, 0]) is True
+    assert hnc.should_use_striped_varlen([64, 0, 0, 0, 0, 0, 0, 0]) is True
+    assert hnc.should_use_striped_varlen([63, 0, 0, 0, 0, 0, 0, 0]) is False
+    assert hnc.should_use_striped_varlen([0, 5, 0, 0, 0, 0, 0, 0]) is False
+    # DP_SPEC_PREFILL_COORDINATION skewed steps -> True
+    assert hnc.should_use_striped_varlen([8192, 20, 5, 80, 20, 20, 20, 0]) is True
+    assert hnc.should_use_striped_varlen([8192, 5, 0, 0, 0, 0, 0, 0]) is True
+    assert hnc.should_use_striped_varlen([512, 20, 5, 80, 20, 20, 20, 0]) is True
+    assert hnc.should_use_striped_varlen([256, 20, 5, 20, 20, 20, 20, 0]) is True
+    # 2-rank prefill (only 1 or 2 twin pairs active) -> True
+    assert hnc.should_use_striped_varlen([8192, 8192, 0, 0, 0, 0, 0, 0]) is True
+    assert hnc.should_use_striped_varlen([8192, 0, 0, 0, 8192, 0, 0, 0]) is True
+    # Balanced & 3-4 pair c4 splits already saturate host UPI -> False (zero-scatter balanced varlen!)
+    assert hnc.should_use_striped_varlen([8192] * 8) is False
+    assert hnc.should_use_striped_varlen([8192, 8192, 8192, 8192, 0, 0, 0, 0]) is False
+    assert hnc.should_use_striped_varlen([4096, 4096, 4096, 4096, 1, 1, 1, 1]) is False
+    assert hnc.should_use_striped_varlen([8192, 0, 0, 0, 8192, 8192, 8192, 0]) is False  # c4 3+1 (prefill_32k_c4)
+    assert hnc.should_use_striped_varlen([8192, 8192, 0, 0, 8192, 0, 8192, 0]) is False  # c4 2+2 (3 active pairs)
+    assert hnc.should_use_striped_varlen([8192, 8192, 8192, 0, 0, 0, 0, 0]) is False     # c3 3+0
+    assert hnc.should_use_striped_varlen([0] * 8) is False
+    assert hnc.should_use_striped_varlen([-1, 8192, 0, 0, 0, 0, 0, 0]) is False
+
+    # partition_stripes exactness
+    for n in (0, 1, 2, 3, 4, 5, 7, 64, 113, 8192, 8357):
+        rows, bases = hnc.partition_stripes(n)
+        assert len(rows) == 4 and len(bases) == 4
+        assert sum(rows) == n
+        assert max(rows) - min(rows) <= 1
+        acc = 0
+        for r, b in zip(rows, bases):
+            assert b == acc
+            acc += r
+
+
+def test_p4_striped_routed_ag_and_sparse_rs_8rank_exact_simulation(monkeypatch):
+    """Full 8-rank CPU numerical simulation of 4-Way Striped Varlen AG and RS
+    (both prefetch ON/OFF and Dual-CE ON/OFF) verifying 100% bit-exactness across
+    solo c=1 (both islands), DP_SPEC_PREFILL_COORDINATION skewed, and 2-rank shapes."""
+    import threading
+
+    monkeypatch.setenv("SGLANG_SM120_P4_COMM", "1")
+    monkeypatch.setenv("SGLANG_SM120_STRIPED_MIN_ROWS", "16")
+    monkeypatch.setenv("SGLANG_SM120_STRIPED_SKEW_MIN_DIR", "64")
+
+    class _SimEvent:
+        def record(self, stream=None):
+            pass
+
+    class _SimStream:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def wait_event(self, ev):
+            pass
+
+        def wait_stream(self, s):
+            pass
+
+    H, K, E, EP = 16, 4, 32, 4
+    ROW = 48  # 16B payload + 16B ids + 16B weights (16B aligned)
+    ID_OFF = 16
+    CHUNK_CAP = 16
+
+    def _run_8rank_case(sizes, *, prefetch: bool, dual_ce: bool):
+        monkeypatch.setenv("SGLANG_SM120_VARLEN_PREFILL_PREFETCH", "1" if prefetch else "0")
+        monkeypatch.setenv("SGLANG_SM120_DUAL_CE_DMA_SHM", "1" if dual_ce else "0")
+        tot = sum(sizes)
+        offs = []
+        acc = 0
+        for s in sizes:
+            offs.append(acc)
+            acc += s
+
+        gen = torch.Generator().manual_seed(1234 + tot + int(prefetch) * 7 + int(dual_ce) * 19)
+        loc_packed = []
+        for r in range(8):
+            s = sizes[r]
+            p = torch.zeros((s, ROW), dtype=torch.uint8)
+            if s > 0:
+                p[:, :ID_OFF] = torch.randint(1, 250, (s, ID_OFF), generator=gen, dtype=torch.uint8)
+                ids = torch.randint(0, E, (s, K), generator=gen, dtype=torch.int32)
+                w = torch.rand((s, K), generator=gen, dtype=torch.float32)
+                p[:, ID_OFF : ID_OFF + 4 * K] = ids.view(torch.uint8)
+                p[:, ID_OFF + 4 * K : ID_OFF + 8 * K] = w.view(torch.uint8)
+            loc_packed.append(_fake_cuda(p))
+        ref_global = torch.cat([t for t in loc_packed if t.shape[0] > 0], dim=0)
+        ref_ids = ref_global[:, ID_OFF : ID_OFF + 4 * K].contiguous().view(torch.int32)
+
+        # Shared simulated 4-GPU island staging & 4 twin-pair SHM buffers
+        isl_bar = [threading.Barrier(4), threading.Barrier(4)]
+        isl_stage = [{}, {}]
+        pair_bar = [threading.Barrier(2) for _ in range(4)]
+        pair_shm = [[torch.zeros((CHUNK_CAP * ROW * 2,), dtype=torch.uint8) for _ in range(2)] for _ in range(4)]
+        pair_shm_peer = [[torch.zeros((CHUNK_CAP * ROW * 2,), dtype=torch.uint8) for _ in range(2)] for _ in range(4)]
+
+        ag_outputs = [None] * 8
+        rs_outputs = [None] * 8
+        rs_inputs = [None] * 8
+        for r in range(8):
+            ep0, ep1 = r * EP, (r + 1) * EP
+            act = ((ref_ids >= ep0) & (ref_ids < ep1)).any(dim=-1)
+            inp_r = torch.zeros((tot, H), dtype=torch.bfloat16)
+            if act.any():
+                inp_r[act] = (torch.randn((int(act.sum().item()), H), generator=gen) * 0.25).to(torch.bfloat16)
+            rs_inputs[r] = _fake_cuda(inp_r)
+
+        def _worker(rank: int):
+            isl = rank // 4
+            loc = rank % 4
+            ep0, ep1 = rank * EP, (rank + 1) * EP
+            dma_slot = [1]
+
+            def _gather_stripes_u8(stripe_out, inp, *, stripe_base, stripe_rows, isl_rank_off, row_bytes):
+                isl_stage[isl][loc] = inp.clone()
+                isl_bar[isl].wait()
+                my_b, my_r = stripe_base[loc], stripe_rows[loc]
+                for src in range(4):
+                    ov_lo = max(isl_rank_off[src], my_b)
+                    ov_hi = min(isl_rank_off[src + 1], my_b + my_r)
+                    if ov_hi > ov_lo:
+                        src_t = isl_stage[isl][src]
+                        s0 = ov_lo - isl_rank_off[src]
+                        d0 = ov_lo - my_b
+                        stripe_out[d0 : d0 + (ov_hi - ov_lo)].copy_(src_t[s0 : s0 + (ov_hi - ov_lo)])
+                isl_bar[isl].wait()
+
+            def _all_gather_half(out, inp, *, src_rows, dst_row_off, row_bytes, id_byte_off, top_k, island_ep_base, ep_per_rank, pad_expert_id):
+                isl_stage[isl][loc] = inp.clone()
+                isl_bar[isl].wait()
+                my_ep0 = island_ep_base + loc * ep_per_rank
+                my_ep1 = my_ep0 + ep_per_rank
+                for src in range(4):
+                    n_r = src_rows[src]
+                    if n_r <= 0:
+                        continue
+                    src_t = isl_stage[isl][src][:n_r]
+                    d_off = dst_row_off[src]
+                    if src == loc:
+                        out[d_off : d_off + n_r].copy_(src_t)
+                    else:
+                        s_ids = src_t[:, id_byte_off : id_byte_off + 4 * top_k].contiguous().view(torch.int32)
+                        active = ((s_ids >= my_ep0) & (s_ids < my_ep1)).any(dim=-1)
+                        for j in range(n_r):
+                            if active[j]:
+                                out[d_off + j].copy_(src_t[j])
+                            else:
+                                out[d_off + j, id_byte_off : id_byte_off + 4 * top_k].copy_(
+                                    torch.full((top_k,), pad_expert_id, dtype=torch.int32).view(torch.uint8)
+                                )
+                                out[d_off + j, id_byte_off + 4 * top_k : id_byte_off + 8 * top_k].zero_()
+                isl_bar[isl].wait()
+
+            def _rsv3(out_pp, inp_c, topk_ids, *, rank_base_row, rank_chunk_rows, ep_start, ep_end, **kw):
+                isl_stage[isl][loc] = (inp_c, topk_ids, ep_start, ep_end)
+                isl_bar[isl].wait()
+                c0, c1 = rank_chunk_rows[loc], rank_chunk_rows[loc + 4]
+                for r_out in range(c0 + c1):
+                    g_row = (rank_base_row[loc] + r_out) if r_out < c0 else (rank_base_row[loc + 4] + (r_out - c0))
+                    acc_f = torch.zeros((H,), dtype=torch.float32)
+                    any_act = False
+                    for src in range(4):
+                        s_in, s_ids, s_ep0, s_ep1 = isl_stage[isl][src]
+                        if ((s_ids[g_row] >= s_ep0) & (s_ids[g_row] < s_ep1)).any():
+                            acc_f += s_in[g_row].float()
+                            any_act = True
+                    out_pp[r_out].copy_(acc_f.to(torch.bfloat16) if any_act else torch.zeros((H,), dtype=torch.bfloat16))
+                isl_bar[isl].wait()
+
+            def _scatter_stripes_bf16(out, stripe_in, *, stripe_base, stripe_rows, isl_rank_off, peer_add_in=None):
+                if peer_add_in is not None:
+                    eff_in = (stripe_in.float() + peer_add_in.float()).to(torch.bfloat16)
+                else:
+                    eff_in = stripe_in.clone()
+                isl_stage[isl][loc] = eff_in
+                isl_bar[isl].wait()
+                my_lo, my_hi = isl_rank_off[loc], isl_rank_off[loc + 1]
+                for src in range(4):
+                    ov_lo = max(stripe_base[src], my_lo)
+                    ov_hi = min(stripe_base[src] + stripe_rows[src], my_hi)
+                    if ov_hi > ov_lo:
+                        s_t = isl_stage[isl][src]
+                        s0 = ov_lo - stripe_base[src]
+                        d0 = ov_lo - my_lo
+                        out[d0 : d0 + (ov_hi - ov_lo)].copy_(s_t[s0 : s0 + (ov_hi - ov_lo)])
+                isl_bar[isl].wait()
+
+            def _tx_buf(slot):
+                return pair_shm[loc][slot] if isl == 0 else pair_shm_peer[loc][slot]
+
+            def _rx_buf(slot):
+                return pair_shm_peer[loc][slot] if isl == 0 else pair_shm[loc][slot]
+
+            def _dma_next_slot():
+                s = dma_slot[0] & 1
+                dma_slot[0] ^= 1
+                return s
+
+            def _dma_d2h(src, *, src_byte_offset=0, nbytes, slot, write_remote=False):
+                if nbytes > 0:
+                    flat = src.view(torch.uint8).reshape(-1)
+                    _tx_buf(slot)[:nbytes].copy_(flat[src_byte_offset : src_byte_offset + nbytes])
+
+            def _dma_barrier(*, write_remote=False):
+                pair_bar[loc].wait()
+
+            def _dma_h2d(dst, *, nbytes, slot, write_remote=False):
+                if nbytes > 0:
+                    dst.view(torch.uint8).reshape(-1)[:nbytes].copy_(_rx_buf(slot)[:nbytes])
+
+            def _dma_h2d_add_bf16(in_self, rx_scratch, out, *, self_byte_offset=0, nbytes, slot, write_remote=False):
+                if nbytes > 0:
+                    rx_scratch.view(torch.uint8).reshape(-1)[:nbytes].copy_(_rx_buf(slot)[:nbytes])
+                    self_flat = in_self.view(torch.uint8).reshape(-1)[self_byte_offset : self_byte_offset + nbytes].view(torch.bfloat16)
+                    peer_flat = rx_scratch.view(torch.uint8).reshape(-1)[:nbytes].view(torch.bfloat16)
+                    out.view(-1)[: nbytes // 2].copy_((self_flat.float() + peer_flat.float()).to(torch.bfloat16))
+
+            def _dma_ag_varlen(peer_out, inp, *, bytes_self, bytes_peer, write_remote=False):
+                s = _dma_next_slot()
+                _dma_d2h(inp, nbytes=bytes_self, slot=s)
+                _dma_barrier()
+                _dma_h2d(peer_out, nbytes=bytes_peer, slot=s)
+
+            def _dma_rs_varlen(out, pair_in, rx_sc, *, rows_self, rows_peer, row_bytes, write_remote=False):
+                s = _dma_next_slot()
+                r0 = rows_self if isl == 0 else rows_peer
+                self_off = 0 if isl == 0 else r0 * row_bytes
+                peer_off = r0 * row_bytes if isl == 0 else 0
+                _dma_d2h(pair_in, src_byte_offset=peer_off, nbytes=rows_peer * row_bytes, slot=s)
+                _dma_barrier()
+                _dma_h2d_add_bf16(pair_in, rx_sc, out, self_byte_offset=self_off, nbytes=rows_self * row_bytes, slot=s)
+
+            comm = object.__new__(hnc.HierarchicalNumaCommunicator)
+            comm.disabled = False
+            comm.world_size = 8
+            comm.island_size = 4
+            comm.rank_in_group = rank
+            comm.island_idx = isl
+            comm.local_idx = loc
+            comm._ag_enabled = True
+            comm._rs_enabled = True
+            comm._p3_shm_stream = _SimStream()
+            comm._p4_shm_h2d_stream = _SimStream()
+            comm._p3_ev_ag_a1 = [_SimEvent(), _SimEvent()]
+            comm._p3_ev_ag_a2 = [_SimEvent(), _SimEvent()]
+            comm._p3_ev_rs_s1 = [_SimEvent(), _SimEvent()]
+            comm._p3_ev_rs_s2 = [_SimEvent(), _SimEvent()]
+            comm._p4_ev_ag_peer_done = [_SimEvent(), _SimEvent()]
+            comm._p4_ev_dma_bar = [_SimEvent(), _SimEvent()]
+            comm._p4_ev_h2d_done = [_SimEvent(), _SimEvent()]
+            comm._p3_dummy_u8 = torch.zeros((1, ROW), dtype=torch.uint8)
+            comm._p3_dummy_bf16 = torch.zeros((1, H), dtype=torch.bfloat16)
+            comm._p3_rs_pp_b = [torch.empty((2 * CHUNK_CAP, H), dtype=torch.bfloat16) for _ in range(2)]
+            comm._p3_rs_rx_sc = [torch.empty((CHUNK_CAP, H), dtype=torch.bfloat16) for _ in range(2)]
+            comm._p3_ag_peer_rx_b = [torch.empty((CHUNK_CAP * ROW,), dtype=torch.uint8) for _ in range(2)]
+            comm._sparse_ag_ws = SimpleNamespace(
+                max_rows_per_src=CHUNK_CAP,
+                max_row_bytes=ROW,
+                all_gather_half=_all_gather_half,
+                gather_stripes_u8=_gather_stripes_u8,
+            )
+            comm._sparse_rs_ws = SimpleNamespace(
+                max_chunk_rows=CHUNK_CAP,
+                hidden_bf16=H,
+                reduce_scatter_v3=_rsv3,
+                scatter_stripes_bf16=_scatter_stripes_bf16,
+            )
+            comm._shm_pair_ws = None
+            comm._shm_dma_ws = SimpleNamespace(
+                slot_bytes=CHUNK_CAP * ROW,
+                dma_next_slot=_dma_next_slot,
+                dma_d2h=_dma_d2h,
+                dma_barrier=_dma_barrier,
+                dma_h2d=_dma_h2d,
+                dma_h2d_add_bf16=_dma_h2d_add_bf16,
+                dma_all_gather_varlen=_dma_ag_varlen,
+                dma_reduce_scatter_varlen=_dma_rs_varlen,
+            )
+            comm._sparse_rs_hint = None
+            comm._p4_ag_meta = None
+
+            out_ag = _fake_cuda(torch.full((tot, ROW), 0xAB, dtype=torch.uint8))
+            assert comm.should_varlen_routed_ag(out_ag, loc_packed[rank], sizes=sizes, row_bytes=ROW, num_experts=E)
+            comm.hierarchical_varlen_routed_ag(
+                out_ag, loc_packed[rank], sizes=sizes, row_bytes=ROW, id_byte_off=ID_OFF, top_k=K, num_experts=E
+            )
+            ag_outputs[rank] = out_ag
+
+            out_ids = out_ag[:, ID_OFF : ID_OFF + 4 * K].contiguous().view(torch.int32)
+            out_rs = _fake_cuda(torch.full((sizes[rank], H), -7.0, dtype=torch.bfloat16))
+            with comm.sparse_rs_hint(_fake_cuda(out_ids), ep0, ep1):
+                assert comm.should_varlen_sparse_rs(out_rs, rs_inputs[rank], sizes)
+                comm.hierarchical_varlen_sparse_rs(out_rs, rs_inputs[rank], sizes)
+            rs_outputs[rank] = out_rs
+
+        sim_s = _SimStream()
+        with (
+            patch("torch.cuda.current_stream", return_value=sim_s),
+            patch("torch.cuda.stream", side_effect=lambda s: s),
+            patch.object(hnc, "_is_cuda_stream_capturing", return_value=False),
+        ):
+            threads = [threading.Thread(target=_worker, args=(r,)) for r in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+
+        # Verify AG bit-exact on active rows & pad-stamped on inactive rows
+        for r in range(8):
+            ep0, ep1 = r * EP, (r + 1) * EP
+            act = ((ref_ids >= ep0) & (ref_ids < ep1)).any(dim=-1)
+            out_ag = ag_outputs[r]
+            assert not act.any() or torch.equal(out_ag[act], ref_global[act]), f"AG mismatch r={r} sizes={sizes}"
+            if (~act).any():
+                in_ids = out_ag[~act, ID_OFF : ID_OFF + 4 * K].contiguous().view(torch.int32)
+                in_w = out_ag[~act, ID_OFF + 4 * K : ID_OFF + 8 * K].contiguous().view(torch.float32)
+                assert ((in_ids < ep0) | (in_ids >= ep1)).all()
+                assert (in_w[in_ids == E] == 0.0).all()
+
+        # Verify RS bit-exact against 2-stage island-sum FP32->BF16 reference
+        sum_isl0 = sum(rs_inputs[r].float() for r in range(4)).to(torch.bfloat16)
+        sum_isl1 = sum(rs_inputs[r].float() for r in range(4, 8)).to(torch.bfloat16)
+        ref_tot = (sum_isl0.float() + sum_isl1.float()).to(torch.bfloat16)
+        for r in range(8):
+            s = sizes[r]
+            assert rs_outputs[r].shape == (s, H)
+            if s > 0:
+                assert torch.equal(rs_outputs[r], ref_tot[offs[r] : offs[r] + s]), f"RS mismatch r={r} sizes={sizes}"
+
+    for sz in (
+        [96, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 113, 0, 0],
+        [128, 5, 3, 12, 4, 4, 4, 0],
+        [70, 0, 0, 0, 70, 0, 0, 0],
+    ):
+        _run_8rank_case(sz, prefetch=True, dual_ce=True)
+    _run_8rank_case([128, 5, 3, 12, 4, 4, 4, 0], prefetch=False, dual_ce=False)
+
+
+def test_p4_balanced_varlen_prefetch_and_dual_ce_sequencing(monkeypatch):
+    """Verify balanced varlen AG double-buffered DMA prefetch order and Dual-CE
+    D2H/H2D split stream + barrier synchronization on multi-chunk inputs."""
+    monkeypatch.setenv("SGLANG_SM120_P4_COMM", "1")
+    monkeypatch.setenv("SGLANG_SM120_STRIPED_PREFILL_COMM", "0")
+
+    trace = []
+
+    class _NamedEvent:
+        def __init__(self, name):
+            self.name = name
+
+        def record(self, stream=None):
+            trace.append(("rec", self.name, getattr(stream, "name", None)))
+
+    class _NamedStream:
+        def __init__(self, name):
+            self.name = name
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def wait_event(self, ev):
+            trace.append(("wait", self.name, ev.name))
+
+        def wait_stream(self, s):
+            pass
+
+    s_main = _NamedStream("main")
+    s_d2h = _NamedStream("d2h")
+    s_h2d = _NamedStream("h2d")
+    slot_ctr = [1]
+
+    def _next_slot():
+        v = slot_ctr[0] & 1
+        slot_ctr[0] ^= 1
+        return v
+
+    comm = object.__new__(hnc.HierarchicalNumaCommunicator)
+    comm.disabled = False
+    comm.world_size = 8
+    comm.island_size = 4
+    comm.rank_in_group = 0
+    comm.island_idx = 0
+    comm.local_idx = 0
+    comm._ag_enabled = True
+    comm._rs_enabled = True
+    comm._p3_shm_stream = s_d2h
+    comm._p4_shm_h2d_stream = s_h2d
+    comm._p3_ev_ag_a1 = [_NamedEvent("ag_a1_0"), _NamedEvent("ag_a1_1")]
+    comm._p3_ev_ag_a2 = [_NamedEvent("ag_a2_0"), _NamedEvent("ag_a2_1")]
+    comm._p3_ev_rs_s1 = [_NamedEvent("rs_s1_0"), _NamedEvent("rs_s1_1")]
+    comm._p3_ev_rs_s2 = [_NamedEvent("rs_s2_0"), _NamedEvent("rs_s2_1")]
+    comm._p4_ev_ag_peer_done = [_NamedEvent("ag_peer_0"), _NamedEvent("ag_peer_1")]
+    comm._p4_ev_dma_bar = [_NamedEvent("dma_bar_0"), _NamedEvent("dma_bar_1")]
+    comm._p4_ev_h2d_done = [_NamedEvent("h2d_done_0"), _NamedEvent("h2d_done_1")]
+    comm._p3_dummy_u8 = torch.zeros((1, 64), dtype=torch.uint8)
+    comm._p3_dummy_bf16 = torch.zeros((1, 16), dtype=torch.bfloat16)
+    comm._p3_ag_peer_rx_b = [torch.empty((32 * 64,), dtype=torch.uint8) for _ in range(2)]
+    comm._p3_rs_pp_b = [torch.empty((2 * 32, 16), dtype=torch.bfloat16) for _ in range(2)]
+    comm._p3_rs_rx_sc = [torch.empty((32, 16), dtype=torch.bfloat16) for _ in range(2)]
+    comm._sparse_ag_ws = SimpleNamespace(
+        max_rows_per_src=32,
+        max_row_bytes=64,
+        all_gather_half=lambda out, inp, *, dst_row_off, src_rows, **kw: trace.append(
+            ("ag_half", "own" if dst_row_off[0] < 4 * 96 else "peer", tuple(src_rows))
+        ),
+    )
+    comm._sparse_rs_ws = SimpleNamespace(
+        max_chunk_rows=32,
+        hidden_bf16=16,
+        compact_slots=True,
+        reduce_scatter_v4=lambda *a, **kw: trace.append(("rs_v4", kw["row_offset"], kw["local_mask_mode"])),
+    )
+    comm._shm_pair_ws = None
+    comm._shm_dma_ws = SimpleNamespace(
+        slot_bytes=32 * 64,
+        dma_next_slot=_next_slot,
+        dma_d2h=lambda src, *, src_byte_offset=0, nbytes, slot, write_remote=False: trace.append(("d2h", slot, nbytes)),
+        dma_barrier=lambda *, write_remote=False: trace.append(("dma_bar",)),
+        dma_h2d=lambda dst, *, nbytes, slot, write_remote=False: trace.append(("h2d", slot, nbytes)),
+        dma_h2d_add_bf16=lambda in_s, rx, out, *, self_byte_offset=0, nbytes, slot, write_remote=False: trace.append(("h2d_add", slot, nbytes)),
+    )
+    comm._sparse_rs_hint = None
+    comm._p4_ag_meta = None
+
+    sizes = [96] * 8  # 3 chunks at chunk_cap=32
+    ag_in = _fake_cuda(torch.zeros((96, 64), dtype=torch.uint8))
+    ag_out = _fake_cuda(torch.zeros((8 * 96, 64), dtype=torch.uint8))
+    with (
+        envs.SGLANG_SM120_VARLEN_HIER_PREFILL.override(True),
+        envs.SGLANG_SM120_PREFILL_DMA_SHM.override(True),
+        patch("torch.cuda.current_stream", return_value=s_main),
+        patch("torch.cuda.stream", side_effect=lambda s: s),
+        patch.object(hnc, "_is_cuda_stream_capturing", return_value=False),
+    ):
+        comm.hierarchical_varlen_routed_ag(
+            ag_out, ag_in, sizes=sizes, row_bytes=64, id_byte_off=32, top_k=4, num_experts=32
+        )
+
+    # Verify chunk 1 DMA prefetch (d2h slot 0) is launched BEFORE chunk 0's ag_half("peer")!
+    d2h_idxs = [i for i, e in enumerate(trace) if e[0] == "d2h"]
+    peer_idxs = [i for i, e in enumerate(trace) if e[0] == "ag_half" and e[1] == "peer"]
+    assert len(d2h_idxs) == 3 and len(peer_idxs) == 3
+    assert d2h_idxs[1] < peer_idxs[0], f"Chunk 1 DMA must prefetch before chunk 0 peer AG: {trace}"
+    assert d2h_idxs[2] < peer_idxs[1], f"Chunk 2 DMA must prefetch before chunk 1 peer AG: {trace}"
+    # Verify chunk 1 & 2 wait on prev h2d_done before dma_barrier (Dual-CE slot safety)
+    assert ("wait", "d2h", "h2d_done_0") in trace
+    assert ("wait", "d2h", "h2d_done_1") in trace
+    # Verify chunk 2 h2d waits on ag_peer_0 before overwriting peer_rx_b[0]
+    assert ("wait", "h2d", "ag_peer_0") in trace
+
+    # Verify uniform pipelined RS uses v4 + Dual-CE + local_mask_mode when topk_ids_complete=True
+    trace.clear()
+    rs_in = _fake_cuda(torch.zeros((8 * 96, 16), dtype=torch.bfloat16))
+    rs_out = _fake_cuda(torch.zeros((96, 16), dtype=torch.bfloat16))
+    ids = _fake_cuda(torch.zeros((8 * 96, 4), dtype=torch.int32))
+    comm.note_routed_ag_meta(topk_ids=ids, topk_ids_complete=True, n_real_ptr=None, rows=96)
+    with (
+        envs.SGLANG_SM120_PIPELINED_PREFILL_RS.override(True),
+        envs.SGLANG_SM120_PREFILL_DMA_SHM.override(True),
+        patch("torch.cuda.current_stream", return_value=s_main),
+        patch("torch.cuda.stream", side_effect=lambda s: s),
+        patch.object(hnc, "_is_cuda_stream_capturing", return_value=False),
+    ):
+        with comm.sparse_rs_hint(ids, 0, 4):
+            comm.hierarchical_varlen_sparse_rs(rs_out, rs_in, sizes)
+    assert [e for e in trace if e[0] == "rs_v4"] == [
+        ("rs_v4", 0, True),
+        ("rs_v4", 32, True),
+        ("rs_v4", 64, True),
+    ]
+    assert len([e for e in trace if e[0] == "h2d_add"]) == 3
+
+
+def test_p4_decode_pipelined_rs_nreal_pad_skip_and_local_mask_safety(monkeypatch):
+    """Verify Decode CUDA-Graph Island-Split Pipelined RS (dma, sm, auto modes),
+    n_real SHM pad-skip AG->RS propagation, and strict local_mask_mode safety."""
+    monkeypatch.setenv("SGLANG_SM120_P4_COMM", "1")
+
+    trace = []
+
+    class _SimEvent:
+        def __init__(self, name):
+            self.name = name
+
+        def record(self, stream=None):
+            trace.append(("rec", self.name))
+
+    class _SimStream:
+        def __init__(self, name):
+            self.name = name
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def wait_event(self, ev):
+            trace.append(("wait", self.name, ev.name))
+
+        def wait_stream(self, s):
+            pass
+
+    s_main = _SimStream("main")
+    s_shm = _SimStream("shm")
+    rows, H = 32, 16
+    row_bytes = H * 2
+
+    def _make_comm(island_idx=0):
+        comm = object.__new__(hnc.HierarchicalNumaCommunicator)
+        comm.disabled = False
+        comm.world_size = 8
+        comm.island_size = 4
+        comm.rank_in_group = island_idx * 4
+        comm.island_idx = island_idx
+        comm.local_idx = 0
+        comm._ag_enabled = True
+        comm._rs_enabled = True
+        comm._ag_ws = SimpleNamespace(rebind_stream=lambda: None, all_gather=lambda pb, out, **kw: out.copy_(pb.repeat(4, 1)))
+        comm._rs_ws = SimpleNamespace(rebind_stream=lambda: None)
+        comm._rs_max_intra_numel = 2 * 512 * H
+        comm._ag_bound_stream = s_main
+        comm._rs_bound_stream = s_main
+        comm._p2_rs_bound_stream = s_main
+        comm._shm_bound_stream = s_main
+        comm._p3_shm_stream = s_shm
+        comm._p4_ev_dec_rs_peer = _SimEvent("dec_rs_peer")
+        comm._p4_ev_dec_rs_shm = _SimEvent("dec_rs_shm")
+        comm._p3_rs_pp_b = [torch.empty((2 * 512, H), dtype=torch.bfloat16)]
+        comm._p3_rs_rx_sc = [torch.empty((512, H), dtype=torch.bfloat16)]
+        comm._p4_pair_peer_n_real = _fake_cuda(torch.tensor([0], dtype=torch.int32))
+        comm._p4_pair_nreal_recorded = False
+        comm._p4_ag_nreal_hint = None
+        comm._p4_ag_meta = None
+        comm._sparse_rs_hint = None
+        comm._shm_dma_ws = None
+
+        def _fake_v4(out, inp, ids, *, ep_start, ep_end, island_ep_base, ep_per_rank, island_mode, local_mask_mode, input_rank_stride_rows, row_offset):
+            trace.append(("rs_v4", island_mode, local_mask_mode))
+            v = inp.view(2, 4, input_rank_stride_rows, H)
+            if island_mode == 1:
+                out.copy_(v[0, 0, row_offset : row_offset + out.shape[0]])
+            elif island_mode == 2:
+                out.copy_(v[1, 0, row_offset : row_offset + out.shape[0]])
+            else:
+                c = out.shape[0] // 2
+                out[:c].copy_(v[0, 0, row_offset : row_offset + c])
+                out[c:].copy_(v[1, 0, row_offset : row_offset + c])
+
+        def _fake_cg_dma(peer_in, rx_sc, *, nbytes, write_remote=False):
+            trace.append(("cg_dma_exchange", nbytes))
+            rx_sc.copy_(peer_in * 2.0)
+
+        def _fake_add(a, b, out, *, nbytes):
+            trace.append(("bf16_add_u4", nbytes))
+            out.copy_((a.float() + b.float()).to(torch.bfloat16))
+
+        def _fake_ag_nreal(pair_buf, inp, *, n_real_ptr, peer_n_real_out, rows, row_bytes, id_byte_off, top_k, pad_expert_id, write_remote=False):
+            trace.append(("shm_ag_nreal", int(n_real_ptr.item()), peer_n_real_out is not None))
+            if peer_n_real_out is not None:
+                peer_n_real_out.fill_(7)
+            pair_buf[:rows].copy_(inp)
+            pair_buf[rows:].copy_(inp)
+
+        def _fake_rs_nreal(out, inp, *, n_real_self_ptr, n_real_peer_ptr, rows, row_bytes, write_remote=False, exchange_only=False, blocks=None):
+            trace.append(("shm_rs_nreal", exchange_only, n_real_self_ptr is not None, n_real_peer_ptr is not None))
+            if exchange_only:
+                out.copy_(inp * 2.0)
+            else:
+                out.copy_((inp[:rows].float() + inp[rows:].float()).to(torch.bfloat16))
+
+        comm._sparse_rs_ws = SimpleNamespace(
+            max_chunk_rows=512, hidden_bf16=H, compact_slots=True, reduce_scatter_v4=_fake_v4
+        )
+        comm._shm_cg_dma_ws = SimpleNamespace(
+            slot_bytes=512 * row_bytes, cg_dma_rs_exchange=_fake_cg_dma, bf16_add_u4=_fake_add
+        )
+        comm._shm_pair_ws = SimpleNamespace(
+            slot_bytes=512 * 64,
+            all_gather=lambda *a, **kw: trace.append(("shm_ag_dense",)),
+            all_gather_nreal=_fake_ag_nreal,
+            reduce_scatter=lambda *a, **kw: trace.append(("shm_rs_dense",)),
+            reduce_scatter_nreal=_fake_rs_nreal,
+            bf16_add_u4=_fake_add,
+        )
+        return comm
+
+    # 1) Dense AG with ag_nreal_hint -> note_routed_ag_meta(complete=True) -> Decode DMA Pipelined RS
+    comm = _make_comm(island_idx=0)
+    n_real = _fake_cuda(torch.tensor([11], dtype=torch.int32))
+    ag_in = _fake_cuda(torch.zeros((rows, 32), dtype=torch.bfloat16))
+    ag_out = _fake_cuda(torch.zeros((8 * rows, 32), dtype=torch.bfloat16))
+    ids = _fake_cuda(torch.zeros((8 * rows, 6), dtype=torch.int32))
+    rs_in = _fake_cuda(torch.randn((8 * rows, H), dtype=torch.bfloat16))
+    rs_out = _fake_cuda(torch.empty((rows, H), dtype=torch.bfloat16))
+
+    with (
+        envs.SGLANG_SM120_HIER_SHM_PAIR.override(True),
+        envs.SGLANG_SM120_SPARSE_IPC_RS.override(True),
+        patch("torch.cuda.current_stream", return_value=s_main),
+        patch("torch.cuda.stream", side_effect=lambda s: s),
+        patch.object(hnc, "_is_cuda_stream_capturing", return_value=True),
+    ):
+        with comm.ag_nreal_hint(n_real, rows=rows, row_bytes=64, id_byte_off=32, top_k=4, pad_expert_id=32):
+            comm.hierarchical_all_gather(ag_out, ag_in, skip_transpose=True)
+        assert int(comm._p4_pair_peer_n_real.item()) == 7
+        comm.note_routed_ag_meta(topk_ids=ids, topk_ids_complete=True, n_real_ptr=n_real, rows=rows)
+        monkeypatch.setenv("SGLANG_SM120_DECODE_PIPELINED_RS_MODE", "dma")
+        with comm.sparse_rs_hint(ids, 0, 4):
+            comm.hierarchical_reduce_scatter(rs_out, rs_in)
+
+    assert ("shm_ag_nreal", 11, True) in trace
+    rs_seq = [e for e in trace if e[0] in ("rs_v4", "cg_dma_exchange", "bf16_add_u4")]
+    assert rs_seq == [
+        ("rs_v4", 2, True),  # peer_island (isl1) FIRST with local_mask_mode=True!
+        ("cg_dma_exchange", rows * row_bytes),
+        ("rs_v4", 1, True),  # own_island (isl0) overlapped!
+        ("bf16_add_u4", rows * row_bytes),
+    ]
+    v = rs_in.view(2, 4, rows, H)
+    assert torch.equal(rs_out, (v[0, 0].float() + (v[1, 0] * 2.0).float()).to(torch.bfloat16))
+
+    # 2) Sparse AG (topk_ids_complete=False) + mode="sm" -> local_mask_mode MUST be False, uses shm_rs_nreal(exchange_only=True)
+    trace.clear()
+    comm._p4_pair_nreal_recorded = True
+    comm.note_routed_ag_meta(topk_ids=ids, topk_ids_complete=False, n_real_ptr=n_real, rows=rows)
+    monkeypatch.setenv("SGLANG_SM120_DECODE_PIPELINED_RS_MODE", "sm")
+    with (
+        envs.SGLANG_SM120_HIER_SHM_PAIR.override(True),
+        envs.SGLANG_SM120_SPARSE_IPC_RS.override(True),
+        patch("torch.cuda.current_stream", return_value=s_main),
+        patch("torch.cuda.stream", side_effect=lambda s: s),
+        patch.object(hnc, "_is_cuda_stream_capturing", return_value=True),
+    ):
+        with comm.sparse_rs_hint(ids, 0, 4):
+            comm.hierarchical_reduce_scatter(rs_out, rs_in)
+    assert [e for e in trace if e[0] in ("rs_v4", "shm_rs_nreal", "bf16_add_u4")] == [
+        ("rs_v4", 2, False),
+        ("shm_rs_nreal", True, True, True),
+        ("rs_v4", 1, False),
+        ("bf16_add_u4", rows * row_bytes),
+    ]
+
+    # 3) Mismatched topk_ids pointer rejects BOTH local_mask_mode AND stale n_real_self!
+    trace.clear()
+    other_ids = _fake_cuda(torch.zeros((8 * rows, 6), dtype=torch.int32))
+    comm._p4_pair_nreal_recorded = True
+    comm.note_routed_ag_meta(topk_ids=ids, topk_ids_complete=True, n_real_ptr=n_real, rows=rows)
+    monkeypatch.setenv("SGLANG_SM120_DECODE_PIPELINED_RS", "0")
+    with (
+        envs.SGLANG_SM120_HIER_SHM_PAIR.override(True),
+        envs.SGLANG_SM120_SPARSE_IPC_RS.override(True),
+        patch("torch.cuda.current_stream", return_value=s_main),
+        patch.object(hnc, "_is_cuda_stream_capturing", return_value=True),
+    ):
+        with comm.sparse_rs_hint(other_ids, 0, 4):
+            comm.hierarchical_reduce_scatter(rs_out, rs_in)
+    assert ("rs_v4", 0, False) in trace
+    assert ("shm_rs_dense",) in trace
+
+    # 4) mode="auto" selects "sm" across ALL decode M>=9 (incl. M=256 w/o n_real) and skips M<=8!
+    monkeypatch.setenv("SGLANG_SM120_DECODE_PIPELINED_RS", "1")
+    monkeypatch.setenv("SGLANG_SM120_DECODE_PIPELINED_RS_MODE", "auto")
+    # 4a) M=256 (even without n_real) -> MUST pick "sm" (never slow dma!)
+    trace.clear()
+    rows256 = 256
+    ids256 = _fake_cuda(torch.zeros((8 * rows256, 6), dtype=torch.int32))
+    rs_in256 = _fake_cuda(torch.randn((8 * rows256, H), dtype=torch.bfloat16))
+    rs_out256 = _fake_cuda(torch.empty((rows256, H), dtype=torch.bfloat16))
+    comm.note_routed_ag_meta(topk_ids=ids256, topk_ids_complete=True, n_real_ptr=None, rows=rows256)
+    with (
+        envs.SGLANG_SM120_HIER_SHM_PAIR.override(True),
+        envs.SGLANG_SM120_SPARSE_IPC_RS.override(True),
+        patch("torch.cuda.current_stream", return_value=s_main),
+        patch("torch.cuda.stream", side_effect=lambda s: s),
+        patch.object(hnc, "_is_cuda_stream_capturing", return_value=True),
+    ):
+        with comm.sparse_rs_hint(ids256, 0, 4):
+            comm.hierarchical_reduce_scatter(rs_out256, rs_in256)
+    assert [e for e in trace if e[0] in ("rs_v4", "shm_rs_nreal", "cg_dma_exchange", "bf16_add_u4")] == [
+        ("rs_v4", 2, True),
+        ("shm_rs_nreal", True, False, False),
+        ("rs_v4", 1, True),
+        ("bf16_add_u4", rows256 * row_bytes),
+    ]
+
+    # 4b) M=8 (<=8) -> MUST skip pipelined RS and take serial v4 + _pair_reduce_scatter
+    trace.clear()
+    rows8 = 8
+    n_real8 = _fake_cuda(torch.tensor([4], dtype=torch.int32))
+    ids8 = _fake_cuda(torch.zeros((8 * rows8, 6), dtype=torch.int32))
+    rs_in8 = _fake_cuda(torch.randn((8 * rows8, H), dtype=torch.bfloat16))
+    rs_out8 = _fake_cuda(torch.empty((rows8, H), dtype=torch.bfloat16))
+    comm._p4_pair_nreal_recorded = True
+    comm.note_routed_ag_meta(topk_ids=ids8, topk_ids_complete=True, n_real_ptr=n_real8, rows=rows8)
+    with (
+        envs.SGLANG_SM120_HIER_SHM_PAIR.override(True),
+        envs.SGLANG_SM120_SPARSE_IPC_RS.override(True),
+        patch("torch.cuda.current_stream", return_value=s_main),
+        patch("torch.cuda.stream", side_effect=lambda s: s),
+        patch.object(hnc, "_is_cuda_stream_capturing", return_value=True),
+    ):
+        with comm.sparse_rs_hint(ids8, 0, 4):
+            comm.hierarchical_reduce_scatter(rs_out8, rs_in8)
+    assert [e for e in trace if e[0] in ("rs_v4", "shm_rs_nreal", "cg_dma_exchange", "bf16_add_u4")] == [
+        ("rs_v4", 0, True),
+        ("shm_rs_nreal", False, True, True),
+    ]
+
+    # 4c) mode="auto" falls back cleanly to cg_dma if _shm_pair_ws is unavailable
+    trace.clear()
+    saved_pair = comm._shm_pair_ws
+    comm._shm_pair_ws = None
+    comm.note_routed_ag_meta(topk_ids=ids, topk_ids_complete=True, n_real_ptr=None, rows=rows)
+    with (
+        envs.SGLANG_SM120_HIER_SHM_PAIR.override(True),
+        envs.SGLANG_SM120_SPARSE_IPC_RS.override(True),
+        patch("torch.cuda.current_stream", return_value=s_main),
+        patch("torch.cuda.stream", side_effect=lambda s: s),
+        patch.object(hnc, "_is_cuda_stream_capturing", return_value=True),
+    ):
+        with comm.sparse_rs_hint(ids, 0, 4):
+            comm.hierarchical_reduce_scatter(rs_out, rs_in)
+    comm._shm_pair_ws = saved_pair
+    assert [e for e in trace if e[0] in ("rs_v4", "shm_rs_nreal", "cg_dma_exchange", "bf16_add_u4")] == [
+        ("rs_v4", 2, True),
+        ("cg_dma_exchange", rows * row_bytes),
+        ("rs_v4", 1, True),
+        ("bf16_add_u4", rows * row_bytes),
+    ]
+
+
+def test_p4_compact_ipc_vram_budget_and_pix_guard():
+    """Verify 3-remote-peer compact IPC layout keeps 1024-row prefill chunk_cap
+    GPU workspace delta strictly < 64 MiB (and saves ~50.5 MiB at 512 rows),
+    and verify PIX variant=1 rejects compact_slots=True."""
+    from sglang.srt.distributed.device_communicators import sm120_p2_comm as p2
+
+    H, max_ag_rb = 5120, 5376
+    fake_ext = SimpleNamespace(
+        alloc_ipc_buffer=lambda nbytes: [0x1000] + [1] * 64,
+        open_ipc_handle=lambda h: 0x2000,
+        close_ipc_handle=lambda p: None,
+        free_ipc_buffer=lambda p: None,
+        launch_sparse_ipc_rs_v4=lambda *a: None,
+    )
+
+    def _gather(out, val, group=None):
+        for i in range(4):
+            out[i] = val
+
+    with patch("torch.distributed.all_gather_object", side_effect=_gather):
+        rs_base = p2.IntraNumaSparseIpcWorkspace(
+            fake_ext, object(), local_rank=0, device=torch.device("cpu"),
+            max_chunk_rows=512, hidden_bf16=H, compact_slots=False,
+        )
+        ag_base = p2.IntraNumaSparseIpcAgWorkspace(
+            fake_ext, object(), local_rank=0, device=torch.device("cpu"),
+            max_rows_per_src=512, max_row_bytes=max_ag_rb, compact_slots=False,
+        )
+        rs_512 = p2.IntraNumaSparseIpcWorkspace(
+            fake_ext, object(), local_rank=0, device=torch.device("cpu"),
+            max_chunk_rows=512, hidden_bf16=H, compact_slots=True,
+        )
+        ag_512 = p2.IntraNumaSparseIpcAgWorkspace(
+            fake_ext, object(), local_rank=0, device=torch.device("cpu"),
+            max_rows_per_src=512, max_row_bytes=max_ag_rb, compact_slots=True,
+        )
+        rs_1024 = p2.IntraNumaSparseIpcWorkspace(
+            fake_ext, object(), local_rank=0, device=torch.device("cpu"),
+            max_chunk_rows=1024, hidden_bf16=H, compact_slots=True,
+        )
+        ag_1024 = p2.IntraNumaSparseIpcAgWorkspace(
+            fake_ext, object(), local_rank=0, device=torch.device("cpu"),
+            max_rows_per_src=1024, max_row_bytes=max_ag_rb, compact_slots=True,
+        )
+
+    # Include persistent staging buffers (baseline had separate ag_peer_rx_b; P4 aliases onto rs_rx_sc)
+    base_bytes = rs_base.total_bytes + ag_base.total_bytes + 2 * (2 * 512 * H * 2 + 512 * H * 2 + 512 * max_ag_rb)
+    p4_512_bytes = rs_512.total_bytes + ag_512.total_bytes + 2 * (2 * 512 * H * 2 + 512 * H * 2)
+    p4_1024_bytes = rs_1024.total_bytes + ag_1024.total_bytes + 2 * (2 * 1024 * H * 2 + 1024 * H * 2)
+
+    delta_512_mib = (p4_512_bytes - base_bytes) / (1024.0 * 1024.0)
+    delta_1024_mib = (p4_1024_bytes - base_bytes) / (1024.0 * 1024.0)
+    assert delta_512_mib < -45.0, f"Expected ~-50 MiB savings at 512 rows, got {delta_512_mib:.2f} MiB"
+    assert delta_1024_mib < 64.0, f"1024-row GPU workspace delta must stay < 64 MiB, got {delta_1024_mib:.2f} MiB"
+
+    # PIX variant=1 must reject compact_slots=True
+    with pytest.raises(RuntimeError, match="PIX variant=1 requires compact_slots=False"):
+        rs_512.reduce_scatter(
+            torch.zeros((4, H), dtype=torch.bfloat16),
+            torch.zeros((16, H), dtype=torch.bfloat16),
+            torch.zeros((16, 1), dtype=torch.int32),
+            ep_start=0,
+            ep_end=1,
+            variant=1,
+        )
+    # PinnedShmPairWorkspace cg_dma mode guard
+    ws = object.__new__(p2.PinnedShmPairWorkspace)
+    ws._ws_mode = None
+    ws._assert_ws_mode("cg_dma")
+    with pytest.raises(RuntimeError, match="cannot mix 'dma' with 'cg_dma'"):
+        ws._assert_ws_mode("dma")
+
+    for w in (rs_base, ag_base, rs_512, ag_512, rs_1024, ag_1024):
+        w.destroy()
+
+
+def test_p4_cuda_src_signature_and_kernel_invariants():
+    """Verify every Python ext.launch_* call matches C++ signature + PYBIND11 binding
+    and verify Phase 4 C++20 kernel invariants (zero template min/max<int64_t>)."""
+    import ast
+    import inspect
+    import re
+    from sglang.srt.distributed.device_communicators import sm120_p2_comm as p2
+
+    src = p2.CUDA_SRC
+    # Zero non-standard template min<int64_t>/max<int64_t> in CUDA device code
+    assert re.search(r"\b(min|max)\s*<", src) is None
+    for sym in (
+        "peer_slot_idx",
+        "st_release_sys_u64",
+        "ld_acquire_sys_u64",
+        "peer_add_input",
+        "__ballot_sync",
+        "local_island_active_mask",
+        "flat_sparse_pcie_ipc_rs_v4_kernel",
+        "intra_island_scatter_bf16_kernel",
+        "intra_island_gather_stripe_u8_kernel",
+        "shm_pair_ag_nreal_full_kernel",
+        "shm_pair_rs_nreal_kernel",
+        "shm_pair_rs_exchange_nreal_kernel",
+        "launch_shm_cg_dma_rs_exchange",
+        "launch_shm_dma_d2h",
+        "launch_shm_dma_h2d_add_bf16",
+    ):
+        assert sym in src, f"Missing Phase 4 C++ symbol: {sym}"
+
+    cpp_funcs = {}
+    for m in re.finditer(r"(?:void|int64_t|std::vector<int64_t>)\s+(\w+)\s*\(([^)]*)\)\s*\{", src):
+        name, args_str = m.group(1), m.group(2).strip()
+        cpp_funcs[name] = len([a for a in args_str.split(",") if a.strip()]) if args_str else 0
+    pybind_defs = set(re.findall(r'm\.def\("(\w+)"', src))
+    assert not (pybind_defs - set(cpp_funcs)), f"Missing C++ def: {pybind_defs - set(cpp_funcs)}"
+
+    mod_src = inspect.getsource(p2)
+    tree = ast.parse(mod_src)
+    checked = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            owner = node.func.value
+            if (isinstance(owner, ast.Attribute) and owner.attr == "ext") or (
+                isinstance(owner, ast.Name) and owner.id == "ext"
+            ):
+                fn = node.func.attr
+                assert fn in pybind_defs, f"ext.{fn} not registered in PYBIND11_MODULE"
+                nargs = len(node.args) + len(node.keywords)
+                assert nargs == cpp_funcs[fn], f"ext.{fn} arg count {nargs} != C++ {cpp_funcs[fn]}"
+                checked += 1
+    assert checked >= 20

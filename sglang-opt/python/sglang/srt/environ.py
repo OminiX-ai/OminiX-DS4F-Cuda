@@ -2641,6 +2641,10 @@ class Envs:
     # (folded greedy accept, engram commit, future relay, draft KV commit) and
     # sampling-accept CUDA graph. Deferred draft KV stays refused under attn_dp.
     SGLANG_OPT_DSV41_DP_STATIC_EPILOGUE = EnvBool(False)
+    # Close the bs=32 -> 40 decode CUDA graph gap for speculative decoding by
+    # capturing bs=34, 36, 38 (~60-180 MiB VRAM, eliminates +25% pad cliff at
+    # c=256..320 and preserves compact verify trimming in the 160-200 token band).
+    SGLANG_OPT_SM120_DENSE_SPEC_DECODE_GRAPH_BS = EnvBool(False)
     SGLANG_OPT_USE_MULTI_STREAM_OVERLAP = EnvBool(True)
 
     # ===================================================================

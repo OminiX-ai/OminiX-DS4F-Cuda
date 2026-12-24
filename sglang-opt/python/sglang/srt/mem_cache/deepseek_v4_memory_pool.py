@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import functools
 import logging
+import os
 from contextlib import nullcontext
 from typing import (
     Any,
@@ -219,10 +221,27 @@ def resolve_compressed_kv_layout(
     return encoding.with_interleaved(kv_layout.is_interleaved)
 
 
+def _sm120_v41_cake_kv_enabled() -> bool:
+    raw = os.environ.get("SGLANG_OPT_SM120_V41_CAKE_KV")
+    if raw is None:
+        return False
+    return raw.strip().lower() not in ("0", "false", "no", "off")
+
+
+@functools.lru_cache(maxsize=1)
+def _has_sm120_cake_mla() -> bool:
+    try:
+        from flashinfer.mla import cake_sparse_mla_sm120_dsv41_mixed_decode
+
+        return cake_sparse_mla_sm120_dsv41_mixed_decode is not None
+    except (AttributeError, ImportError):
+        return False
+
+
 def select_dsv4_kv_layout() -> Tuple[KVLayout, Optional[str]]:
     """The (main-cache layout, compressed-cache option) for a new DeepSeek-V4
-    family pool; the V4.1 layouts exist only in SM100 / SM103 FlashMLA or gfx950
-    AITER attention."""
+    family pool; the V4.1 layouts exist in SM100 / SM103 FlashMLA, SM120
+    FlashInfer CakeMix (footer V41 + V41_FP4), or gfx950 AITER attention."""
     mode = envs.SGLANG_DSV4_KV_LAYOUT.get().lower()
     option = envs.SGLANG_DSV4_COMPRESSED_KV_LAYOUT.get().lower()
     if get_exec().kernel.dsv4_attn_backend == "flashmla_mega" and mode != "v41_new":
@@ -232,10 +251,23 @@ def select_dsv4_kv_layout() -> Tuple[KVLayout, Optional[str]]:
             "trtllm uses uniform FP8 pools, not the packed V4.1 KV layouts"
         )
         return KVLayout.V4, None
+    # SGLANG_DSV4_KV_LAYOUT defaults to "v4" in environ.py; when the user did
+    # not explicitly set it and opted into SGLANG_OPT_SM120_V41_CAKE_KV=1 on
+    # SM120, treat the default as "auto" while explicit SGLANG_DSV4_KV_LAYOUT=v4
+    # still forces V4.
+    if (
+        mode == "v4"
+        and "SGLANG_DSV4_KV_LAYOUT" not in os.environ
+        and _sm120_v41_cake_kv_enabled()
+        and current_arch().is_sm(12)
+    ):
+        mode = "auto"
     if mode == "v4":
         return KVLayout.V4, None if option == "auto" else option
     assert mode in ("v41", "v41_new", "auto"), f"unknown SGLANG_DSV4_KV_LAYOUT={mode!r}"
-    is_sm100 = current_arch().is_sm(10)
+    arch = current_arch()
+    is_sm100 = arch.is_sm(10)
+    is_sm120 = arch.is_sm(12)
     if _is_hip:
         supported = (
             is_gfx95_supported() and resolve_hip_flashmla_backend() == "aiter_sparse"
@@ -256,9 +288,34 @@ def select_dsv4_kv_layout() -> Tuple[KVLayout, Optional[str]]:
 
             return KVLayout.V41_NEW, option
         return KVLayout.V41, option
+    if is_sm120:
+        from sglang.srt.layers.attention.dsv4.unified_kv_gate import (
+            is_unified_kv_triton,
+        )
+
+        if mode == "v41_new":
+            raise ValueError(
+                "SM120 V4.1 CakeMix KV cache requires footer KVLayout.V41 "
+                "(use SGLANG_DSV4_KV_LAYOUT=v41 or auto with "
+                "SGLANG_OPT_SM120_V41_CAKE_KV=1)"
+            )
+        if mode == "v41":
+            assert not is_unified_kv_triton(), (
+                "V4.1 KV layouts cannot be combined with unified_kv"
+            )
+            return KVLayout.V41, option
+        # mode == "auto": opt-in via SGLANG_OPT_SM120_V41_CAKE_KV=1 when
+        # FlashInfer's SM120 CakeMix kernel is available and unified_kv is off.
+        if (
+            _sm120_v41_cake_kv_enabled()
+            and not is_unified_kv_triton()
+            and _has_sm120_cake_mla()
+        ):
+            return KVLayout.V41, option
+        return KVLayout.V4, None
     if mode == "auto" and not is_sm100:
         return KVLayout.V4, None
-    assert is_sm100, "the V4.1 KV cache layouts need an SM100 / SM103 GPU"
+    assert is_sm100, "the V4.1 KV cache layouts need an SM100 / SM103 or SM120 GPU"
     return (KVLayout.V41_NEW if mode == "v41_new" else KVLayout.V41), option
 
 

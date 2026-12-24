@@ -25,6 +25,7 @@ from sglang.srt.managers.scheduler_components.metrics_reporter import (
 from sglang.srt.managers.scheduler_components.recv_skipper import (
     SchedulerRecvSkipper,
 )
+from sglang.srt.managers.scheduler_components.shm_tag_exchange import get_shm_exchange
 from sglang.srt.managers.utils import is_health_check_generate_req
 from sglang.srt.mem_cache.allocator import BaseTokenToKVPoolAllocator
 from sglang.srt.mem_cache.base_prefix_cache import BasePrefixCache
@@ -66,18 +67,14 @@ MLP_SYNC_CARRIES_DRAIN_STATE = True
 DRAIN_STATE_NO_LISTENER = 8
 
 
-def exchange_sync_rows(
+def _exchange_sync_rows_gloo(
     global_flat: torch.Tensor,
     local_row: torch.Tensor,
     group: torch.distributed.ProcessGroup,
+    *,
+    world_size: int,
+    narrowed: bool,
 ) -> None:
-    """Fill ``global_flat`` with every rank's ``local_row`` in group-rank order,
-    like ``all_gather_single``. On gloo the all-gather is a ring of world_size - 1
-    serial hops; gather + broadcast is one hop plus a log-depth tree. At two
-    ranks the ring is the single hop, so it stays."""
-    world_size = torch.distributed.get_world_size(group)
-    # An elastic group can count fewer ranks than the buffer has slots after a fault.
-    narrowed = global_flat.numel() != world_size * local_row.numel()
     if local_row.device.type != "cpu" or world_size <= 2 or narrowed:
         all_gather_single(global_flat, local_row, group=group)
         return
@@ -90,6 +87,54 @@ def exchange_sync_rows(
     else:
         torch.distributed.gather(local_row, dst=root, group=group)
     torch.distributed.broadcast(global_flat, src=root, group=group)
+
+
+def exchange_sync_rows(
+    global_flat: torch.Tensor,
+    local_row: torch.Tensor,
+    group: torch.distributed.ProcessGroup,
+) -> None:
+    """Fill ``global_flat`` with every rank's ``local_row`` in group-rank order,
+    like ``all_gather_single``.
+
+    When ``SGLANG_OPT_SCHEDULER_SHM_SYNC=1`` and all ranks share a host (or
+    multi-host hierarchical SHM is enabled), CPU rows ride lock-free
+    ``ShmTagExchange.allgather_with_overflow`` (~5-15 us vs ~250-400 us Gloo
+    TCP). Any rank carrying a negative value or an int64 >= 2**40 - 1 signals
+    an in-band overflow sentinel so every rank deterministically falls back to
+    Gloo together without deadlocking. On Gloo, gather + broadcast replaces the
+    ring all-gather for world_size > 2.
+    """
+    world_size = torch.distributed.get_world_size(group)
+    # An elastic group can count fewer ranks than the buffer has slots after a fault.
+    narrowed = global_flat.numel() != world_size * local_row.numel()
+    if (
+        local_row.device.type == "cpu"
+        and world_size > 1
+        and not narrowed
+        and envs.SGLANG_OPT_SCHEDULER_SHM_SYNC.get()
+    ):
+        width = int(local_row.numel())
+        exchange = get_shm_exchange(
+            group,
+            kind="mlpsync",
+            multihost=True,
+            width=max(17, width),
+        )
+        if exchange is not None and width <= exchange.width:
+            rows = exchange.allgather_with_overflow(local_row.tolist())
+            if rows is not None:
+                global_flat.view(world_size, width).copy_(
+                    torch.tensor(rows, dtype=global_flat.dtype)
+                )
+                return
+    _exchange_sync_rows_gloo(
+        global_flat,
+        local_row,
+        group,
+        world_size=world_size,
+        narrowed=narrowed,
+    )
 
 
 def _spec_input_cuda_graph_compatible(
@@ -181,6 +226,9 @@ class MLPSyncBatchInfo:
     last_step_id: int = 0
     # This rank's interpreter is due a full collection (see DPFullGCVote).
     full_gc_vote: bool = False
+    # Folded DSpark compact verify-tier token count (-1 = no budget, 0 = idle/extend,
+    # >0 = local tier tokens, None = not folded into this sync).
+    spec_verify_tier_num_tokens: Optional[int] = None
 
     # some gathered elements
     tp0_info_cpu: torch.Tensor = None
@@ -191,6 +239,7 @@ class MLPSyncBatchInfo:
     global_num_tokens: list[int] = None
     global_num_tokens_for_logprob: list[int] = None
     global_attention_pairs: list[int] = None
+    global_spec_verify_tier_num_tokens: Optional[list[int]] = None
     tbo_split_seq_index: torch.Tensor = None
     global_forward_mode: int = None
     dp_cooperation_info: Optional[DPCooperationInfo] = None
@@ -198,6 +247,13 @@ class MLPSyncBatchInfo:
     def _get_local_tensor(self, device, dtype=torch.int64) -> torch.Tensor:
         from sglang.srt.elastic_ep.elastic_ep import departure_pending
 
+        # Encode optional signed verify tier into an unsigned non-negative int
+        # for ShmTagExchange: 0 = absent/unfolded, 1 = -1 sentinel, 2 = 0, N+2 = N.
+        encoded_tier = (
+            0
+            if self.spec_verify_tier_num_tokens is None
+            else int(self.spec_verify_tier_num_tokens) + 2
+        )
         return torch.tensor(
             [
                 self.num_tokens,
@@ -215,6 +271,7 @@ class MLPSyncBatchInfo:
                 self.drain_state,
                 self.last_step_id,
                 int(self.full_gc_vote),
+                encoded_tier,
                 # Read as the last column; new fields go before it.
                 int(departure_pending()),
             ],
@@ -240,6 +297,7 @@ class MLPSyncBatchInfo:
                 DRAIN_STATE_NO_LISTENER,  # drain_state
                 0,  # last_step_id
                 0,  # full_gc_vote
+                0,  # spec_verify_tier_encoded: absent/unfolded on inactive slots
                 0,  # departure_pending: an absent slot cannot post an mlp_sync.
             ],
             device=device,
@@ -351,6 +409,13 @@ class MLPSyncBatchInfo:
         self.any_shutting_down = bool(tp0_info_cpu[:, 11].max())
         # Every rank's vote, not only each DP group's leading rank's.
         self.any_full_gc_vote = bool(global_info_cpu[..., 14].max())
+        if tp0_info_cpu.shape[1] >= 17:
+            tier_col = tp0_info_cpu[:, 15].tolist()
+            self.global_spec_verify_tier_num_tokens = (
+                [v - 2 for v in tier_col] if all(v > 0 for v in tier_col) else None
+            )
+        else:
+            self.global_spec_verify_tier_num_tokens = None
         self.sync_wait_seconds = time.perf_counter() - sync_start
         if _ENABLE_METRICS_DP_ATTENTION:
             self.dp_cooperation_info = DPCooperationInfo.create(
@@ -400,6 +465,17 @@ def _update_gather_batch(
         batch.is_extend_in_batch = mlp_sync_info.is_extend_in_batch
         batch.tbo_split_seq_index = mlp_sync_info.tbo_split_seq_index
         batch.global_forward_mode = mlp_sync_info.global_forward_mode
+        folded_tiers = getattr(
+            mlp_sync_info, "global_spec_verify_tier_num_tokens", None
+        )
+        if folded_tiers is not None and not mlp_sync_info.is_extend_in_batch:
+            batch.global_spec_verify_tier_num_tokens = folded_tiers
+            batch._dspark_verify_tier_folded = True
+        else:
+            batch.global_spec_verify_tier_num_tokens = None
+            batch._dspark_verify_tier_folded = False
+    else:
+        batch._dspark_verify_tier_folded = False
 
     # Check forward mode for cuda graph
     batch.can_run_decode_cuda_graph = mlp_sync_info.can_run_decode_cuda_graph
@@ -690,6 +766,7 @@ def prepare_mlp_sync_batch_raw(
     drain_column: Optional[DPDrainColumn] = None,
     step_counter: Optional[DPStepCounter] = None,
     full_gc_vote: Optional[DPFullGCVote] = None,
+    spec_verify_tier_num_tokens: Optional[int] = None,
 ):
     parallel = get_parallel()
     num_dp_ranks = parallel.num_dp_ranks
@@ -814,6 +891,7 @@ def prepare_mlp_sync_batch_raw(
         drain_state=drain_column.local if drain_column is not None else 0,
         last_step_id=step_counter.last if step_counter is not None else 0,
         full_gc_vote=full_gc_vote is not None and full_gc_vote.local,
+        spec_verify_tier_num_tokens=spec_verify_tier_num_tokens,
     )
 
     if num_dp_ranks == 1:
@@ -941,6 +1019,9 @@ class SchedulerDPAttnAdapter:
     # after a gather in which any rank voted (see DPFullGCVote).
     get_full_gc_vote: Callable[[], bool] = lambda: False
     on_full_gc_vote: Optional[Callable[[], object]] = None
+    # Optional DSpark compact verify-tier provider folded into the MLP-sync row
+    # to eliminate the separate verify-tier all-gather barrier on decode steps.
+    get_spec_verify_tier: Optional[Callable[[Optional[ScheduleBatch]], Optional[int]]] = None
     # Set once a gather carried this rank's own shutdown vote.
     shutdown_vote_sent: DPShutdownVoteSent = field(
         default_factory=DPShutdownVoteSent, init=False
@@ -966,7 +1047,9 @@ class SchedulerDPAttnAdapter:
         """The iteration produced no batch, so its gather waits have no step to land on."""
         self.sync_wait_carry.seconds = 0.0
 
-    def prepare_mlp_sync_batch(self, local_batch: ScheduleBatch):
+    def prepare_mlp_sync_batch(
+        self, local_batch: ScheduleBatch, *, fold_verify_tier: bool = False
+    ):
         draft_require_mlp_tp_gather = None
         if self.spec_algorithm.is_eagle() or self.spec_algorithm.is_standalone():
             draft_moe_a2a_backend = get_spec().speculative_moe_a2a_backend
@@ -979,6 +1062,11 @@ class SchedulerDPAttnAdapter:
         shutdown_vote = DPShutdownVote(self.get_shutting_down())
         drain_column = DPDrainColumn(self.get_drain_state())
         full_gc_vote = DPFullGCVote(self.get_full_gc_vote())
+        spec_verify_tier_num_tokens = (
+            self.get_spec_verify_tier(local_batch)
+            if fold_verify_tier and self.get_spec_verify_tier is not None
+            else None
+        )
         batch = prepare_mlp_sync_batch_raw(
             local_batch,
             model_runner=self.model_runner,
@@ -993,6 +1081,7 @@ class SchedulerDPAttnAdapter:
             drain_column=drain_column,
             step_counter=self.step_counter,
             full_gc_vote=full_gc_vote,
+            spec_verify_tier_num_tokens=spec_verify_tier_num_tokens,
         )
         if drain_column.rows is not None and self.on_drain_rows is not None:
             self.on_drain_rows(drain_column.rows)
@@ -1012,6 +1101,8 @@ class SchedulerDPAttnAdapter:
         self,
         batch: Optional[ScheduleBatch],
         need_sync: Optional[bool] = None,
+        *,
+        fold_verify_tier: bool = False,
     ) -> Optional[ScheduleBatch]:
         """
         Helper to prepare MLP sync batch for DP attention.
@@ -1020,9 +1111,12 @@ class SchedulerDPAttnAdapter:
         Args:
             batch: The batch to process
             need_sync: If specified, overrides self.get_require_mlp_sync() for prepare_mlp_sync_batch decision
+            fold_verify_tier: If True, fold DSpark local verify tier into the sync row
         """
         if need_sync if need_sync is not None else self.get_require_mlp_sync():
-            batch = self.prepare_mlp_sync_batch(batch)
+            batch = self.prepare_mlp_sync_batch(
+                batch, fold_verify_tier=fold_verify_tier
+            )
         return batch
 
     def maybe_convert_decode_to_extend(

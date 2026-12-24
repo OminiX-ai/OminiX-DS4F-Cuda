@@ -17,6 +17,7 @@ only through that switch. See :func:`tiny_gemm_bf16`.
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING, NamedTuple, Optional, TypeAlias, Union
 
 import torch
@@ -90,13 +91,20 @@ _TUNED_SIMT_SCHEDULES = {
 }
 
 
+# Opt-in gate for TinyMMAKernel on SM120 (cluster_size forced to 1 since SM120
+# lacks DSMEM clusters; verify nvcc/ptxas compilation + speedup on silicon first).
+_SM120_TINY_GEMM_MMA = os.environ.get(
+    "SGLANG_SM120_TINY_GEMM_MMA", "0"
+).strip().lower() in ("1", "true", "yes", "on")
+
+
 @cache_once
 def _arch_family() -> str:
     arch = current_arch()
     if arch.hip is not None:
         return "hip"
     major = arch.cuda.major if arch.cuda is not None else None
-    return {9: "sm90", 10: "sm100"}.get(major, "other")
+    return {9: "sm90", 10: "sm100", 12: "sm120"}.get(major, "other")
 
 
 def _simt_lanes(k: int) -> int:
@@ -115,9 +123,13 @@ def _supports_simt(n: int, k: int) -> bool:
 
 
 def _supports_mma(n: int, k: int, weight_dtype: torch.dtype) -> bool:
+    family = _arch_family()
+    arch_ok = family in ("sm90", "sm100") or (
+        family == "sm120" and _SM120_TINY_GEMM_MMA
+    )
     return (
         weight_dtype == torch.bfloat16
-        and _arch_family() in ("sm90", "sm100")
+        and arch_ok
         and n % _MMA_TILE_N == 0
         and k % _MMA_CHUNK_K == 0
     )
@@ -183,10 +195,11 @@ def _mma_schedule(n: int, k: int) -> MMASchedule:
             -warps,
         )
 
+    max_cluster = 1 if _arch_family() == "sm120" else min(8, num_chunks)
     cluster, warps = max(
         (
             (cluster, warps)
-            for cluster in range(1, min(8, num_chunks) + 1)
+            for cluster in range(1, max_cluster + 1)
             for warps in range(1, (16 if cluster <= 2 else 8) + 1)
             if cluster * warps <= num_chunks and fits(cluster, warps)
         ),

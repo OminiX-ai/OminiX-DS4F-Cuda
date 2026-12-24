@@ -897,10 +897,17 @@ def _handle_dspark(server_args: ServerArgs) -> None:
                 read_ragged_verify_mode,
             )
 
-            if read_ragged_verify_mode() is not RaggedVerifyMode.STATIC:
+            mode = read_ragged_verify_mode()
+            if cfg.moe_a2a_backend != "none":
+                if mode is not RaggedVerifyMode.STATIC:
+                    raise ValueError(
+                        "DSpark DP MoE A2A backend requires "
+                        "SGLANG_RAGGED_VERIFY_MODE=static."
+                    )
+            elif mode not in (RaggedVerifyMode.STATIC, RaggedVerifyMode.COMPACT):
                 raise ValueError(
-                    "DSpark DP MoE or prefill coordination requires "
-                    "SGLANG_RAGGED_VERIFY_MODE=static."
+                    "DSpark DP prefill coordination requires "
+                    "SGLANG_RAGGED_VERIFY_MODE=static or compact."
                 )
         if bailing_deepep and envs.SGLANG_ENABLE_DP_SPEC_PREFILL_COORDINATION.get():
             raise ValueError(
