@@ -1861,6 +1861,7 @@ _OASP_METRICS = {
 }
 
 from collections import OrderedDict as _OaspOrderedDict
+import json as _oasp_json
 import threading as _oasp_threading
 from sglang.srt.entrypoints.oasp_ctx_store import (
     OaspEngineCtxStore as _OaspEngineCtxStore,
@@ -1993,9 +1994,9 @@ async def _tokenize_for_oasp_pin(request: Request, body: dict) -> list[int]:
                 TokenizeRequest(**tok_kwargs), request
             )
             if isinstance(tok_resp, ORJSONResponse):
-                payload = orjson.loads(tok_resp.body)
+                payload = _oasp_json.loads(tok_resp.body)
             elif hasattr(tok_resp, "body"):
-                payload = json.loads(tok_resp.body)
+                payload = _oasp_json.loads(tok_resp.body)
             elif hasattr(tok_resp, "model_dump"):
                 payload = tok_resp.model_dump()
             else:
@@ -2066,6 +2067,14 @@ async def internal_oasp_metrics():
         f"ominix_oasp_pin_requests_total {_OASP_METRICS['pin_requests_total']}",
         "# TYPE ominix_oasp_unpin_requests_total counter",
         f"ominix_oasp_unpin_requests_total {_OASP_METRICS['unpin_requests_total']}",
+        "# TYPE ominix_oasp_chat_requests_total counter",
+        f"ominix_oasp_chat_requests_total {_OASP_METRICS['oasp_chat_requests_total']}",
+        "# TYPE ominix_oasp_chat_incremental_tok_hits_total counter",
+        f"ominix_oasp_chat_incremental_tok_hits_total {_OASP_METRICS['oasp_chat_incremental_tok_hits_total']}",
+        "# TYPE ominix_oasp_chat_inline_pins_total counter",
+        f"ominix_oasp_chat_inline_pins_total {_OASP_METRICS['oasp_chat_inline_pins_total']}",
+        "# TYPE ominix_oasp_stored_contexts gauge",
+        f"ominix_oasp_stored_contexts {_OASP_CTX_STORE.size()}",
     ]
     return Response(content="\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
 
@@ -2512,7 +2521,7 @@ async def internal_oasp_chat(request: Request):
                                 now_ms=int(time.time() * 1000),
                             )
                         )
-                    yield f"data: {json.dumps({'oasp_pin': pin_meta})}\n\n"
+                    yield f"data: {_oasp_json.dumps({'oasp_pin': pin_meta})}\n\n"
                     yield "data: [DONE]\n\n"
                     return
 
@@ -2521,7 +2530,7 @@ async def internal_oasp_chat(request: Request):
                     payload_txt = stripped[5:].strip()
                     if payload_txt and payload_txt[0] == "{":
                         try:
-                            obj = orjson.loads(payload_txt)
+                            obj = _oasp_json.loads(payload_txt)
                             for ch in obj.get("choices") or ():
                                 d = ch.get("delta") or {}
                                 if d.get("content"):
