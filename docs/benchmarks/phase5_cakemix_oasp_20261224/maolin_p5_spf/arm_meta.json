@@ -1,0 +1,24 @@
+{
+  "arm": "maolin_p5",
+  "sched": "spf",
+  "boot_wall_s": 524,
+  "resolved_sglang": "/scratch/merge_cmp_20261224/maolin_sglang/python/sglang/__init__.py",
+  "kv_pool_lines": [
+    "DSV4 pool sizes: full=33256192, swa=0, c4=8314048, c128=259814, c4_state=0, c128_state=0",
+    "DSV4 pool sizes: full=33256192, swa=0, c4=8314048, c128=259814, c4_state=0, c128_state=0",
+    "DSV4 pool sizes: full=33256192, swa=0, c4=8314048, c128=259814, c4_state=0, c128_state=0",
+    "DSV4 pool sizes: full=33256192, swa=0, c4=8314048, c128=259814, c4_state=0, c128_state=0"
+  ],
+  "engram_lines": [],
+  "cake_lines_count": 0,
+  "gpus_after_boot": [
+    "0, 83848 MiB, 97887 MiB, 63.58 W, 37.49",
+    "1, 83848 MiB, 97887 MiB, 58.83 W, 36.05",
+    "2, 83848 MiB, 97887 MiB, 69.30 W, 37.98",
+    "3, 83828 MiB, 97887 MiB, 63.32 W, 37.83",
+    "4, 83848 MiB, 97887 MiB, 56.36 W, 38.78",
+    "5, 83848 MiB, 97887 MiB, 58.60 W, 37.98",
+    "6, 83848 MiB, 97887 MiB, 67.47 W, 34.98",
+    "7, 83848 MiB, 97887 MiB, 59.24 W, 37.86"
+  ]
+}

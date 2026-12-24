@@ -1,0 +1,24 @@
+{
+  "arm": "merged_ominix",
+  "sched": "spf",
+  "boot_wall_s": 532,
+  "resolved_sglang": "/scratch/merge_cmp_20261224/merged_ominix/sglang-opt/python/sglang/__init__.py",
+  "kv_pool_lines": [
+    "DSV4 pool sizes: full=33256192, swa=0, c4=8314048, c128=259814, c4_state=0, c128_state=0",
+    "DSV4 pool sizes: full=33256192, swa=0, c4=8314048, c128=259814, c4_state=0, c128_state=0",
+    "DSV4 pool sizes: full=33256192, swa=0, c4=8314048, c128=259814, c4_state=0, c128_state=0",
+    "DSV4 pool sizes: full=33256192, swa=0, c4=8314048, c128=259814, c4_state=0, c128_state=0"
+  ],
+  "engram_lines": [],
+  "cake_lines_count": 0,
+  "gpus_after_boot": [
+    "0, 83848 MiB, 97887 MiB, 64.10 W, 37.77",
+    "1, 83848 MiB, 97887 MiB, 58.84 W, 36.66",
+    "2, 83848 MiB, 97887 MiB, 69.60 W, 38.29",
+    "3, 83848 MiB, 97887 MiB, 63.53 W, 37.98",
+    "4, 83848 MiB, 97887 MiB, 55.47 W, 39.05",
+    "5, 83828 MiB, 97887 MiB, 58.94 W, 38.38",
+    "6, 83848 MiB, 97887 MiB, 68.31 W, 35.29",
+    "7, 83848 MiB, 97887 MiB, 59.17 W, 38.11"
+  ]
+}

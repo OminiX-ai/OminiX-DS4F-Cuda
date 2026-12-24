@@ -1,0 +1,60 @@
+{
+  "gate": "full",
+  "pass": true,
+  "fast_pass": true,
+  "fast": {
+    "chat_c1_pass": "16/16",
+    "chat_c16_pass": "16/16",
+    "think_pass": "8/8",
+    "niah_pass": "6/6",
+    "niah_24k_warm_ok": true,
+    "niah_24k_warm_match": true,
+    "niah_24k_cold_latency_ms": 1544.1,
+    "niah_24k_warm_latency_ms": 298.6,
+    "niah_24k_warm_cached_tokens": 24576,
+    "niah_24k_warm_usage": {
+      "prompt_tokens": 24580,
+      "total_tokens": 24589,
+      "completion_tokens": 9,
+      "prompt_tokens_details": {
+        "cached_tokens": 24576
+      },
+      "reasoning_tokens": 0,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      }
+    },
+    "niah_24k_cold_vs_warm_kl": 0.000167,
+    "niah_24k_warm_kl_ok": true,
+    "dspark_accept_lengths": [
+      2.8945769576957696,
+      2.794032324906755,
+      2.704714142427282,
+      2.7733968804159446,
+      2.824495645463565,
+      2.693730838355006,
+      2.7807611228225895,
+      2.747467362924282
+    ],
+    "dspark_ok": true,
+    "dspark_regression_ok": true,
+    "baseline_kl": {}
+  },
+  "gsm8k_ok": true,
+  "gsm8k_floor": 0.95,
+  "gsm8k": {
+    "eval_name": "gsm8k",
+    "returncode": 0,
+    "score": 0.99,
+    "duration_s": 22.0,
+    "log": "/scratch/merge_cmp_20261224/results/maolin_p5_spf/gate_full/eval_gsm8k.log"
+  },
+  "mixed_prefix_ok": true,
+  "mixed_prefix_gsm8k": {
+    "eval_name": "mixed_prefix_gsm8k",
+    "returncode": 0,
+    "score": 0.99,
+    "duration_s": 16.4,
+    "log": "/scratch/merge_cmp_20261224/results/maolin_p5_spf/gate_full/eval_mixed_prefix_gsm8k.log"
+  }
+}

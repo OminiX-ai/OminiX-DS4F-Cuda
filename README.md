@@ -5,7 +5,9 @@ High-performance NVIDIA Blackwell (`SM120`) CUDA inference engine and native Rus
 The NVIDIA CUDA counterpart to [OminiX-ds4f-ascend](https://github.com/OminiX-ai/OminiX-ds4f-ascend) (8× Huawei Ascend 910B1) and [OminiX-ds4f-cluster](https://github.com/OminiX-ai/OminiX-ds4f-cluster) (Apple Silicon MLX/Metal).
 
 - **Architecture guide:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- **3-Way Integration & 8×SM120 Optimization Guide (DP8 Champion + OASP + KV Cache Roadmap):** [docs/benchmarks/THREE_WAY_INTEGRATION_README.md](docs/benchmarks/THREE_WAY_INTEGRATION_README.md)
+- **Phase 5 + Real CakeMix + OASP 3-Way Merge Benchmark Report (2026-12-24):** [docs/benchmarks/PHASE5_CAKEMIX_OASP_MERGE_REPORT.md](docs/benchmarks/PHASE5_CAKEMIX_OASP_MERGE_REPORT.md)
+  - **Raw 3-Way Same-Config 8-GPU JSONs (`maolin_p5` vs `ominix_orig` vs `merged`):** [docs/benchmarks/phase5_cakemix_oasp_20261224/](docs/benchmarks/phase5_cakemix_oasp_20261224/)
+- **Historical 3-Way Integration Guide (P0–P3):** [docs/benchmarks/THREE_WAY_INTEGRATION_README.md](docs/benchmarks/THREE_WAY_INTEGRATION_README.md)
   - **Raw 3-Way + P0 8-GPU Benchmark JSONs (10 arms):** [docs/benchmarks/three_way_20261222/](docs/benchmarks/three_way_20261222/)
 - **Historical Phase 1–6 Optimization Report (Ranked by Measured Gain):** [docs/benchmarks/FINAL_OPTIMIZATION_REPORT.md](docs/benchmarks/FINAL_OPTIMIZATION_REPORT.md)
   - **Raw 8-GPU Benchmark JSONs:** [3-Pair Engine Acceptance](docs/benchmarks/phase5_3pair_acceptance_8gpu_20261221.json) · [OASP A/B Thinking-ON (`low`)](docs/benchmarks/oasp_kv_pressure_8gpu_thinking_low_20261221.json) · [OASP A/B Thinking-OFF](docs/benchmarks/oasp_kv_pressure_8gpu_20261221.json) · [Priority & `/metrics`](docs/benchmarks/phase4_oasp_priority_metrics_8gpu_20261221.json) · [8-GPU Hierarchical Sparse RS](docs/benchmarks/phase6_step1_hier_rs_8gpu_20261222.json)

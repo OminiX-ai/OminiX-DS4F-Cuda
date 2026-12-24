@@ -1,0 +1,309 @@
+{
+  "prompt_tokens": 4096,
+  "cache_salt": "oasp-merge-probe-1798095975",
+  "ctx_id": "ctx-probe-1",
+  "ok": true,
+  "stats_before": {
+    "ok": true,
+    "oasp_native": true,
+    "active_pins": 0,
+    "pinned_tokens": 0,
+    "max_pinned_tokens": 199537152,
+    "default_ttl_ms": 60000,
+    "max_ttl_ms": 600000,
+    "evictable_tokens": 1743616,
+    "protected_tokens": 0,
+    "total_kv_tokens": 266049536,
+    "replicas": [
+      {
+        "dp_idx": 1,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 218368,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      },
+      {
+        "dp_idx": 5,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 211200,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      },
+      {
+        "dp_idx": 0,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 221696,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      },
+      {
+        "dp_idx": 4,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 214272,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      },
+      {
+        "dp_idx": 2,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 222720,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      },
+      {
+        "dp_idx": 3,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 223232,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      },
+      {
+        "dp_idx": 7,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 214528,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      },
+      {
+        "dp_idx": 6,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 217600,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      }
+    ]
+  },
+  "gateway_health_code": 200,
+  "gateway_metrics_ok": true,
+  "worker_oasp_metrics_ok": true,
+  "cold_warm": {
+    "status": 200,
+    "latency_ms": 258.12,
+    "resp": {
+      "ok": true,
+      "ctx_id": "ctx-probe-1",
+      "warm_fast_path": false,
+      "prompt_tokens": 4096,
+      "cached_tokens": 0,
+      "pinned": true,
+      "pinned_tokens": 4096,
+      "pinned_until_ms": 1798096095334
+    }
+  },
+  "stats_pinned": {
+    "ok": true,
+    "oasp_native": true,
+    "active_pins": 1,
+    "pinned_tokens": 4096,
+    "max_pinned_tokens": 199537152,
+    "default_ttl_ms": 60000,
+    "max_ttl_ms": 600000,
+    "evictable_tokens": 1743616,
+    "protected_tokens": 4096,
+    "total_kv_tokens": 266049536,
+    "replicas": [
+      {
+        "dp_idx": 2,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 222720,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      },
+      {
+        "dp_idx": 0,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 221696,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      },
+      {
+        "dp_idx": 1,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 218368,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      },
+      {
+        "dp_idx": 5,
+        "pinned_contexts": 1,
+        "pinned_tokens": 4096,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 211200,
+        "protected_tokens": 4096,
+        "total_kv_tokens": 33256192
+      },
+      {
+        "dp_idx": 4,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 214272,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      },
+      {
+        "dp_idx": 7,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 214528,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      },
+      {
+        "dp_idx": 6,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 217600,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      },
+      {
+        "dp_idx": 3,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 223232,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      }
+    ]
+  },
+  "fast_warm": {
+    "status": 200,
+    "latency_ms": 3.78,
+    "speedup_vs_cold": 68.29,
+    "resp": {
+      "ok": true,
+      "ctx_id": "ctx-probe-1",
+      "warm_fast_path": true,
+      "prompt_tokens": 4096,
+      "cached_tokens": 4096,
+      "pinned": true,
+      "pinned_tokens": 4096,
+      "pinned_until_ms": 1798096095340
+    }
+  },
+  "warm_generate": {
+    "status": 200,
+    "latency_ms": 354.12,
+    "cached_tokens": 4096,
+    "prompt_tokens": 4100,
+    "hit_rate": 0.999
+  },
+  "unpin_resp": {
+    "ok": true,
+    "pin_key": "oasp-merge-probe-1798095975:ctx-probe-1",
+    "released": true,
+    "freed_tokens": 4096
+  },
+  "stats_after_unpin": {
+    "ok": true,
+    "oasp_native": true,
+    "active_pins": 0,
+    "pinned_tokens": 0,
+    "max_pinned_tokens": 199537152,
+    "default_ttl_ms": 60000,
+    "max_ttl_ms": 600000,
+    "evictable_tokens": 1747712,
+    "protected_tokens": 0,
+    "total_kv_tokens": 266049536,
+    "replicas": [
+      {
+        "dp_idx": 2,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 222720,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      },
+      {
+        "dp_idx": 6,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 217600,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      },
+      {
+        "dp_idx": 4,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 214272,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      },
+      {
+        "dp_idx": 7,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 214528,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      },
+      {
+        "dp_idx": 0,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 221696,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      },
+      {
+        "dp_idx": 1,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 218368,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      },
+      {
+        "dp_idx": 5,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 215296,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      },
+      {
+        "dp_idx": 3,
+        "pinned_contexts": 0,
+        "pinned_tokens": 0,
+        "max_pinned_tokens": 24942144,
+        "evictable_tokens": 223232,
+        "protected_tokens": 0,
+        "total_kv_tokens": 33256192
+      }
+    ]
+  }
+}

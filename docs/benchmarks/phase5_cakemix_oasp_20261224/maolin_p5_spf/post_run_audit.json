@@ -1,0 +1,7 @@
+{
+  "decode_cg_true_mentions": 0,
+  "decode_cg_false_mentions": 0,
+  "swa_gate_lost_events": 0,
+  "swa_gate_lost_total_tokens": 0,
+  "oom_mentions": 0
+}
