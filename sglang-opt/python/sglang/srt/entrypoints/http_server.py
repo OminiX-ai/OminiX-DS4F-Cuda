@@ -1790,17 +1790,53 @@ async def abort_request(obj: Annotated[AbortReq, Body()], request: Request):
         return _create_error_response(e)
 
 
-def _oasp_target_dp_rank(tm, salt: str) -> Optional[int]:
+def _oasp_dp_size(tm) -> int:
     sa = getattr(tm, "server_args", None)
-    dp_size = max(
+    return max(
         int(getattr(sa, "dp_size", 1) or 1),
         int(getattr(sa, "attn_dp_size", 1) or 1),
     )
+
+
+def _oasp_target_dp_rank(tm, salt: str) -> Optional[int]:
+    dp_size = _oasp_dp_size(tm)
     if dp_size <= 1 or not salt:
         return None
     import hashlib
     digest = hashlib.sha256(str(salt).encode("utf-8")).digest()
     return int.from_bytes(digest[:8], "little") % dp_size
+
+
+def _resolve_oasp_target_dp_rank(
+    tm, request: Request, body: dict, salt: str, *, allow_salt_fallback: bool = True
+) -> Optional[int]:
+    """Honor explicit target_dp_rank (body or X-Data-Parallel-Rank / x-override-routed-dp-rank header) before salt hash."""
+    dp_size = _oasp_dp_size(tm)
+    if dp_size <= 1:
+        return 0 if body.get("target_dp_rank") is not None else None
+    raw = body.get("target_dp_rank")
+    if raw is None:
+        raw = body.get("routed_dp_rank")
+    if raw is None and request is not None:
+        raw = request.headers.get("x-data-parallel-rank") or request.headers.get(
+            "x-override-routed-dp-rank"
+        )
+    if raw is not None and raw != "":
+        try:
+            rank = int(raw)
+        except (TypeError, ValueError):
+            raise HTTPException(
+                status_code=400, detail=f"invalid target_dp_rank: {raw!r}"
+            )
+        if rank < 0 or rank >= dp_size:
+            raise HTTPException(
+                status_code=400,
+                detail=f"target_dp_rank {rank} out of range [0, {dp_size})",
+            )
+        return rank
+    if allow_salt_fallback:
+        return _oasp_target_dp_rank(tm, salt)
+    return None
 
 
 def _pick_oasp_reply(replies: list[dict]) -> dict:
@@ -1818,7 +1854,51 @@ _OASP_METRICS = {
     "unpin_requests_total": 0,
     "warm_requests_total": 0,
     "warm_fast_path_total": 0,
+    "pin_rid_cache_hits_total": 0,
+    "oasp_chat_requests_total": 0,
+    "oasp_chat_incremental_tok_hits_total": 0,
+    "oasp_chat_inline_pins_total": 0,
 }
+
+from collections import OrderedDict as _OaspOrderedDict
+import threading as _oasp_threading
+from sglang.srt.entrypoints.oasp_ctx_store import (
+    OaspEngineCtxStore as _OaspEngineCtxStore,
+    StoredOaspCtx as _StoredOaspCtx,
+    render_incremental_prompt as _render_oasp_incremental_prompt,
+)
+
+_OASP_CTX_STORE = _OaspEngineCtxStore(max_entries=4096)
+_OASP_RID_TOKEN_CACHE: "_OaspOrderedDict[str, list[int]]" = _OaspOrderedDict()
+_OASP_RID_TOKEN_LOCK = _oasp_threading.Lock()
+_OASP_RID_TOKEN_MAX = 2048
+
+
+def cache_oasp_rid_token_ids(rid: Optional[str], token_ids) -> None:
+    """Cache already-tokenized prompt IDs by rid so post-turn OASP pin is O(1) (<0.1ms)."""
+    if not rid or not token_ids:
+        return
+    try:
+        ids = [int(t) for t in token_ids]
+    except Exception:
+        return
+    if not ids:
+        return
+    with _OASP_RID_TOKEN_LOCK:
+        _OASP_RID_TOKEN_CACHE[str(rid)] = ids
+        _OASP_RID_TOKEN_CACHE.move_to_end(str(rid))
+        while len(_OASP_RID_TOKEN_CACHE) > _OASP_RID_TOKEN_MAX:
+            _OASP_RID_TOKEN_CACHE.popitem(last=False)
+
+
+def get_oasp_rid_token_ids(rid: Optional[str]) -> Optional[list[int]]:
+    if not rid:
+        return None
+    with _OASP_RID_TOKEN_LOCK:
+        ids = _OASP_RID_TOKEN_CACHE.get(str(rid))
+        if ids is not None:
+            _OASP_RID_TOKEN_CACHE.move_to_end(str(rid))
+        return ids
 
 
 def _oasp_kv_pin_enabled() -> bool:
@@ -1841,21 +1921,29 @@ def _aggregate_oasp_kv_stats(replies: list[dict]) -> dict:
     evictable = sum(int(r.get("evictable_tokens", 0) or 0) for r in replies)
     protected = sum(int(r.get("protected_tokens", 0) or 0) for r in replies)
     total_kv = sum(int(r.get("total_kv_tokens", 0) or 0) for r in replies)
-    replicas = [
-        {
-            "dp_idx": int(r.get("dp_idx", i)),
-            "pinned_contexts": int(r.get("active_pins", 0) or 0),
-            "pinned_tokens": int(r.get("pinned_tokens", 0) or 0),
-            "max_pinned_tokens": int(r.get("max_pinned_tokens", 0) or 0),
-            "evictable_tokens": r.get("evictable_tokens"),
-            "protected_tokens": r.get("protected_tokens"),
-            "total_kv_tokens": r.get("total_kv_tokens"),
-        }
-        for i, r in enumerate(replies)
-    ]
+    available_kv = sum(int(r.get("available_kv_tokens", 0) or 0) for r in replies)
+    free_kv = sum(int(r.get("free_kv_tokens", 0) or 0) for r in replies)
+    replicas = sorted(
+        [
+            {
+                "dp_idx": int(r.get("dp_idx", i)),
+                "pinned_contexts": int(r.get("active_pins", 0) or 0),
+                "pinned_tokens": int(r.get("pinned_tokens", 0) or 0),
+                "max_pinned_tokens": int(r.get("max_pinned_tokens", 0) or 0),
+                "evictable_tokens": r.get("evictable_tokens"),
+                "protected_tokens": r.get("protected_tokens"),
+                "available_kv_tokens": r.get("available_kv_tokens"),
+                "free_kv_tokens": r.get("free_kv_tokens"),
+                "total_kv_tokens": r.get("total_kv_tokens"),
+            }
+            for i, r in enumerate(replies)
+        ],
+        key=lambda x: x["dp_idx"],
+    )
     return {
         "ok": True,
         "oasp_native": any(bool(r.get("oasp_native", False)) for r in replies),
+        "dp_size": len(replicas),
         "active_pins": active_pins,
         "pinned_tokens": pinned_tokens,
         "max_pinned_tokens": max_pinned,
@@ -1863,7 +1951,10 @@ def _aggregate_oasp_kv_stats(replies: list[dict]) -> dict:
         "max_ttl_ms": int(replies[0].get("max_ttl_ms", 600_000)),
         "evictable_tokens": evictable,
         "protected_tokens": protected,
+        "available_kv_tokens": available_kv,
+        "free_kv_tokens": free_kv,
         "total_kv_tokens": total_kv,
+        "stored_contexts": _OASP_CTX_STORE.size(),
         "replicas": replicas,
     }
 
@@ -1872,6 +1963,18 @@ async def _tokenize_for_oasp_pin(request: Request, body: dict) -> list[int]:
     token_ids = body.get("token_ids")
     if isinstance(token_ids, list) and token_ids:
         return [int(t) for t in token_ids]
+    ctx_id = body.get("ctx_id")
+    if ctx_id:
+        stored = _OASP_CTX_STORE.get(str(ctx_id))
+        if stored is not None and stored.prompt_ids:
+            _OASP_METRICS["pin_rid_cache_hits_total"] += 1
+            return stored.prompt_ids
+    rid = body.get("rid")
+    if rid:
+        cached_ids = get_oasp_rid_token_ids(str(rid))
+        if cached_ids:
+            _OASP_METRICS["pin_rid_cache_hits_total"] += 1
+            return cached_ids
     messages = body.get("messages") or []
     if not messages:
         return []
@@ -1988,7 +2091,7 @@ async def internal_kv_pin(request: Request):
             status_code=HTTPStatus.SERVICE_UNAVAILABLE,
         )
     now_ms = int(time.time() * 1000)
-    target_dp = _oasp_target_dp_rank(tm, salt)
+    target_dp = _resolve_oasp_target_dp_rank(tm, request, body, salt)
     replies = await tm.oasp_kv_pin(
         OaspKvPinReqInput(
             action="pin",
@@ -2002,11 +2105,11 @@ async def internal_kv_pin(request: Request):
             now_ms=now_ms,
         )
     )
-    ok_replies = [r for r in replies if r.get("ok")]
+    ok_replies = [r for r in replies if not r.get("skipped_other_dp") and r.get("ok")]
     if ok_replies:
         best = max(ok_replies, key=lambda r: int(r.get("pinned_tokens", 0) or 0))
         return ORJSONResponse(best)
-    return ORJSONResponse(replies[0] if replies else {"ok": False, "error": "no_scheduler_reply"})
+    return ORJSONResponse(_pick_oasp_reply(replies) or {"ok": False, "error": "no_scheduler_reply"})
 
 
 @app.post("/internal/kv/warm")
@@ -2037,10 +2140,10 @@ async def internal_kv_warm(request: Request):
             status_code=HTTPStatus.SERVICE_UNAVAILABLE,
         )
     now_ms = int(time.time() * 1000)
+    target_dp = _resolve_oasp_target_dp_rank(tm, request, body, salt)
     # Fast-path: if the full prefix (within 128-tok page boundary) is already cached,
     # pin directly with zero GPU prefill or decode!
     if pin_ttl_ms is not None and int(pin_ttl_ms) > 0:
-        target_dp = _oasp_target_dp_rank(tm, salt)
         fast_replies = await tm.oasp_kv_pin(
             OaspKvPinReqInput(
                 action="pin",
@@ -2061,6 +2164,7 @@ async def internal_kv_warm(request: Request):
                 {
                     "ok": True,
                     "ctx_id": ctx_id,
+                    "dp_idx": int(r0.get("dp_idx", target_dp if target_dp is not None else 0)),
                     "warm_fast_path": True,
                     "prompt_tokens": len(token_ids),
                     "cached_tokens": int(r0.get("pinned_tokens", 0)),
@@ -2072,15 +2176,21 @@ async def internal_kv_warm(request: Request):
         if r0.get("ok"):
             # Partial match only; release before full warmup
             await tm.oasp_kv_pin(
-                OaspKvPinReqInput(action="unpin", pin_key=pin_key, now_ms=now_ms)
+                OaspKvPinReqInput(
+                    action="unpin",
+                    target_dp_rank=target_dp,
+                    pin_key=pin_key,
+                    now_ms=now_ms,
+                )
             )
 
-    # Zero-decode prefill-only warmup (max_new_tokens=0)
+    # Zero-decode prefill-only warmup (max_new_tokens=0) routed to the exact target_dp
     gen_req = GenerateReqInput(
         input_ids=token_ids,
         sampling_params={"max_new_tokens": 0, "temperature": 0.0},
         rid=str(body.get("rid") or f"warm_{ctx_id or now_ms}"),
         cache_salt=salt or None,
+        routed_dp_rank=target_dp,
     )
     cached_tokens = 0
     prompt_tokens = len(token_ids)
@@ -2098,6 +2208,7 @@ async def internal_kv_warm(request: Request):
             sampling_params={"max_new_tokens": 1, "temperature": 0.0},
             rid=str(body.get("rid") or f"warmfb_{ctx_id or now_ms}"),
             cache_salt=salt or None,
+            routed_dp_rank=target_dp,
         )
         async for chunk in tm.generate_request(gen_req_fb, request):
             meta = chunk.get("meta_info") or {}
@@ -2109,11 +2220,12 @@ async def internal_kv_warm(request: Request):
     pinned = False
     pinned_tokens = 0
     pinned_until_ms = None
+    resolved_dp = target_dp if target_dp is not None else 0
     if pin_ttl_ms is not None and int(pin_ttl_ms) > 0:
         pin_replies = await tm.oasp_kv_pin(
             OaspKvPinReqInput(
                 action="pin",
-                target_dp_rank=_oasp_target_dp_rank(tm, salt),
+                target_dp_rank=target_dp,
                 pin_key=pin_key,
                 token_ids=token_ids,
                 cache_salt=salt,
@@ -2124,15 +2236,34 @@ async def internal_kv_warm(request: Request):
             )
         )
         r1 = _pick_oasp_reply(pin_replies)
+        if r1.get("dp_idx") is not None:
+            resolved_dp = int(r1["dp_idx"])
         if r1.get("ok"):
             pinned = True
             pinned_tokens = int(r1.get("pinned_tokens", 0) or 0)
             pinned_until_ms = r1.get("pinned_until_ms")
 
+    if ctx_id and token_ids:
+        _OASP_CTX_STORE.put(
+            _StoredOaspCtx(
+                ctx_id=ctx_id,
+                cache_salt=salt,
+                dp_idx=resolved_dp,
+                messages=list(body.get("messages") or []),
+                tools=list(body.get("tools") or []),
+                enable_thinking=bool(
+                    (body.get("chat_template_kwargs") or {}).get("enable_thinking", False)
+                ),
+                prompt_text="",
+                prompt_ids=list(token_ids),
+            )
+        )
+
     return ORJSONResponse(
         {
             "ok": True,
             "ctx_id": ctx_id,
+            "dp_idx": resolved_dp,
             "warm_fast_path": False,
             "prompt_tokens": prompt_tokens,
             "cached_tokens": cached_tokens,
@@ -2154,17 +2285,283 @@ async def internal_kv_unpin(request: Request):
     body = await request.json()
     ctx_id = str(body.get("ctx_id", ""))
     salt = str(body.get("cache_salt", ""))
+    drop_ctx = bool(body.get("drop", False))
+    stored_ctx = _OASP_CTX_STORE.get(ctx_id) if ctx_id else None
+    if stored_ctx is not None and not salt:
+        salt = stored_ctx.cache_salt
     pin_key = f"{salt}:{ctx_id}" if salt else ctx_id
     tm = getattr(_global_state, "tokenizer_manager", None)
     if tm is None or not hasattr(tm, "oasp_kv_pin"):
+        if drop_ctx and ctx_id:
+            _OASP_CTX_STORE.remove(ctx_id)
         return ORJSONResponse({"ok": True, "pin_key": pin_key, "released": False, "freed_tokens": 0})
     now_ms = int(time.time() * 1000)
-    replies = await tm.oasp_kv_pin(
-        OaspKvPinReqInput(action="unpin", pin_key=pin_key, ctx_id=ctx_id, now_ms=now_ms)
+    target_dp = _resolve_oasp_target_dp_rank(
+        tm, request, body, salt, allow_salt_fallback=False
     )
+    if target_dp is None and stored_ctx is not None:
+        target_dp = stored_ctx.dp_idx
+    replies = await tm.oasp_kv_pin(
+        OaspKvPinReqInput(
+            action="unpin",
+            target_dp_rank=target_dp,
+            pin_key=pin_key,
+            ctx_id=ctx_id,
+            now_ms=now_ms,
+        )
+    )
+    if drop_ctx and ctx_id:
+        _OASP_CTX_STORE.remove(ctx_id)
     released = any(bool(r.get("released")) for r in replies)
     freed = sum(int(r.get("freed_tokens", 0) or 0) for r in replies)
     return ORJSONResponse({"ok": True, "pin_key": pin_key, "released": released, "freed_tokens": freed})
+
+
+@app.post("/v1/oasp/chat")
+async def internal_oasp_chat(request: Request):
+    """Native engine-level OASP delta chat (Ascend `/v1/oasp/chat` parity).
+
+    Supports:
+      - Delta-only continuations (`parent_ctx_id` + `delta_messages`) backed by `_OASP_CTX_STORE`.
+      - Exact incremental delta tokenization (~1.2ms vs ~80ms full re-encode, 100% token-exact).
+      - Unconditional explicit multi-DP routing (`routed_dp_rank` / `X-Data-Parallel-Rank`).
+      - Atomic inline post-turn physical KV pinning using in-memory `prompt_ids` (<1ms, zero
+        re-tokenization, zero extra HTTP round-trip) + automatic parent unpin.
+    """
+    if not _oasp_kv_pin_enabled():
+        return Response(status_code=HTTPStatus.NOT_FOUND)
+    _OASP_METRICS["oasp_chat_requests_total"] += 1
+    from sglang.srt.managers.io_struct import OaspKvPinReqInput
+
+    body = await request.json()
+    parent_ctx_id = str(body.get("parent_ctx_id") or "")
+    output_ctx_id = str(body.get("output_ctx_id") or "")
+    salt = str(body.get("cache_salt") or "")
+    principal = str(body.get("principal") or salt or "default")
+    unpin_ctx_id = str(body.get("unpin_ctx_id") or "")
+    pin_ttl_ms_raw = body.get("pin_ttl_ms")
+    pin_ttl_ms = int(pin_ttl_ms_raw) if pin_ttl_ms_raw is not None and int(pin_ttl_ms_raw) > 0 else None
+    pin_on_tool_calls_raw = body.get("pin_on_tool_calls_ttl_ms")
+    pin_on_tool_calls_ttl_ms = (
+        int(pin_on_tool_calls_raw)
+        if pin_on_tool_calls_raw is not None and int(pin_on_tool_calls_raw) > 0
+        else None
+    )
+
+    chat_template_kwargs = body.get("chat_template_kwargs") or {}
+    enable_thinking = bool(chat_template_kwargs.get("enable_thinking", False))
+    tools = body.get("tools") or []
+
+    parent_ctx = _OASP_CTX_STORE.get(parent_ctx_id) if parent_ctx_id else None
+    if parent_ctx is not None and body.get("delta_messages") is not None:
+        full_messages = list(parent_ctx.messages) + list(body.get("delta_messages") or [])
+        if not tools and parent_ctx.tools:
+            tools = list(parent_ctx.tools)
+    elif body.get("messages"):
+        full_messages = list(body["messages"])
+    elif parent_ctx is not None:
+        full_messages = list(parent_ctx.messages)
+    else:
+        return ORJSONResponse(
+            {"error": "missing messages or unknown parent_ctx_id"},
+            status_code=HTTPStatus.BAD_REQUEST,
+        )
+
+    tm = getattr(_global_state, "tokenizer_manager", None)
+    tokenizer = getattr(tm, "tokenizer", None)
+    target_dp = _resolve_oasp_target_dp_rank(
+        tm, request, body, salt, allow_salt_fallback=True
+    )
+    if target_dp is None and parent_ctx is not None:
+        target_dp = parent_ctx.dp_idx
+
+    prompt_text = ""
+    prompt_ids: Optional[list[int]] = None
+    if tokenizer is not None:
+        try:
+            prompt_text, prompt_ids, used_inc = _render_oasp_incremental_prompt(
+                tokenizer,
+                full_messages,
+                tools=tools or None,
+                enable_thinking=enable_thinking,
+                parent=parent_ctx,
+            )
+            if used_inc:
+                _OASP_METRICS["oasp_chat_incremental_tok_hits_total"] += 1
+        except Exception as exc:
+            logger.warning("OASP incremental render fallback to serving_chat: %s", exc)
+            prompt_ids = None
+
+    chat_payload: dict[str, Any] = {
+        "model": body.get("model") or "default",
+        "messages": [{"role": "user", "content": ""}] if prompt_ids is not None else full_messages,
+        "max_tokens": body.get("max_tokens", 256),
+        "temperature": body.get("temperature", 0.0),
+        "stream": True,
+        "stream_options": {"include_usage": True},
+        "chat_template_kwargs": {"enable_thinking": enable_thinking},
+        "rid": body.get("rid"),
+        "cache_salt": salt or None,
+        "routed_dp_rank": target_dp,
+    }
+    if prompt_ids is not None:
+        chat_payload["input_ids"] = prompt_ids
+    if body.get("priority") is not None:
+        chat_payload["priority"] = body["priority"]
+    if tools:
+        chat_payload["tools"] = tools
+        if body.get("tool_choice") is not None:
+            chat_payload["tool_choice"] = body["tool_choice"]
+
+    chat_req = ChatCompletionRequest(**chat_payload)
+    resp = await request.app.state.openai_serving_chat.handle_request(chat_req, request)
+    if not isinstance(resp, StreamingResponse):
+        return resp
+
+    resolved_dp = int(target_dp) if target_dp is not None else 0
+
+    async def _oasp_stream_wrapper():
+        acc_content: list[str] = []
+        acc_reasoning: list[str] = []
+        acc_tool_calls: dict[int, dict[str, Any]] = {}
+        finish_reason = ""
+        pending_buf = ""
+
+        async for raw_chunk in resp.body_iterator:
+            text_chunk = (
+                raw_chunk.decode("utf-8", errors="replace")
+                if isinstance(raw_chunk, (bytes, bytearray))
+                else str(raw_chunk)
+            )
+            pending_buf += text_chunk
+            while "\n\n" in pending_buf:
+                frame_str, pending_buf = pending_buf.split("\n\n", 1)
+                stripped = frame_str.strip()
+                if not stripped:
+                    continue
+                if stripped == "data: [DONE]":
+                    # Build assistant message & store context + pin atomically BEFORE [DONE]!
+                    assistant_msg: dict[str, Any] = {
+                        "role": "assistant",
+                        "content": "".join(acc_content),
+                    }
+                    has_calls = bool(acc_tool_calls)
+                    if has_calls:
+                        assistant_msg["tool_calls"] = [
+                            acc_tool_calls[k] for k in sorted(acc_tool_calls.keys())
+                        ]
+                        if acc_reasoning:
+                            assistant_msg["reasoning_content"] = "".join(acc_reasoning)
+                    next_messages = full_messages + [assistant_msg]
+                    if output_ctx_id and prompt_ids is not None:
+                        _OASP_CTX_STORE.put(
+                            _StoredOaspCtx(
+                                ctx_id=output_ctx_id,
+                                cache_salt=salt,
+                                dp_idx=resolved_dp,
+                                messages=next_messages,
+                                tools=list(tools),
+                                enable_thinking=enable_thinking,
+                                prompt_text=prompt_text,
+                                prompt_ids=prompt_ids,
+                            )
+                        )
+                    eff_pin_ttl = pin_ttl_ms
+                    if eff_pin_ttl is None and (finish_reason == "tool_calls" or has_calls):
+                        eff_pin_ttl = pin_on_tool_calls_ttl_ms
+                    pin_meta: dict[str, Any] = {
+                        "handled": True,
+                        "pinned": False,
+                        "dp_idx": resolved_dp,
+                    }
+                    if eff_pin_ttl and output_ctx_id and prompt_ids is not None and tm is not None:
+                        _OASP_METRICS["oasp_chat_inline_pins_total"] += 1
+                        pin_key = f"{salt}:{output_ctx_id}" if salt else output_ctx_id
+                        now_ms = int(time.time() * 1000)
+                        replies = await tm.oasp_kv_pin(
+                            OaspKvPinReqInput(
+                                action="pin",
+                                target_dp_rank=target_dp,
+                                pin_key=pin_key,
+                                token_ids=prompt_ids,
+                                cache_salt=salt or None,
+                                ctx_id=output_ctx_id,
+                                principal=principal,
+                                ttl_ms=min(eff_pin_ttl, 600_000),
+                                now_ms=now_ms,
+                            )
+                        )
+                        best = _pick_oasp_reply(replies)
+                        if best.get("ok"):
+                            pin_meta["pinned"] = True
+                            pin_meta["pinned_tokens"] = int(best.get("pinned_tokens", 0) or 0)
+                            pin_meta["pinned_until_ms"] = int(
+                                best.get("pinned_until_ms") or (now_ms + eff_pin_ttl)
+                            )
+                            if best.get("dp_idx") is not None:
+                                pin_meta["dp_idx"] = int(best["dp_idx"])
+                    if unpin_ctx_id and unpin_ctx_id != output_ctx_id and tm is not None:
+                        up_dp = parent_ctx.dp_idx if parent_ctx is not None else target_dp
+                        up_key = f"{salt}:{unpin_ctx_id}" if salt else unpin_ctx_id
+                        await tm.oasp_kv_pin(
+                            OaspKvPinReqInput(
+                                action="unpin",
+                                target_dp_rank=up_dp,
+                                pin_key=up_key,
+                                ctx_id=unpin_ctx_id,
+                                now_ms=int(time.time() * 1000),
+                            )
+                        )
+                    yield f"data: {json.dumps({'oasp_pin': pin_meta})}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
+
+                # Inspect SSE choice delta to capture assistant content/tool_calls for OaspEngineCtxStore
+                if stripped.startswith("data:"):
+                    payload_txt = stripped[5:].strip()
+                    if payload_txt and payload_txt[0] == "{":
+                        try:
+                            obj = orjson.loads(payload_txt)
+                            for ch in obj.get("choices") or ():
+                                d = ch.get("delta") or {}
+                                if d.get("content"):
+                                    acc_content.append(d["content"])
+                                if d.get("reasoning_content"):
+                                    acc_reasoning.append(d["reasoning_content"])
+                                if d.get("tool_calls"):
+                                    for tc in d["tool_calls"]:
+                                        idx = int(tc.get("index", 0))
+                                        slot = acc_tool_calls.setdefault(
+                                            idx,
+                                            {
+                                                "id": tc.get("id") or f"call_{idx}",
+                                                "type": "function",
+                                                "function": {"name": "", "arguments": ""},
+                                            },
+                                        )
+                                        if tc.get("id"):
+                                            slot["id"] = tc["id"]
+                                        fn = tc.get("function") or {}
+                                        if fn.get("name"):
+                                            slot["function"]["name"] += fn["name"]
+                                        if fn.get("arguments"):
+                                            slot["function"]["arguments"] += fn["arguments"]
+                                if ch.get("finish_reason"):
+                                    finish_reason = str(ch["finish_reason"])
+                        except Exception:
+                            pass
+                yield frame_str + "\n\n"
+        if pending_buf.strip():
+            yield pending_buf
+
+    return StreamingResponse(
+        _oasp_stream_wrapper(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-OASP-DP-Rank": str(resolved_dp),
+        },
+    )
 
 
 @app.post("/parse_function_call")

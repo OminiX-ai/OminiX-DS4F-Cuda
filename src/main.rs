@@ -1,4 +1,5 @@
 mod backend;
+mod dp_router;
 mod runtime;
 mod sglang;
 mod tools;
@@ -43,6 +44,9 @@ struct Args {
     idem_ttl_ms: u64,
     #[arg(long, default_value_t = 10000)]
     starvation_ms: u64,
+    /// Maximum concurrent in-flight OASP tasks (default: 512 in SGLang remote mode, 32 local).
+    #[arg(long)]
+    max_inflight: Option<usize>,
     #[arg(long)]
     cpu: bool,
     #[arg(long)]
@@ -94,6 +98,7 @@ async fn main() -> anyhow::Result<()> {
         replay_ttl_ms: args.replay_ttl_ms,
         idem_ttl_ms: args.idem_ttl_ms,
         starvation_ms: args.starvation_ms,
+        max_inflight: args.max_inflight.unwrap_or(if remote { 512 } else { 32 }),
     };
     anyhow::ensure!(cfg.context_limit > 0, "context limit must be positive");
     let rt = match args.sglang_url {

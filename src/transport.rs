@@ -31,7 +31,13 @@ pub struct Token {
     max_pinned_tokens: usize,
 }
 fn default_pin() -> usize {
-    4096
+    2_097_152
+}
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum AuthFile {
+    Array(Vec<Token>),
+    Wrapped { tokens: Vec<Token> },
 }
 #[derive(Clone)]
 pub struct App {
@@ -40,7 +46,10 @@ pub struct App {
 }
 impl App {
     pub fn new(runtime: Runtime, path: &PathBuf) -> anyhow::Result<Self> {
-        let tokens: Vec<Token> = serde_json::from_slice(&fs::read(path)?)?;
+        let tokens = match serde_json::from_slice::<AuthFile>(&fs::read(path)?)? {
+            AuthFile::Array(v) => v,
+            AuthFile::Wrapped { tokens } => tokens,
+        };
         anyhow::ensure!(!tokens.is_empty(), "auth config cannot be empty");
         Ok(Self {
             runtime,
@@ -263,7 +272,7 @@ async fn uds_connection(socket: UnixStream, rt: Runtime) -> anyhow::Result<()> {
     let p = Principal {
         id: format!("unix:uid:{uid}"),
         max_priority: 255,
-        max_pinned_tokens: 4096,
+        max_pinned_tokens: default_pin(),
     };
     let (reader, mut writer) = socket.into_split();
     let (mut lines, (tx, mut rx)) = (

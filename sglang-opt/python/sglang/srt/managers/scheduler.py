@@ -7434,7 +7434,18 @@ class Scheduler(
                 res = mgr.unpin(recv_req.pin_key, now_ms=recv_req.now_ms)
             else:
                 res = mgr.stats(now_ms=recv_req.now_ms)
-                res["total_kv_tokens"] = int(getattr(self, "max_total_num_tokens", 0) or 0)
+                total_kv = int(getattr(self, "max_total_num_tokens", 0) or 0)
+                res["total_kv_tokens"] = total_kv
+                alloc = getattr(self, "token_to_kv_pool_allocator", None)
+                avail_fn = getattr(alloc, "available_size", None)
+                avail_kv = int(avail_fn()) if callable(avail_fn) else 0
+                evictable_kv = int(res.get("evictable_tokens", 0) or 0)
+                res["available_kv_tokens"] = avail_kv
+                res["free_kv_tokens"] = (
+                    avail_kv + evictable_kv
+                    if avail_kv > 0 or evictable_kv > 0
+                    else max(0, total_kv - int(res.get("protected_tokens", 0) or 0))
+                )
         except Exception as exc:
             logger.exception("handle_oasp_kv_pin(%s) failed", recv_req.action)
             res = {"ok": False, "error": f"oasp_kv_pin_exception:{exc}"}

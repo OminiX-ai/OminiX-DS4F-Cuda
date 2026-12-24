@@ -87,12 +87,45 @@ class TestMergedPhase5Oasp(unittest.TestCase):
         self.assertIn("--schedule-policy shortest-prefill-first", r_spf.stdout)
         self.assertNotIn("--enable-priority-scheduling", r_spf.stdout)
 
-        # 3. TP8 low-concurrency mode: GEMV ON, CakeMix/P4 DP comm OFF
-        r_tp8 = subprocess.run([sys.executable, launcher, "--mode", "tp8", "--dry-run"], capture_output=True, text=True)
-        self.assertEqual(r_tp8.returncode, 0, r_tp8.stderr)
-        self.assertIn("fp8_gemv=1", r_tp8.stdout)
-        self.assertIn("oasp_kv_pin=1", r_tp8.stdout)
-        self.assertNotIn("--attn-dp-size", r_tp8.stdout)
+        # 3. TP8 / perf low-concurrency mode: GEMV ON, CakeMix/P4 DP comm OFF
+        for alias in ("tp8", "perf"):
+            r_tp8 = subprocess.run([sys.executable, launcher, "--mode", alias, "--dry-run"], capture_output=True, text=True)
+            self.assertEqual(r_tp8.returncode, 0, r_tp8.stderr)
+            self.assertIn("fp8_gemv=1", r_tp8.stdout)
+            self.assertIn("oasp_kv_pin=1", r_tp8.stdout)
+            self.assertNotIn("--attn-dp-size", r_tp8.stdout)
+
+        # 4. DP2 / throughput dual-NUMA isolated mode: --dp 2 --tp 4 --ep-size 4 + GEMV + OASP
+        for alias in ("dp2", "throughput"):
+            r_dp2 = subprocess.run([sys.executable, launcher, "--mode", alias, "--dry-run"], capture_output=True, text=True)
+            self.assertEqual(r_dp2.returncode, 0, r_dp2.stderr)
+            self.assertIn("--dp 2", r_dp2.stdout)
+            self.assertIn("--tp 4", r_dp2.stdout)
+            self.assertIn("--ep-size 4", r_dp2.stdout)
+            self.assertIn("fp8_gemv=1", r_dp2.stdout)
+            self.assertIn("oasp_kv_pin=1", r_dp2.stdout)
+            self.assertNotIn("--attn-dp-size", r_dp2.stdout)
+
+    def test_dynamic_oasp_routing_and_controller_present(self):
+        http_src = (SGLANG_PY / "srt/entrypoints/http_server.py").read_text()
+        self.assertIn("def _resolve_oasp_target_dp_rank", http_src)
+        self.assertIn("x-data-parallel-rank", http_src)
+        self.assertIn("routed_dp_rank=target_dp", http_src)
+        self.assertIn('@app.post("/v1/oasp/chat")', http_src)
+        self.assertTrue((SGLANG_PY / "srt/entrypoints/oasp_ctx_store.py").is_file())
+
+        sgl_rs = (ROOT / "src/sglang.rs").read_text()
+        self.assertIn("x-data-parallel-rank", sgl_rs)
+        self.assertIn("v1/oasp/chat", sgl_rs)
+
+        dp_router = (ROOT / "src/dp_router.rs").read_text()
+        self.assertIn("select_target_dp", dp_router)
+        self.assertIn("cold_burst_spreads_across_all_dp8_ranks", dp_router)
+
+        ctl = ROOT / "scripts/ominix-cuda-ctl.sh"
+        self.assertTrue(ctl.is_file())
+        r_ctl = subprocess.run(["bash", "-n", str(ctl)], capture_output=True, text=True)
+        self.assertEqual(r_ctl.returncode, 0, r_ctl.stderr)
 
 
 if __name__ == "__main__":

@@ -35,8 +35,23 @@ DEFAULT_GATEWAY_BIN = ROOT / "target/release/ominix-ds4f-cuda"
 DEFAULT_AUTH_CFG = ROOT / "configs/auth-dev.json"
 DEFAULT_MODEL_ID = "deepseek-ai/DeepSeek-V4.1-Flash-1214"
 
+MODE_ALIASES = {
+    "perf": "tp8",
+    "tp8": "tp8",
+    "throughput": "dp2",
+    "dp2": "dp2",
+    "max-throughput": "dp8",
+    "throughput-max": "dp8",
+    "dp8": "dp8",
+}
+
+
+def canonical_mode(mode: str) -> str:
+    return MODE_ALIASES.get(mode, mode)
+
 
 def build_engine_spec(args: argparse.Namespace) -> tuple[list[str], dict[str, str]]:
+    mode = canonical_mode(args.mode)
     engine_dir = Path(args.engine_dir).resolve()
     model_path = Path(args.model_path).expanduser().resolve()
 
@@ -138,6 +153,8 @@ def build_engine_spec(args: argparse.Namespace) -> tuple[list[str], dict[str, st
     env["SGLANG_OPT_SM120_MHC_BF16X3_MIN_TOKENS"] = "32"
     env["SGLANG_ENABLE_OASP_KV_PIN"] = "0" if args.disable_oasp_kv_pin else "1"
 
+    tp_sz = "4" if mode == "dp2" else "8"
+    ep_sz = "4" if mode == "dp2" else "8"
     cmd = [
         args.python,
         "-m",
@@ -152,9 +169,9 @@ def build_engine_spec(args: argparse.Namespace) -> tuple[list[str], dict[str, st
         "--port",
         str(args.engine_port),
         "--tp",
-        "8",
+        tp_sz,
         "--ep-size",
-        "8",
+        ep_sz,
         "--context-length",
         str(args.context),
         "--engram-config",
@@ -190,7 +207,7 @@ def build_engine_spec(args: argparse.Namespace) -> tuple[list[str], dict[str, st
         if not args.disable_priority_scheduling:
             cmd.extend(["--enable-priority-scheduling", "--default-priority-value", "140"])
 
-    if args.mode == "dp8":
+    if mode == "dp8":
         env.update(
             {
                 "NCCL_MIN_NCHANNELS": "16",
@@ -306,8 +323,45 @@ def build_engine_spec(args: argparse.Namespace) -> tuple[list[str], dict[str, st
         )
         if args.prefill_cg_backend:
             cmd.extend(["--cuda-graph-backend-prefill", args.prefill_cg_backend])
+    elif mode == "dp2":
+        # Pure Dual-NUMA DP2 / TP4 / EP4 (`throughput` mode):
+        # Replica 0 = NUMA 0 (GPUs 0..3, intra-NUMA TP4/EP4), Replica 1 = NUMA 1 (GPUs 4..7, intra-NUMA TP4/EP4).
+        # Zero cross-socket UPI traffic on both Attention & MoE, 100% DSpark K=5 compatible (no attn_tp>1 DP-attn conflict).
+        env.update(
+            {
+                "HF_HUB_OFFLINE": "1",
+                "SGLANG_ENABLE_PCIE_IPC_ALLREDUCE": "1",
+                "SGLANG_OPT_SM120_FP8_BLOCK_GEMV": "0" if args.no_fp8_block_gemv else "1",
+                "SGLANG_OPT_SM120_FP8_BLOCK_GEMV_MAX_M": str(args.fp8_block_gemv_max_m),
+            }
+        )
+        chunk_sz = str(args.chunk if args.chunk is not None else 8192)
+        cmd.extend(
+            [
+                "--dp",
+                "2",
+                "--mem-fraction-static",
+                str(args.mem_fraction if args.mem_fraction is not None else 0.90),
+                "--chunked-prefill-size",
+                chunk_sz,
+                "--max-running-requests",
+                "64",
+                "--cuda-graph-backend-decode",
+                "full",
+                "--cuda-graph-max-bs-decode",
+                "64",
+                "--kv-events-config",
+                f'{{"publisher": "zmq", "endpoint": "tcp://*:{args.kv_pub_port}", "replay_endpoint": "tcp://*:{args.kv_replay_port}"}}',
+                "--load-publish-endpoint",
+                "auto",
+                "--load-snapshot-publish-interval",
+                "4",
+            ]
+        )
+        if args.prefill_cg_backend:
+            cmd.extend(["--cuda-graph-backend-prefill", args.prefill_cg_backend])
     else:
-        # TP8 low-concurrency champion (C <= 16): 4+4 PCIe-IPC AR + hardened SM120 FP8 block GEMV
+        # TP8 / DP1 / EP8 (`perf` mode) — lowest C=1 latency & low-concurrency champion (C <= 16)
         env["SGLANG_ENABLE_PCIE_IPC_ALLREDUCE"] = "1"
         env["SGLANG_OPT_SM120_FP8_BLOCK_GEMV"] = "0" if args.no_fp8_block_gemv else "1"
         env["SGLANG_OPT_SM120_FP8_BLOCK_GEMV_MAX_M"] = str(args.fp8_block_gemv_max_m)
@@ -330,6 +384,8 @@ def build_engine_spec(args: argparse.Namespace) -> tuple[list[str], dict[str, st
             ]
         )
 
+    if getattr(args, "max_total_tokens", None):
+        cmd.extend(["--max-total-tokens", str(args.max_total_tokens)])
     if args.radix_eviction_policy:
         cmd.extend(["--radix-eviction-policy", args.radix_eviction_policy])
     if args.enable_hicache:
@@ -361,7 +417,12 @@ def wait_http_ok(url: str, timeout_s: float = 900.0) -> bool:
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--mode", choices=("dp8", "tp8"), default="dp8", help="dp8 (default champion) or tp8 (C<=16)")
+    p.add_argument(
+        "--mode",
+        choices=("dp8", "dp2", "tp8", "perf", "throughput", "max-throughput", "throughput-max"),
+        default="dp8",
+        help="Topology: perf/tp8 (DP1/TP8/EP8), throughput/dp2 (DP2/TP4/EP8), dp8/max-throughput (DP8/TP1/EP8)",
+    )
     p.add_argument("--model-path", default=os.environ.get("DEEPSEEK_MODEL_PATH", "/models/DeepSeek-V4.1-Flash-1214"))
     p.add_argument("--model-id", default=DEFAULT_MODEL_ID)
     p.add_argument("--engine-dir", default=str(DEFAULT_ENGINE))
@@ -371,6 +432,7 @@ def main() -> int:
     p.add_argument("--kv-pub-port", type=int, default=5557)
     p.add_argument("--kv-replay-port", type=int, default=5570)
     p.add_argument("--context", type=int, default=262144)
+    p.add_argument("--max-total-tokens", type=int, default=None, help="Optional per-DP KV pool token cap")
     p.add_argument("--mem-fraction", type=float, default=None)
     p.add_argument("--chunk", type=int, default=None)
     p.add_argument("--stream-interval", type=int, default=1, help="SSE token stream interval (default 1 for low ITL)")
@@ -398,11 +460,12 @@ def main() -> int:
     p.add_argument("--auth-config", default=str(DEFAULT_AUTH_CFG))
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args()
+    mode = canonical_mode(args.mode)
 
     engine_cmd, env = build_engine_spec(args)
     if args.dry_run:
         print(
-            f"# mode={args.mode} cake_kv={env.get('SGLANG_OPT_SM120_V41_CAKE_KV', '0')} "
+            f"# mode={args.mode} (canonical={mode}) cake_kv={env.get('SGLANG_OPT_SM120_V41_CAKE_KV', '0')} "
             f"p4_comm={env.get('SGLANG_SM120_P4_COMM', '0')} "
             f"oasp_kv_pin={env['SGLANG_ENABLE_OASP_KV_PIN']} fp8_gemv={env['SGLANG_OPT_SM120_FP8_BLOCK_GEMV']}"
         )
@@ -439,7 +502,7 @@ def main() -> int:
             print("[unified] Engine failed to become healthy within timeout", file=sys.stderr)
             _shutdown()
 
-    if args.with_router and args.mode == "dp8":
+    if args.with_router and mode in ("dp8", "dp2"):
         rcmd = [
             args.router_bin,
             "--model-id",
@@ -478,6 +541,12 @@ def main() -> int:
             print(f"[unified] Missing Rust OASP gateway binary: {gw_bin}", file=sys.stderr)
             _shutdown()
         Path(args.gateway_uds).parent.mkdir(parents=True, exist_ok=True)
+        uds_path = Path(args.gateway_uds)
+        if uds_path.exists():
+            try:
+                uds_path.unlink()
+            except OSError:
+                pass
         gcmd = [
             str(gw_bin),
             "--sglang-url",
@@ -486,6 +555,8 @@ def main() -> int:
             args.model_id,
             "--context-limit",
             str(args.context),
+            "--max-inflight",
+            "512",
             "--listen",
             args.gateway_listen,
             "--uds",

@@ -1,0 +1,8 @@
+[
+  {
+    "token": "replace-with-local-dev-token",
+    "principal": "dev-local",
+    "max_priority": 255,
+    "max_pinned_tokens": 2097152
+  }
+]

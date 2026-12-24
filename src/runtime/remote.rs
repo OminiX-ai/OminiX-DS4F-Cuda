@@ -90,7 +90,7 @@ impl Runtime {
         principal: &Principal,
     ) -> RpcResult {
         let cid = p["ctx_id"].as_str().unwrap_or("");
-        let (messages, tools, token_count, already_pinned) = {
+        let (messages, tools, token_count, already_pinned, home_dp_rank, ctx_enable_thinking, last_rid) = {
             let st = self.store.lock().unwrap();
             let c = checked_context(&st, cid, principal)?;
             if !client.supports_kv_pin {
@@ -130,18 +130,36 @@ impl Runtime {
                 c.tools,
                 c.token_count,
                 c.pinned_until > now_ms(),
+                c.home_dp_rank,
+                c.enable_thinking,
+                c.last_rid,
             )
+        };
+
+        let resolve_thinking = || -> bool {
+            match p["reasoning_effort"].as_str() {
+                Some("low" | "medium" | "high") => true,
+                Some("none") => false,
+                _ => ctx_enable_thinking,
+            }
         };
 
         match method {
             "ctx.pin" => {
                 let ttl_ms = p["ttl_ms"].as_u64().unwrap_or(60_000).clamp(1, 600_000);
-                let enable_thinking = matches!(
-                    p["reasoning_effort"].as_str(),
-                    Some("low" | "medium" | "high")
-                );
+                let enable_thinking = resolve_thinking();
                 let resp = client
-                    .pin_kv(cid, &principal.id, &self.epoch, &messages, &tools, ttl_ms, enable_thinking)
+                    .pin_kv(
+                        cid,
+                        &principal.id,
+                        &self.epoch,
+                        &messages,
+                        &tools,
+                        ttl_ms,
+                        enable_thinking,
+                        home_dp_rank,
+                        last_rid.as_deref(),
+                    )
                     .await
                     .map_err(|e| RpcError::new(-32603, format!("SGLang kv pin: {e}")))?;
                 if resp["ok"].as_bool() == Some(false) {
@@ -157,28 +175,37 @@ impl Runtime {
                     .as_u64()
                     .unwrap_or_else(|| now_ms() + ttl_ms);
                 let pinned_tokens = resp["pinned_tokens"].as_u64().unwrap_or(token_count as u64);
+                let resolved_dp = resp["dp_idx"]
+                    .as_u64()
+                    .map(|d| d as usize)
+                    .or(home_dp_rank);
                 let mut st = self.store.lock().unwrap();
                 if let Some(ctx) = st.contexts.get_mut(cid) {
                     ctx.pinned_until = until;
+                    if let Some(dp) = resolved_dp {
+                        ctx.home_dp_rank = Some(dp);
+                    }
                 }
                 Ok(json!({
                     "ok": true,
                     "ctx_id": cid,
                     "tier": "l1",
+                    "dp_rank": resolved_dp,
+                    "replica_id": resolved_dp.map(|d| format!("sglang-dp{d}")).unwrap_or_else(|| "sglang".into()),
                     "pinned_until_ms": until,
                     "pinned_tokens": pinned_tokens
                 }))
             }
             "ctx.unpin" => {
                 client
-                    .unpin_kv(cid, &principal.id, &self.epoch)
+                    .unpin_kv(cid, &principal.id, &self.epoch, home_dp_rank, false)
                     .await
                     .map_err(|e| RpcError::new(-32603, format!("SGLang kv unpin: {e}")))?;
                 let mut st = self.store.lock().unwrap();
                 if let Some(ctx) = st.contexts.get_mut(cid) {
                     ctx.pinned_until = 0;
                 }
-                Ok(json!({"ok": true, "ctx_id": cid}))
+                Ok(json!({"ok": true, "ctx_id": cid, "dp_rank": home_dp_rank}))
             }
             "ctx.hint" => {
                 let wants_pin = matches!(
@@ -204,12 +231,38 @@ impl Runtime {
                     .or_else(|| p["eta_ms"].as_u64())
                     .unwrap_or(30_000)
                     .clamp(1, 600_000);
-                let enable_thinking = matches!(
-                    p["reasoning_effort"].as_str(),
-                    Some("low" | "medium" | "high")
-                );
+                // Fast-path: if already physically pinned with sufficient remaining TTL,
+                // avoid redundant re-tokenization of long agent histories.
+                let cur_until = {
+                    let st = self.store.lock().unwrap();
+                    st.contexts.get(cid).map_or(0, |c| c.pinned_until)
+                };
+                let now = now_ms();
+                if cur_until > now.saturating_add(ttl_ms / 2) {
+                    return Ok(json!({
+                        "ok": true,
+                        "ctx_id": cid,
+                        "applied": true,
+                        "tier": "l1",
+                        "dp_rank": home_dp_rank,
+                        "replica_id": home_dp_rank.map(|d| format!("sglang-dp{d}")).unwrap_or_else(|| "sglang".into()),
+                        "pinned_until_ms": cur_until,
+                        "reason": "already_pinned_in_l1"
+                    }));
+                }
+                let enable_thinking = resolve_thinking();
                 let resp = client
-                    .pin_kv(cid, &principal.id, &self.epoch, &messages, &tools, ttl_ms, enable_thinking)
+                    .pin_kv(
+                        cid,
+                        &principal.id,
+                        &self.epoch,
+                        &messages,
+                        &tools,
+                        ttl_ms,
+                        enable_thinking,
+                        home_dp_rank,
+                        last_rid.as_deref(),
+                    )
                     .await
                     .map_err(|e| RpcError::new(-32603, format!("SGLang kv hint pin: {e}")))?;
                 if resp["ok"].as_bool() == Some(false) {
@@ -224,15 +277,24 @@ impl Runtime {
                 let until = resp["pinned_until_ms"]
                     .as_u64()
                     .unwrap_or_else(|| now_ms() + ttl_ms);
+                let resolved_dp = resp["dp_idx"]
+                    .as_u64()
+                    .map(|d| d as usize)
+                    .or(home_dp_rank);
                 let mut st = self.store.lock().unwrap();
                 if let Some(ctx) = st.contexts.get_mut(cid) {
                     ctx.pinned_until = until;
+                    if let Some(dp) = resolved_dp {
+                        ctx.home_dp_rank = Some(dp);
+                    }
                 }
                 Ok(json!({
                     "ok": true,
                     "ctx_id": cid,
                     "applied": true,
                     "tier": "l1",
+                    "dp_rank": resolved_dp,
+                    "replica_id": resolved_dp.map(|d| format!("sglang-dp{d}")).unwrap_or_else(|| "sglang".into()),
                     "pinned_until_ms": until,
                     "reason": "kv_prefix_pinned_via_sglang"
                 }))
@@ -281,11 +343,14 @@ impl Runtime {
             return Err(context_error(count, self.settings.context_limit));
         }
         let cid = id("ctx");
-        {
+        let (parent_dp, parent_tokens, parent_thinking) = {
             let st = self.store.lock().unwrap();
-            if let Some(ref parent) = parent {
-                checked_context(&st, parent, principal)?;
-            }
+            let p_info = if let Some(ref parent) = parent {
+                let pc = checked_context(&st, parent, principal)?;
+                (pc.home_dp_rank, pc.token_count, pc.enable_thinking)
+            } else {
+                (None, 0, false)
+            };
             if wants_pin {
                 let now = now_ms();
                 let used = st
@@ -298,11 +363,18 @@ impl Runtime {
                     return Err(RpcError::new(-32003, "max_pinned_tokens exceeded"));
                 }
             }
-        }
+            p_info
+        };
+        let warm_thinking = match p["reasoning_effort"].as_str() {
+            Some("low" | "medium" | "high") => true,
+            Some("none") => false,
+            _ => parent_thinking,
+        };
         let mut cached_tokens: u64 = 0;
         let mut pinned_until: u64 = 0;
         let mut warm_fast_path = false;
         let mut tier = "cold";
+        let mut assigned_dp: Option<usize> = parent_dp;
         if wants_eager {
             let rid = format!("warm_{cid}");
             let pin_ttl = if wants_pin {
@@ -310,14 +382,29 @@ impl Runtime {
             } else {
                 None
             };
-            let warm_thinking = matches!(
-                p["reasoning_effort"].as_str(),
-                Some("low" | "medium" | "high")
-            );
+            let (target_dp, _lease) = client
+                .select_dp_and_lease(parent_dp, count, parent_tokens)
+                .await;
             let warm_resp = client
-                .warm_kv(&cid, &rid, &principal.id, &self.epoch, &messages, &tools, warm_thinking, pin_ttl)
+                .warm_kv(
+                    &cid,
+                    &rid,
+                    &principal.id,
+                    &self.epoch,
+                    &messages,
+                    &tools,
+                    warm_thinking,
+                    pin_ttl,
+                    Some(target_dp),
+                )
                 .await
                 .map_err(|e| RpcError::new(-32603, format!("SGLang eager warm: {e}")))?;
+            assigned_dp = Some(
+                warm_resp["dp_idx"]
+                    .as_u64()
+                    .map(|d| d as usize)
+                    .unwrap_or(target_dp),
+            );
             warm_fast_path = warm_resp["warm_fast_path"].as_bool().unwrap_or(false);
             cached_tokens = warm_resp["cached_tokens"]
                 .as_u64()
@@ -345,11 +432,18 @@ impl Runtime {
                 token_count: count,
                 reserved_kv_tokens: if wants_eager { count } else { 0 },
                 pinned_until,
+                home_dp_rank: assigned_dp,
+                enable_thinking: warm_thinking,
+                last_rid: None,
+                engine_synced: wants_eager,
             },
         );
+        let replica_id = assigned_dp
+            .map(|d| format!("sglang-dp{d}"))
+            .unwrap_or_else(|| "sglang".into());
         Ok(
             json!({"ctx_id":cid,"parent_ctx_id":parent,"model":self.settings.model_id,
-            "token_count":count,"cached_tokens":cached_tokens,"reused_tokens":0,"tier":tier,"pinned_until_ms":pinned_until,"warm_fast_path":warm_fast_path,"replica_id":"sglang","deduplicated":false}),
+            "token_count":count,"cached_tokens":cached_tokens,"reused_tokens":0,"tier":tier,"pinned_until_ms":pinned_until,"warm_fast_path":warm_fast_path,"dp_rank":assigned_dp,"replica_id":replica_id,"deduplicated":false}),
         )
     }
 
@@ -357,13 +451,63 @@ impl Runtime {
         let rt = self.clone();
         tokio::spawn(async move {
             let capacity = rt.settings.replay_capacity;
-            let (mut cancelled, messages, owner, generation, prio) = {
+            let (
+                mut cancelled,
+                messages,
+                delta_messages,
+                owner,
+                generation,
+                prio,
+                parent_id,
+                preferred_dp,
+                parent_tokens,
+                parent_pinned,
+                keep_ctx,
+                pin_ttl,
+                tool_wait_ttl,
+            ) = {
                 let mut st = rt.store.lock().unwrap();
                 emit(&mut st, &tid, json!({"type":"task.queued"}), capacity);
                 let t = &st.tasks[&tid];
+                let (p_dp, p_toks, p_msg_len, p_pinned, p_synced) = t
+                    .parent
+                    .as_ref()
+                    .and_then(|pid| st.contexts.get(pid))
+                    .map(|c| {
+                        (
+                            c.home_dp_rank,
+                            c.token_count,
+                            c.messages.len(),
+                            c.pinned_until > 0,
+                            c.engine_synced,
+                        )
+                    })
+                    .unwrap_or((None, 0, 0, false, false));
+                let delta_msgs = if p_synced && p_msg_len > 0 && p_msg_len <= t.messages.len() {
+                    t.messages[p_msg_len..].to_vec()
+                } else {
+                    t.messages.clone()
+                };
+                let synced_parent_id = if p_synced { t.parent.clone() } else { None };
+                let keep = t
+                    .params
+                    .pointer("/cache/on_complete")
+                    .and_then(Value::as_str)
+                    != Some("drop");
+                let pin_ttl = t
+                    .params
+                    .pointer("/cache/pin_ttl_ms")
+                    .and_then(Value::as_u64)
+                    .filter(|v| *v > 0);
+                let tool_wait_ttl = t
+                    .params
+                    .pointer("/cache/pin_on_tool_calls_ttl_ms")
+                    .and_then(Value::as_u64)
+                    .filter(|v| *v > 0);
                 (
                     t.cancel.subscribe(),
                     t.messages.clone(),
+                    delta_msgs,
                     t.owner.clone(),
                     t.params["generation"].clone(),
                     if client.supports_kv_pin {
@@ -371,12 +515,46 @@ impl Runtime {
                     } else {
                         None
                     },
+                    synced_parent_id,
+                    p_dp,
+                    p_toks,
+                    p_pinned,
+                    keep,
+                    pin_ttl,
+                    tool_wait_ttl,
                 )
             };
+            // Pre-allocate output_ctx_id so engine `/v1/oasp/chat` can store & pin atomically in <1ms!
+            let pre_ctx_id = if keep_ctx { Some(id("ctx")) } else { None };
+            // Approximate prompt tokens from serialized message length (~4 chars/token) for fits-first check
+            let est_chars: usize = messages
+                .iter()
+                .map(|m| m.to_string().len())
+                .sum();
+            let est_need = (est_chars / 4).max(parent_tokens).saturating_add(max);
+            let (routed_dp, _dp_lease) = client
+                .select_dp_and_lease(preferred_dp, est_need, parent_tokens)
+                .await;
             let mut first = None;
             let result = if *cancelled.borrow_and_update() {
                 Ok(None)
             } else {
+                let oasp_delta = if client.supports_kv_pin {
+                    Some(crate::sglang::OaspChatDelta {
+                        parent_ctx_id: parent_id.as_deref(),
+                        delta_messages: &delta_messages,
+                        output_ctx_id: pre_ctx_id.as_deref(),
+                        pin_ttl_ms: pin_ttl,
+                        pin_on_tool_calls_ttl_ms: tool_wait_ttl,
+                        unpin_ctx_id: if parent_pinned {
+                            parent_id.as_deref()
+                        } else {
+                            None
+                        },
+                    })
+                } else {
+                    None
+                };
                 let generate = client.generate(
                     &tid,
                     &owner,
@@ -385,6 +563,8 @@ impl Runtime {
                     max,
                     &generation,
                     prio,
+                    Some(routed_dp),
+                    oasp_delta,
                     |kind, piece| {
                         let mut st = rt.store.lock().unwrap();
                         let task = &st.tasks[&tid];
@@ -406,14 +586,8 @@ impl Runtime {
                     response=generate=>response.map(Some),
                 }
             };
-            let pin_ttl = {
-                let st = rt.store.lock().unwrap();
-                st.tasks
-                    .get(&tid)
-                    .and_then(|t| t.params.pointer("/cache/pin_ttl_ms").and_then(Value::as_u64))
-                    .filter(|v| *v > 0)
-            };
-            rt.complete_remote(&client, &tid, result, first, pin_ttl).await;
+            rt.complete_remote(&client, &tid, routed_dp, pre_ctx_id, result, first, pin_ttl)
+                .await;
         });
     }
 
@@ -421,12 +595,22 @@ impl Runtime {
         &self,
         client: &Sglang,
         tid: &str,
+        routed_dp: usize,
+        pre_ctx_id: Option<String>,
         result: Result<Option<crate::sglang::Completion>>,
         first: Option<u64>,
         pin_ttl: Option<u64>,
     ) {
-        let mut pin_job: Option<(String, String, Vec<Value>, Vec<Value>, u64, bool, Option<String>)> = None;
-        let mut unpin_parent_only: Option<(String, String)> = None;
+        let mut pin_job: Option<(
+            String,
+            String,
+            Vec<Value>,
+            Vec<Value>,
+            u64,
+            bool,
+            Option<(String, Option<usize>)>,
+        )> = None;
+        let mut unpin_parent_only: Option<(String, String, Option<usize>)> = None;
         let (group, mut event, total) = {
             let mut st = self.store.lock().unwrap();
             let Some(t) = st.tasks.get(tid) else { return };
@@ -455,17 +639,27 @@ impl Runtime {
                     }
                     if !completion.calls.is_empty() {
                         assistant["tool_calls"] = json!(completion.calls);
+                        if !completion.reasoning.is_empty() {
+                            assistant["reasoning_content"] = json!(completion.reasoning);
+                        }
                         for call in &completion.calls {
                             output.push(json!({"type":"function_call","call_id":call["id"],"name":call["function"]["name"],"arguments":call["function"]["arguments"]}));
                         }
                     }
+                    let inline_pin = completion.oasp_pin.clone();
+                    let inline_handled = inline_pin
+                        .as_ref()
+                        .and_then(|v| v["handled"].as_bool())
+                        .unwrap_or(false);
+                    let mut inline_pinned_until: u64 = 0;
+                    let mut inline_retention: Option<Value> = None;
                     let ctx = if t
                         .params
                         .pointer("/cache/on_complete")
                         .and_then(Value::as_str)
                         != Some("drop")
                     {
-                        let cid = id("ctx");
+                        let cid = pre_ctx_id.unwrap_or_else(|| id("ctx"));
                         let mut messages = t.messages.clone();
                         messages.push(assistant);
                         let tools = t.params["generation"]["tools"]
@@ -477,35 +671,61 @@ impl Runtime {
                             Some("low" | "medium" | "high")
                         );
                         let parent_pinned = t.parent.as_ref().and_then(|pid| {
-                            st.contexts.get(pid).filter(|c| c.pinned_until > 0).map(|_| pid.clone())
+                            st.contexts
+                                .get(pid)
+                                .filter(|c| c.pinned_until > 0)
+                                .map(|c| (pid.clone(), c.home_dp_rank))
                         });
-                        let tool_wait_ttl = t
-                            .params
-                            .pointer("/cache/pin_on_tool_calls_ttl_ms")
-                            .and_then(Value::as_u64)
-                            .filter(|&v| v > 0);
-                        let is_tool_calls =
-                            completion.reason == "tool_calls" || !completion.calls.is_empty();
-                        let effective_pin_ttl = pin_ttl.or_else(|| {
-                            if is_tool_calls {
-                                tool_wait_ttl
-                            } else {
-                                None
+                        let mut clear_parent_pin: Option<String> = None;
+                        if inline_handled {
+                            if let Some((pid, _)) = &parent_pinned {
+                                clear_parent_pin = Some(pid.clone());
                             }
-                        });
-                        if let Some(ttl_ms) = effective_pin_ttl.filter(|_| client.supports_kv_pin) {
-                            pin_job = Some((
-                                cid.clone(),
-                                t.owner.clone(),
-                                messages.clone(),
-                                tools.clone(),
-                                ttl_ms.clamp(1, 600_000),
-                                enable_thinking,
-                                parent_pinned,
-                            ));
-                        } else if tool_wait_ttl.is_some() && client.supports_kv_pin {
-                            if let Some(pid) = parent_pinned {
-                                unpin_parent_only = Some((pid, t.owner.clone()));
+                            if let Some(ref ip) = inline_pin {
+                                if ip["pinned"].as_bool() == Some(true) {
+                                    inline_pinned_until = ip["pinned_until_ms"]
+                                        .as_u64()
+                                        .unwrap_or_else(|| now_ms() + pin_ttl.unwrap_or(60_000));
+                                    inline_retention = Some(json!({
+                                        "handle_retained": true,
+                                        "pinned": true,
+                                        "tier": "l1",
+                                        "dp_rank": ip["dp_idx"].as_u64().unwrap_or(routed_dp as u64),
+                                        "pinned_tokens": ip["pinned_tokens"].as_u64().unwrap_or(0),
+                                        "pinned_until_ms": inline_pinned_until,
+                                        "reason": "sglang_oasp_inline_pin"
+                                    }));
+                                }
+                            }
+                        } else {
+                            let tool_wait_ttl = t
+                                .params
+                                .pointer("/cache/pin_on_tool_calls_ttl_ms")
+                                .and_then(Value::as_u64)
+                                .filter(|&v| v > 0);
+                            let is_tool_calls =
+                                completion.reason == "tool_calls" || !completion.calls.is_empty();
+                            let effective_pin_ttl = pin_ttl.or_else(|| {
+                                if is_tool_calls {
+                                    tool_wait_ttl
+                                } else {
+                                    None
+                                }
+                            });
+                            if let Some(ttl_ms) = effective_pin_ttl.filter(|_| client.supports_kv_pin) {
+                                pin_job = Some((
+                                    cid.clone(),
+                                    t.owner.clone(),
+                                    messages.clone(),
+                                    tools.clone(),
+                                    ttl_ms.clamp(1, 600_000),
+                                    enable_thinking,
+                                    parent_pinned,
+                                ));
+                            } else if tool_wait_ttl.is_some() && client.supports_kv_pin {
+                                if let Some((pid, pdp)) = parent_pinned {
+                                    unpin_parent_only = Some((pid, t.owner.clone(), pdp));
+                                }
                             }
                         }
                         let c = Context {
@@ -517,9 +737,18 @@ impl Runtime {
                             snapshot: None,
                             token_count: tokens.saturating_add(out) as usize,
                             reserved_kv_tokens: 0,
-                            pinned_until: 0,
+                            pinned_until: inline_pinned_until,
+                            home_dp_rank: Some(routed_dp),
+                            enable_thinking,
+                            last_rid: Some(tid.to_owned()),
+                            engine_synced: inline_handled,
                         };
                         st.contexts.insert(cid.clone(), c);
+                        if let Some(pid) = clear_parent_pin {
+                            if let Some(pctx) = st.contexts.get_mut(&pid) {
+                                pctx.pinned_until = 0;
+                            }
+                        }
                         Some(cid)
                     } else {
                         None
@@ -533,8 +762,12 @@ impl Runtime {
                         );
                     }
                     st.reused_tokens = st.reused_tokens.saturating_add(cached.unwrap_or(0));
+                    let retention_val = inline_retention.unwrap_or_else(|| {
+                        json!({"handle_retained":ctx.is_some(),"dp_rank":routed_dp,"reason":"backend_managed"})
+                    });
                     json!({"type":"task.completed","usage":usage,"output_ctx_id":ctx,
-                        "cache_retention":{"handle_retained":ctx.is_some(),"reason":"backend_managed"},
+                        "dp_rank":routed_dp,"replica_id":format!("sglang-dp{routed_dp}"),
+                        "cache_retention":retention_val,
                         "status":if completion.reason=="length"{"incomplete"}else{"completed"},
                         "output":output})
                 }
@@ -544,7 +777,17 @@ impl Runtime {
 
         if let Some((cid, owner, messages, tools, ttl_ms, enable_thinking, old_parent)) = pin_job {
             if let Ok(resp) = client
-                .pin_kv(&cid, &owner, &self.epoch, &messages, &tools, ttl_ms, enable_thinking)
+                .pin_kv(
+                    &cid,
+                    &owner,
+                    &self.epoch,
+                    &messages,
+                    &tools,
+                    ttl_ms,
+                    enable_thinking,
+                    Some(routed_dp),
+                    Some(tid),
+                )
                 .await
             {
                 if resp["ok"].as_bool() == Some(true) {
@@ -560,21 +803,22 @@ impl Runtime {
                         "handle_retained": true,
                         "pinned": true,
                         "tier": "l1",
+                        "dp_rank": routed_dp,
                         "pinned_tokens": pinned_tokens,
                         "pinned_until_ms": until,
                         "reason": "sglang_radix_pin"
                     });
                 }
             }
-            if let Some(pid) = old_parent {
-                let _ = client.unpin_kv(&pid, &owner, &self.epoch).await;
+            if let Some((pid, pdp)) = old_parent {
+                let _ = client.unpin_kv(&pid, &owner, &self.epoch, pdp, false).await;
                 let mut st = self.store.lock().unwrap();
                 if let Some(pctx) = st.contexts.get_mut(&pid) {
                     pctx.pinned_until = 0;
                 }
             }
-        } else if let Some((pid, owner)) = unpin_parent_only {
-            let _ = client.unpin_kv(&pid, &owner, &self.epoch).await;
+        } else if let Some((pid, owner, pdp)) = unpin_parent_only {
+            let _ = client.unpin_kv(&pid, &owner, &self.epoch, pdp, false).await;
             let mut st = self.store.lock().unwrap();
             if let Some(pctx) = st.contexts.get_mut(&pid) {
                 pctx.pinned_until = 0;
@@ -582,6 +826,7 @@ impl Runtime {
             event["cache_retention"] = json!({
                 "handle_retained": event["output_ctx_id"].is_string(),
                 "pinned": false,
+                "dp_rank": routed_dp,
                 "reason": "released_on_stop"
             });
         }

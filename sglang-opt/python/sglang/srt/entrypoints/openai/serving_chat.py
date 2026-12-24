@@ -1863,6 +1863,17 @@ class OpenAIServingChat(OpenAIServingBase):
         ):
             apply_header_overrides(adapted_request, raw_request.headers)
 
+        if envs.SGLANG_ENABLE_OASP_KV_PIN.get() and adapted_request.rid:
+            cached_prompt_ids = (
+                adapted_request.input_ids
+                if isinstance(adapted_request.input_ids, list)
+                else getattr(processed_messages, "prompt_ids", None)
+            )
+            if cached_prompt_ids:
+                from sglang.srt.entrypoints.http_server import cache_oasp_rid_token_ids
+
+                cache_oasp_rid_token_ids(adapted_request.rid, cached_prompt_ids)
+
         if processed_messages.uses_response_template:
             self._set_response_parser_context(
                 request,

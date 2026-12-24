@@ -56,6 +56,7 @@ pub struct Settings {
     pub replay_ttl_ms: u64,
     pub idem_ttl_ms: u64,
     pub starvation_ms: u64,
+    pub max_inflight: usize,
 }
 pub fn now_ms() -> u64 {
     SystemTime::now()
@@ -117,6 +118,10 @@ struct Context {
     token_count: usize,
     reserved_kv_tokens: usize,
     pinned_until: u64,
+    home_dp_rank: Option<usize>,
+    enable_thinking: bool,
+    last_rid: Option<String>,
+    engine_synced: bool,
 }
 struct Subscriber {
     out: Out,
@@ -279,12 +284,17 @@ impl Runtime {
     pub fn telemetry(&self) -> Value {
         let st = self.store.lock().unwrap();
         let active = st.tasks.values().filter(|t| !terminal(&t.state)).count();
-        if self.is_remote() {
-            return json!({"engine_epoch_id":self.epoch,"ts_ms":now_ms(),"replicas":[{
-                "id":"sglang","models":[self.settings.model_id],"active_slots":active,"max_slots":32,
-                "stored_contexts":st.contexts.len(),"overload":active>=32,
-                "counters":{"cancellations_total":st.cancellations,"reused_tokens_total":st.reused_tokens}
-            }],"implementation":{"backend":"sglang","slots_scope":"gateway_inflight","kv_managed_by":"sglang","tier_migration":false}});
+        if let Executor::Sglang(client) = self.executor.as_ref() {
+            let replicas = client.dp_router.telemetry_replicas(
+                &self.settings.model_id,
+                self.settings.max_inflight,
+                st.contexts.len(),
+                st.reused_tokens,
+                st.cancellations,
+            );
+            return json!({"engine_epoch_id":self.epoch,"ts_ms":now_ms(),"dp_size":client.dp_router.dp_size(),"replicas":replicas,
+                "active_tasks":active,"max_inflight":self.settings.max_inflight,
+                "implementation":{"backend":"sglang","slots_scope":"gateway_inflight","kv_managed_by":"sglang","dp_routing":"fits_first_dynamic","tier_migration":false}});
         }
         let hot = st
             .contexts
@@ -723,6 +733,10 @@ impl Runtime {
                     token_count,
                     reserved_kv_tokens: if warm { token_count } else { 0 },
                     pinned_until,
+                    home_dp_rank: None,
+                    enable_thinking: false,
+                    last_rid: None,
+                    engine_synced: false,
                 },
             );
         }
@@ -755,11 +769,20 @@ impl Runtime {
                 snapshot.bind_for_drop()?;
             }
             let is_l1 = c.snapshot.is_some() || (self.is_remote() && c.pinned_until > now_ms());
-            let mut remote_unpins: Vec<(String, String)> = Vec::new();
+            let mut remote_unpins: Vec<(String, String, Option<usize>)> = Vec::new();
             let res = match method {
-                "ctx.inspect" => Ok(
-                    json!({"ctx_id":cid,"parent_ctx_id":c.parent,"owner_principal_id":c.owner,"model":self.settings.model_id,"token_count":c.token_count,"cached_tokens":c.snapshot.as_ref().map_or(0,|s|s.tokens.len()),"tier":if is_l1{"l1"}else{"cold"},"replica_id":if self.is_remote(){"sglang"}else{"cuda-0"},"pinned_until_ms":c.pinned_until,"children_count":st.contexts.values().filter(|x|x.parent.as_deref()==Some(cid)).count()}),
-                ),
+                "ctx.inspect" => {
+                    let replica_id = if self.is_remote() {
+                        c.home_dp_rank
+                            .map(|r| format!("sglang-dp{r}"))
+                            .unwrap_or_else(|| "sglang".into())
+                    } else {
+                        "cuda-0".into()
+                    };
+                    Ok(
+                        json!({"ctx_id":cid,"parent_ctx_id":c.parent,"owner_principal_id":c.owner,"model":self.settings.model_id,"token_count":c.token_count,"cached_tokens":c.snapshot.as_ref().map_or(0,|s|s.tokens.len()),"tier":if is_l1{"l1"}else{"cold"},"replica_id":replica_id,"dp_rank":c.home_dp_rank,"pinned_until_ms":c.pinned_until,"children_count":st.contexts.values().filter(|x|x.parent.as_deref()==Some(cid)).count()}),
+                    )
+                }
                 "ctx.pin" => {
                     if c.snapshot.is_none() {
                         return Err(RpcError::new(
@@ -822,7 +845,7 @@ impl Runtime {
                         if let Some(x) = st.contexts.remove(k) {
                             freed += x.token_count;
                             if self.is_remote() && x.pinned_until > 0 {
-                                remote_unpins.push((k.clone(), x.owner));
+                                remote_unpins.push((k.clone(), x.owner, x.home_dp_rank));
                             }
                         }
                     }
@@ -837,8 +860,8 @@ impl Runtime {
         if !remote_unpins.is_empty() {
             if let Executor::Sglang(client) = self.executor.as_ref() {
                 if client.supports_kv_pin {
-                    for (dcid, owner) in remote_unpins {
-                        let _ = client.unpin_kv(&dcid, &owner, &self.epoch).await;
+                    for (dcid, owner, dp_rank) in remote_unpins {
+                        let _ = client.unpin_kv(&dcid, &owner, &self.epoch, dp_rank, true).await;
                     }
                 }
             }
@@ -1026,7 +1049,7 @@ impl Runtime {
         let priority = requested.min(principal.max_priority);
         let tid = id("tsk");
         let mut st = self.store.lock().unwrap();
-        if st.tasks.values().filter(|t| !terminal(&t.state)).count() >= 32 {
+        if st.tasks.values().filter(|t| !terminal(&t.state)).count() >= self.settings.max_inflight {
             return Err(RpcError::new(-32021, "overloaded_shed"));
         }
         // Recheck the group while holding the creation lock; no late member races.
@@ -1735,6 +1758,10 @@ fn finish(
                     token_count: snapshot.tokens.len(),
                     reserved_kv_tokens: if retain_kv { snapshot.tokens.len() } else { 0 },
                     pinned_until: 0,
+                    home_dp_rank: None,
+                    enable_thinking: false,
+                    last_rid: None,
+                    engine_synced: false,
                 },
             );
             Some(cid)

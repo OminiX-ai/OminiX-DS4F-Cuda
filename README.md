@@ -29,9 +29,11 @@ It merges the complete **Phase 4 + Real CakeMix + Phase 5 SM120 kernel/communica
 
 - **Real CakeMix Mixed KV (`V41` + `V41_FP4`)**: Native SM120 footer `V41` (`528 B`) + lossless `V41_FP4` (`288 B`) secondary KV decoding expands per-replica HBM KV capacity from `18.07M` to **`33.26M` tokens (`+84.1%`, `266.05M` total across DP8)** with `0` OOMs.
 - **Zero-NCCL Phase 4 Dual-CE Hierarchical NUMA Comm**: 4-GPU intra-NUMA sparse PCIe-IPC + 2-rank cross-NUMA pinned `/dev/shm` with Dual-CE DMA overlap, 4-way striped solo/skew prefill, and 64-bit packed SHM AllGather — delivering **`+14.28%` All-22 geomean speedup** over our prior Phase 3 stack (`2,811.5 tok/s` at `C=128`, `4,896.4 tok/s` at `C=384`).
-- **Native Rust OASP (`oasp/1.0-draft`) Gateway + Physical KV Pinning**: Engine-integrated `KvPinManager` locks `UnifiedRadixCache` pages across all 8 DP replicas (`199.54M` pinnable tokens) with **`68.29×` `warm_only` fast-path (`258.12 ms → 3.78 ms`, 0 GPU compute)**, **`99.9%` prefix hit rate**, **`0` leaked pins**, and zero hot-path overhead for standard OpenAI requests.
+- **Ascend-Aligned Native Engine-Level OASP (`oasp/1.0-draft`) + Dynamic Multi-Rank Fits-First Routing**:
+  - **Dynamic Fits-First Multi-DP Router** ([src/dp_router.rs](src/dp_router.rs)): Polls `/v1/loads` + `/internal/kv/pin_stats` (`free_kv_tokens`), spreads cold bursts across all active DP ranks via `X-Data-Parallel-Rank` + `routed_dp_rank` (never locking a tenant onto one GPU), and preserves sticky `home_dp_rank` only when KV fits without evicting pins.
+  - **Engine-Side `OaspEngineCtxStore` + `POST /v1/oasp/chat`** ([oasp_ctx_store.py](sglang-opt/python/sglang/srt/entrypoints/oasp_ctx_store.py), [http_server.py](sglang-opt/python/sglang/srt/entrypoints/http_server.py)): Delta-only gateway→engine continuations (`~605 B` vs `96.5 KB`, `159.5×` smaller), exact incremental delta tokenization (`48×–68.5×` faster CPU prompt prep on 45K-token histories for both `enable_thinking=False/True`), and `<1 ms` inline atomic physical KV pinning with zero re-tokenization and `0` leaked pins after `ctx.drop`.
 - **Verified Quality & Speculative Fidelity**: Incorporates `#55624` (V4.1 FP8 KV `amax` floor `114 → 105`), `#53503` (inline PTX packed FP4 indexer), `#56180` (in-place score reduction, `-1 GiB` transient VRAM), `#54412` (8-thread `os.preadv` Engram loader), `#60529`/`#59194` (HiCache L2 fixes), achieving **`99.5%` GSM8K (`199/200`)**, **`99.0%` Mixed-Prefix GSM8K (`99/100`)**, **`6/6` NIAH (24K/40K)**, and **`5e-6` cold-vs-warm KL**.
-- **Single-Codebase Dual Parallelism (`--mode dp8` / `--mode tp8`)**: Default `DP8+EP8` maximizes high-concurrency throughput & KV capacity (`C ≥ 16`); optional `--mode tp8` activates 4+4 PCIe-IPC AllReduce + hardened `sm120_fp8_block_gemv` (`M ≤ 16`) for ultra-low-latency single-stream (`C ≤ 16`) workloads.
+- **Single-Codebase Multi-Topology Controller (`scripts/ominix-cuda-ctl.sh`)**: Mirrors `OminiX-DS4F-Ascend`'s `ominix-ascend-ctl.sh` with 3 single-node 8×SM120 topologies: **`perf`** (`DP1/TP8/EP8`), **`throughput`** (`DP2/TP4/EP4` dual-NUMA isolated, zero cross-UPI traffic), and **`dp8`** (`DP8/TP1/EP8`, `266.05M` CakeMix HBM KV pool).
 
 ---
 
@@ -104,12 +106,13 @@ Measured on the live 8× RTX PRO 6000 server with `--oasp-kv-pin` and Rust OASP 
 | **Queue Contention Priority TTFT** | `2,585.6 ms` | **`275.6 ms`** (`prio=220 vs 20`) | **`9.38×` faster** |
 | **DP8 Sticky `cache_salt` Prefix Hit Rate** | `8.33%` (non-sticky) | **`98.8%–99.9%`** | **`12×` hit rate** |
 
-### 3. Mode Selection Guide (`--mode dp8` vs `--mode tp8`)
+### 3. Single-Node 8×SM120 Topology Selection Guide (Aligned with `OminiX-DS4F-Ascend`)
 
-| Mode | Recommended Workload | Parallel Topology | Key Kernel Profile |
-| :--- | :--- | :--- | :--- |
-| **`--mode dp8` (Default)** | General serving, `C ≥ 16`, agentic multi-turn, long-context KV pool | `TP8 + EP8 + Attn-DP8 + DP LM Head` + `sgl-router` | Phase 4+5 + Real CakeMix (`266M` KV) + Dual-CE Hierarchical NUMA Comm + OASP L1 (`GEMV=0`) |
-| **`--mode tp8` (Optional)** | Ultra-low-latency single-stream (`C ≤ 16`, `32K` single-user TTFT `7.1 s`, `C=1` TPOT `3.70 ms`) | `TP8 + EP8` (direct, no router) | 4+4 Dual-NUMA PCIe-IPC AllReduce + Hardened `sm120_fp8_block_gemv` (`M ≤ 16`) + OASP L1 |
+| Mode (`ominix-cuda-ctl.sh`) | Parallel Topology | HBM KV Pool | Recommended Workload & Key Profile |
+| :--- | :--- | :---: | :--- |
+| **`perf`** (`--mode perf` / `tp8`) | **`DP1 / TP8 / EP8`** | `11.39M` full (`395K` SWA) | Lowest `C=1` latency & `C=1..64` interactive throughput (`4+4` PCIe-IPC AR + hardened `sm120_fp8_block_gemv` + breakable prefill CG) |
+| **`throughput`** (`--mode throughput` / `dp2`) | **`DP2 / TP4 / EP4`** *(Dual-NUMA Isolated)* | `7.20M` full (`411.6K` SWA) | Zero cross-socket UPI communication (NUMA 0 GPUs 0–3, NUMA 1 GPUs 4–7), 1:1 dual-replica parity with Ascend `throughput`, DSpark `K=5` + dynamic DP2 OASP |
+| **`dp8`** (`--mode dp8` / `max-throughput`) | **`DP8 / TP1 / EP8`** | **`266.05M` (`33.26M`/DP)** | Extreme concurrency (`C=128–384`, `4,896 tok/s`) & massive multi-tenant KV retention (Phase 4+5 + Real CakeMix + Dual-CE NUMA Comm + dynamic 8-rank OASP) |
 
 ---
 
@@ -153,15 +156,31 @@ cargo build --release --locked --offline
 # Copy example auth config for local development
 cp configs/auth-dev.example.json configs/auth-dev.json
 
-# Run 0-GPU Python verification suite (18/18 tests)
+# Run 0-GPU Python verification suite (22/22 tests)
 python3 -B -m unittest \
+  tests/test_oasp_ctx_store.py \
   tests/test_kv_pin_manager.py \
   tests/test_sm120_card_agnostic.py \
   tests/test_sm120_p2_comm_wiring.py \
   tests/test_merged_phase5_oasp.py
 ```
 
-### 2. One-Command 8-GPU Launch
+### 2. One-Command Topology Controller (`ominix-cuda-ctl.sh`, Mirrors `OminiX-DS4F-Ascend`)
+
+```bash
+# Start any of the 3 single-node 8-GPU topologies (+ sgl-router for DP2/DP8 + Rust OASP Gateway)
+bash scripts/ominix-cuda-ctl.sh start perf        # DP1 / TP8 / EP8
+bash scripts/ominix-cuda-ctl.sh switch throughput # DP2 / TP4 / EP4 (dual-NUMA isolated, 15s cooldown)
+bash scripts/ominix-cuda-ctl.sh switch dp8        # DP8 / TP1 / EP8 (266M CakeMix KV champion)
+bash scripts/ominix-cuda-ctl.sh status
+bash scripts/ominix-cuda-ctl.sh stop
+
+# Run Ascend-aligned benchmarks (OpenAI HTTP vs Native OASP WS)
+python3 scripts/bench_topology_sweep.py --topology dp8 --output-json results/dp8_sweep.json
+python3 scripts/bench_oasp_kv_pressure.py --agents 8 --turns 4 --output-json results/dp8_oasp_kv_pressure.json
+```
+
+### 3. Direct Launcher (`scripts/launch_unified_ds4f.py`)
 
 ```bash
 # Default DP8+EP8 Champion + sgl-router (:8000) + Rust OASP Gateway (:18193)
@@ -171,17 +190,11 @@ python3 scripts/launch_unified_ds4f.py \
   --with-router \
   --with-oasp-gateway
 
-# High-throughput mixed-load variant (shortest-prefill-first scheduling + OASP physical KV pin)
-python3 scripts/launch_unified_ds4f.py \
-  --mode dp8 \
-  --schedule-policy shortest-prefill-first \
-  --with-router \
-  --with-oasp-gateway
+# Dual-NUMA isolated DP2/TP4/EP4 mode
+python3 scripts/launch_unified_ds4f.py --mode throughput --with-router --with-oasp-gateway
 
-# Ultra-low-latency TP8+EP8 mode (C <= 16, auto-enables hardened sm120_fp8_block_gemv)
-python3 scripts/launch_unified_ds4f.py \
-  --mode tp8 \
-  --with-oasp-gateway
+# Ultra-low-latency DP1/TP8/EP8 mode
+python3 scripts/launch_unified_ds4f.py --mode perf --with-oasp-gateway
 ```
 
 > Use `--dry-run` with any invocation above to print the exact resolved command line and environment toggles without starting the engine.
@@ -192,11 +205,13 @@ python3 scripts/launch_unified_ds4f.py \
 
 ```text
 OminiX-ds4f-Cuda/
-├── src/                      # Native Rust OASP 1.0-draft gateway (WS/UDS, KV pin/warm, /metrics)
-├── sglang-opt/               # Unified SM120 SGLang engine (Phase 4+5, CakeMix, KvPinManager, HiCache fixes)
+├── src/                      # Native Rust OASP 1.0-draft gateway (dp_router Fits-First, WS/UDS, /v1/oasp/chat)
+├── sglang-opt/               # Unified SM120 SGLang engine (Phase 4+5, CakeMix, OaspEngineCtxStore, KvPinManager)
 ├── scripts/
-│   ├── launch_unified_ds4f.py  # One-command DP8/TP8 + sgl-router + Rust OASP launcher
-│   ├── start_ds4f.py           # Legacy/ablation engine launcher
+│   ├── ominix-cuda-ctl.sh      # Single-node 8-GPU topology controller (perf / throughput / dp8)
+│   ├── launch_unified_ds4f.py  # One-command DP8/DP2/TP8 + sgl-router + Rust OASP launcher
+│   ├── bench_topology_sweep.py # Ascend-aligned multi-topology OpenAI vs OASP concurrency sweep
+│   ├── bench_oasp_kv_pressure.py # Ascend-aligned multi-tenant KV-eviction pressure A/B harness
 │   └── sglang_opt/             # 8-GPU ablation, 262K concurrency, OASP A/B, and profiling harnesses
 ├── configs/
 │   ├── models/1214.json        # Locked DeepSeek-V4.1-Flash-1214 checkpoint revision manifest
